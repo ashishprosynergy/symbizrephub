@@ -1356,7 +1356,7 @@ async function symbizCalls(fromDay, toDay) {
   if (!urls.length && !fromZohoCrm) return { configured: false, items: [] };
   const from = fromDay || today(), to = toDay || addDays(from, 45);
   const fromMs = Date.parse(from + 'T00:00:00Z') - 864e5, toMs = Math.min(Date.parse(to + 'T23:59:59Z') + 864e5, fromMs + 200 * 864e5);
-  const keywords = String(await setting('calendarKeywords', 'L10, Facilitator, Forum, Rep Meeting')).split(',').map(s => s.trim()).filter(Boolean);
+  const keywords = String(await setting('calendarKeywords', 'Rep Meeting, Training, Facilitator, Forum')).split(',').map(s => s.trim()).filter(Boolean);
   const wanted = t => !keywords.length || keywords.some(k => t.toLowerCase().includes(k.toLowerCase()));
   const texts = [], errors = [];
   let crm = [];
@@ -1377,6 +1377,28 @@ async function symbizCalls(fromDay, toDay) {
 r.get('/events', auth.authRequired, wrap(async (req, res) => {
   const rows = await zoho.coql(queries.portalEvents());
   res.json(rows.map(fromZoho.event));
+}));
+
+/* Event brochures (Mel, 30 Nov): the office attaches the flyer or brochure to
+   the event in Zoho (Attachments); every signed-in rep can open it from the
+   calendar to read or share. Only files on an event, read-only. */
+r.get('/events/:id/files', auth.authRequired, wrap(async (req, res) => {
+  const id = String(req.params.id).replace(/[^0-9]/g, '');
+  const out = await zoho.request(`/${M.EVENT}/${id}/Attachments`, { query: { fields: 'id,File_Name,Size,Created_Time' } }).catch(() => null);
+  res.json({ files: ((out && out.data) || []).map(a => ({ id: a.id, name: a.File_Name || 'File', size: Number(a.Size) || null, at: a.Created_Time || null })) });
+}));
+r.get('/events/:id/files/:fileId', auth.authRequired, wrap(async (req, res) => {
+  const id = String(req.params.id).replace(/[^0-9]/g, ''), fid = String(req.params.fileId).replace(/[^0-9]/g, '');
+  // Only an attachment of this event: the list is checked first
+  const list = await zoho.request(`/${M.EVENT}/${id}/Attachments`, { query: { fields: 'id,File_Name' } }).catch(() => null);
+  const file = ((list && list.data) || []).find(a => String(a.id) === fid);
+  if (!file) return res.status(404).json({ error: 'That file is not on this event' });
+  const f = await zoho.download(`/${M.EVENT}/${id}/Attachments/${fid}`);
+  const name = String(file.File_Name || f.filename || 'brochure').replace(/[\r\n"]/g, '');
+  res.set('Content-Type', f.type);
+  res.set('Content-Disposition', `inline; filename="${name}"`);
+  res.set('Cache-Control', 'private, max-age=300');
+  res.send(f.bytes);
 }));
 
 /**
@@ -1672,7 +1694,8 @@ r.get('/meetings', auth.authRequired, wrap(async (req, res) => {
   const batches = await Promise.all(
     chunk(ringIds, 20).map(b => zoho.coql(
       `select id, Name, Growth_Ring_Group, Meeting_Datetime, Meeting_Status, Meeting_Location, Other_City, Other_State,
-              Growth_Ring_Meeting_Link, Internal_Meeting_Notes, Regional_Rep
+              Other_Street, Other_Zip, Host, Other_Host, Host_Street_Address, Host_City, Host_State_Province, Host_Zip_Postal_Code,
+              Virtual_Meeting_Link, Growth_Ring_Meeting_Link, Internal_Meeting_Notes, Regional_Rep
        from ${M.MEETING}
        where Growth_Ring_Group in (${b.map(i => `'${String(i).replace(/'/g,'')}'`).join(',')}) and Meeting_Datetime >= '${since}'
        order by Meeting_Datetime desc limit 200`
@@ -1699,7 +1722,24 @@ r.get('/meetings', auth.authRequired, wrap(async (req, res) => {
       status: /^complete/i.test(status) ? 'held' : /^cancel/i.test(status) ? 'cancelled' : 'planned',
       place: [z.Other_City, z.Other_State].filter(Boolean).join(', ')
         || (z.Meeting_Location === 'Host Address' ? "At the host's home" : (z.Meeting_Location || '')),
-      link: z.Growth_Ring_Meeting_Link || '',
+      // Who hosts it and where (Mel, 30 Nov): the host's own address, or the
+      // "Other" place (a workshop, a restaurant) in the host's town
+      host: z.Host?.name || z.Other_Host || '',
+      hostId: z.Host?.id || null,
+      locationType: z.Meeting_Location || '',
+      venue: z.Meeting_Location === 'Other' && z.Other_Street && !/to be determined|tbd/i.test(z.Other_Street) ? z.Other_Street : '',
+      address: (() => {
+        const virtual = /virtual/i.test(z.Meeting_Location || '');
+        if (virtual) return '';
+        const host = [z.Host_Street_Address, z.Host_City, [z.Host_State_Province, z.Host_Zip_Postal_Code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+        if (z.Meeting_Location === 'Other' || (z.Meeting_Location !== 'Host Address' && (z.Other_City || z.Other_Street))) {
+          const town = [z.Other_City || z.Host_City, [z.Other_State || z.Host_State_Province, z.Other_Zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+          const street = z.Other_Street && /\d/.test(z.Other_Street) ? z.Other_Street : '';
+          return [street, town].filter(Boolean).join(', ') || host;
+        }
+        return host;
+      })(),
+      link: z.Virtual_Meeting_Link || z.Growth_Ring_Meeting_Link || '',
       notes: z.Internal_Meeting_Notes || '',
       repZohoId: z.Regional_Rep?.id || null,
     };
@@ -4192,7 +4232,7 @@ const OFFICE_SETTINGS = {
   booksAuto: 'on', booksPayee: 'rep', booksAccount: books.DEFAULT_FALLBACK, booksAccountMap: '{}',
   supportName: 'Ashish Raj', supportPhone: '540-212-9403',
   registrationApprovers: '', exitInterviewNotify: '', exitInterviewFolder: '', emailLinks: 'app',
-  calendarFeeds: '', calendarKeywords: 'L10, Facilitator, Forum, Rep Meeting', calendarZoho: 'on', mileageRate: '', zohoRecordOwner: '',
+  calendarFeeds: '', calendarKeywords: 'Rep Meeting, Training, Facilitator, Forum', calendarZoho: 'on', mileageRate: '', zohoRecordOwner: '',
 };
 
 /** Who to ring for help — shown on the sign-in screen, so no sign-in needed. */
@@ -4695,12 +4735,16 @@ r.post('/messages/reps', ...mgrGuard, wrap(async (req, res) => {
     ${esc(body).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('')}
     <p style="color:#5A6455;margin-top:22px">${esc(req.user.name || '')}<br>Symbiz</p>
     <p style="color:#8A9284;font-size:12px;margin-top:18px">Sent from <a href="${cfg.appUrl}" style="color:#2E5132">Rep Hub</a>. Reply to this email to answer ${esc((req.user.name || 'the sender').split(' ')[0])}.</p></div>`;
-  // Reps go in BCC so nobody's address is shared with the whole team
-  const sent = await reminders.sendEmail(req.user.email, subject, html, { userId: req.user.id, kind: 'rep-message', replyTo: req.user.email, bcc: to });
+  // To one rep: addressed to them, the sender copied (Mel, 30 Nov: "Email this
+  // rep" looked as if it went to him, as it was To him with the rep in BCC).
+  // To several: reps in BCC so nobody's address is shared with the whole team.
+  const sent = to.length === 1
+    ? await reminders.sendEmail(to[0], subject, html, { userId: req.user.id, kind: 'rep-message', replyTo: req.user.email, cc: req.user.email })
+    : await reminders.sendEmail(req.user.email, subject, html, { userId: req.user.id, kind: 'rep-message', replyTo: req.user.email, bcc: to });
   if (!sent.ok) return res.status(502).json({ error: sent.error || 'The email could not be sent' });
   await q.addRepMessage(req.user.name || req.user.email, subject, body, chosen.map(x => x.id).join(','));
   await audit(req.user.id, 'reps.messaged', { subject, count: to.length }, req.ip);
-  res.json({ ok: true, sent: to.length, missing: chosen.filter(x => !x.email).map(x => x.name) });
+  res.json({ ok: true, sent: to.length, to: chosen.filter(x => x.email).map(x => ({ name: x.name, email: x.email })), missing: chosen.filter(x => !x.email).map(x => x.name) });
 }));
 
 /* Visits: plan one (the ring's Next Rep Visit) and file the report afterwards */

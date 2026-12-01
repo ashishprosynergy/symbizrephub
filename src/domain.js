@@ -292,6 +292,9 @@ const fromZoho = {
     // Keturah 18 Nov: which members have a signed confidentiality agreement on file
     confAgreement: z.Confidentiality_Agreement === true || !!z.Confidentiality_Agreement_Date,
     confDate: z.Confidentiality_Agreement_Date || null,
+    // The free-text "Group(s)" on the contact. Zoho's own "not in a group" report reads it;
+    // Rep Hub reads the real group membership. They can disagree (Mel, 30 Nov).
+    groupText: z.Group_s || '',
     street: z.Mailing_Street || '',
     city: z.Mailing_City || '',
     zip: z.Mailing_Zip || '',
@@ -321,8 +324,12 @@ const fromZoho = {
       date: when.date,
       time: when.time,
       venue: z.Event_Venue || '',
+      address: z.Event_Address || '',
       city: z.Event_City || '',
       state: z.Event_State || '',
+      zip: z.Event_Zip || '',
+      description: z.Event_Description || '',
+      duration: z.Event_Meeting_Duration && z.Event_Meeting_Duration !== '-None-' ? z.Event_Meeting_Duration : '',
       format: z.Event_Format || '',
       status: z.Event_Status || '',
       repZohoId: z.Regional_Rep?.id || null,
@@ -382,7 +389,7 @@ const RING_FIELDS = `id, Name, Facilitator, Regional_Rep, Region_Lookup, of_Memb
 const MEMBER_FIELDS = `id, Full_Name, Member_Id, Email, Phone, Mobile, Phone_2, Account_Name,
   Mailing_State, Mailing_Street, Mailing_City, Mailing_Zip, Is_Facilitator, Status, Active,
   Paid_Membership_StartDate, Member_Since_Date, Days_without_Group, Life_Stage, Contact_Type,
-  Online_Member, Confidentiality_Agreement, Confidentiality_Agreement_Date`;
+  Online_Member, Confidentiality_Agreement, Confidentiality_Agreement_Date, Group_s`;
 
 const esc = v => String(v == null ? '' : v).replace(/'/g, '');
 
@@ -452,7 +459,8 @@ const queries = {
 
   /** Events the office has marked visible to the portal. */
   portalEvents: () =>
-    `select id, Name, Event_Type, Event_Date_and_Time, Event_Venue, Event_City, Event_State,
+    `select id, Name, Event_Type, Event_Date_and_Time, Event_Venue, Event_Address, Event_City, Event_State, Event_Zip,
+            Event_Description, Event_Meeting_Duration,
             Event_Format, Event_Status, Regional_Rep, Region, Registration_Count,
             Total_Registered_People, Attendance_Count, Registration_Deadline,
             Meeting_Join_Link, Show_on_Portal

@@ -160,6 +160,22 @@ async function request(path, { method = 'GET', body, query, _attempt = 0, _inner
 
 function safeJSON(t) { try { return JSON.parse(t); } catch { return { raw: t }; } }
 
+/** A file from Zoho (an attachment), as bytes with its type and name */
+async function download(path, _attempt = 0) {
+  await acquire();
+  let res, access;
+  try {
+    access = await getAccessToken();
+    res = await fetch(`${API()}${path}`, { headers: { Authorization: `Zoho-oauthtoken ${access}` } });
+  } finally { release(); }
+  if (res.status === 401 && _attempt === 0) { rejectedAccess = access; token = { access: null, expiresAt: 0 }; return download(path, 1); }
+  if (!res.ok) throw new ZohoError(`Zoho GET ${path} failed (${res.status})`, res.status, null);
+  const cd = res.headers.get('content-disposition') || '';
+  const name = (cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i) || [])[1];
+  return { bytes: Buffer.from(await res.arrayBuffer()), type: res.headers.get('content-type') || 'application/octet-stream',
+    filename: name ? decodeURIComponent(name) : 'file' };
+}
+
 /* ─────────── record operations ─────────── */
 
 async function getRecords(module, { fields, page = 1, perPage = 200, criteria, sortBy, sortOrder } = {}) {
@@ -452,6 +468,7 @@ async function attachFile(module, id, filename, content, type = 'application/pdf
 
 module.exports = {
   ZohoError,
+  download,
   attachFile,
   getAccessToken,
   request,

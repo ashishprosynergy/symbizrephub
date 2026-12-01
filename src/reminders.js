@@ -152,7 +152,7 @@ async function supportText() {
   }
   return supportCache.text;
 }
-async function sendEmail(to, subject, html, { userId, kind, replyTo, attachments, bcc } = {}) {
+async function sendEmail(to, subject, html, { userId, kind, replyTo, attachments, bcc, cc } = {}) {
   if (html && html.includes('{{SUPPORT}}')) html = html.split('{{SUPPORT}}').join(String(await supportText()).replace(/</g, '&lt;'));
   const t = mailer();
   if (!t) {
@@ -165,7 +165,7 @@ async function sendEmail(to, subject, html, { userId, kind, replyTo, attachments
     // A plain-text copy alongside the HTML. HTML-only mail is one of the
     // things Gmail and Yahoo score as spam, which is where codes were landing.
     await t.sendMail({ from: cfg.mail.from, to, subject, html, text: htmlToText(html),
-      ...(replyTo ? { replyTo } : {}), ...(bcc ? { bcc } : {}), ...(attachments ? { attachments } : {}) });
+      ...(replyTo ? { replyTo } : {}), ...(bcc ? { bcc } : {}), ...(cc ? { cc } : {}), ...(attachments ? { attachments } : {}) });
     await q.logSend(userId || null, kind || 'email', 'email', subject, true, null);
     return { ok: true };
   } catch (err) {

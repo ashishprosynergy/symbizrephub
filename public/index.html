@@ -5110,7 +5110,7 @@ function accessSectionBody(sec){
         Zoho Calendar: the calendar's ⋮ menu → Share → <strong>Private iCal URL</strong>. One link per line for more than one calendar.
         The Zoom or Zoho Meeting link is taken from each event, so no Zoom sign-in is needed.</div>
       <div class="field" style="margin-top:14px"><label>Show events whose title has any of these words</label>
-        <input value="${esc(s.calendarKeywords ?? 'L10, Facilitator, Forum, Rep Meeting')}" onchange="setSetting('calendarKeywords', this.value.trim()).then(checkSymbizCalendar)"></div>
+        <input value="${esc(s.calendarKeywords ?? 'Rep Meeting, Training, Facilitator, Forum')}" onchange="setSetting('calendarKeywords', this.value.trim()).then(checkSymbizCalendar)"></div>
       <div class="row-sub">Separate with commas. Leave empty to show every meeting.</div>
       <div id="calCheck" style="margin-top:12px"></div>
     </div>`;
@@ -6615,7 +6615,7 @@ function drawMessageReps(list, history, pre, typed){
   const reps = list.slice().sort((a,b) => a.name.localeCompare(b.name));
   const checked = r => typed && typed.touched ? pre.has(r.id) : (pre.size ? pre.has(r.id) : (r.email !== ''));
   openModal(`<h3>Message reps</h3>
-    <p class="lead">One email from Rep Hub. Reps are in BCC, so nobody sees the others' addresses. Replies come to you.</p>
+    <p class="lead">One email from Rep Hub. To one rep, it is addressed to them and you get a copy. To several, they are in BCC (nobody sees the others' addresses) and the email shows as sent to you. Replies come to you.</p>
     <div class="row-sub" id="mrStatus" style="margin:-6px 0 8px">${loading ? 'Getting their email addresses from Zoho…' : ''}</div>
     <form id="mrForm" onsubmit="sendRepMessage(event)" onchange="if(event.target.name==='rep')this.dataset.touched='1'" data-touched="${typed && typed.touched ? '1' : ''}">
       <div class="field"><label style="display:flex;justify-content:space-between">To
@@ -6638,7 +6638,7 @@ async function sendRepMessage(e){
   const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Sending…';
   try{ const r = await API.call('/messages/reps', { method:'POST', body: JSON.stringify({ repIds: ids, subject: fv(f,'subject'), body: fv(f,'body') }) });
     loadRepMail(true).catch(() => {});        // so "Sent before" includes this one
-    closeModal(); toast(`Sent to ${r.sent} rep${r.sent===1?'':'s'}${r.missing && r.missing.length ? ` (${r.missing.length} had no email)` : ''}`); }
+    closeModal(); toast(`Sent to ${r.sent===1 && r.to && r.to[0] ? splitRepName(r.to[0].name).name + ' (' + r.to[0].email + '), with a copy to you' : r.sent + ' reps'}${r.missing && r.missing.length ? ` (${r.missing.length} had no email)` : ''}`); }
   catch(ex){ btn.disabled = false; btn.textContent = 'Send'; toast(ex.message || 'Could not send'); }
 }
 
@@ -9381,6 +9381,7 @@ const adapt = {
       onlineMember: !!m.onlineMember,
       confAgreement: !!m.confAgreement,
       confDate: m.confDate || null,
+      groupText: m.groupText || '',
       address: m.address || '',
       city: m.city || '',
       memberSince: m.memberSince || null,
@@ -9412,6 +9413,10 @@ const adapt = {
       date: e.date,
       time: e.time,
       location: [e.venue, e.city, e.state].filter(Boolean).join(', '),
+      venue: e.venue || '',
+      // The street address, for directions (Mel, 30 Nov)
+      address: [e.address, e.city, [e.state, e.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+      description: e.description || '', duration: e.duration || '', format: e.format || '',
       region: e.regionName || e.state || '',
       repId: e.repZohoId || null,
       capacity: 0,
@@ -9459,6 +9464,8 @@ const adapt = {
       // records had no status and were always meetings that took place.
       status: m.status || 'held',
       place: m.place || '', link: m.link || '',
+      // Who hosts it and where (Mel, 30 Nov)
+      host: m.host || '', hostId: m.hostId || null, address: m.address || '', venue: m.venue || '', locationType: m.locationType || '',
       // Always lists of member ids (empty when Zoho has no attendance), so
       // every screen can count and look people up the same way
       attended: Array.isArray(m.attended) ? m.attended : [], absent: Array.isArray(m.absent) ? m.absent : [],
@@ -10196,9 +10203,10 @@ function calendarItems(repId, range) {
     kind: 'call', date: c.date, time: c.time, title: c.title, sub: c.type === 'Other' ? 'Symbiz calendar' : c.type,
     where: c.where, link: c.link, id: c.id, repId: null }));
   const mine = r => !repId || r.repId === repId;
-  myEvents(repId).forEach(e => out.push({
+  // Test events the office makes in Zoho are not for reps
+  myEvents(repId).filter(e => isOffice() || !/\btest\b/i.test(e.title || '')).forEach(e => out.push({
     kind: 'event', date: e.date, time: e.time, title: e.title, repId: e.repId || null,
-    sub: e.type, where: e.location, id: e.id, regs: e.registrationCount || eventRegs(e.id).length,
+    sub: [e.type, e.venue].filter(Boolean).join(' · '), where: e.address || e.location, id: e.id, regs: e.registrationCount || eventRegs(e.id).length,
     go: `openEvent('${e.id}')`
   }));
   myVisits(repId).filter(v => v.status === 'Scheduled').forEach(v => {
@@ -10226,10 +10234,12 @@ function calendarItems(repId, range) {
       title: cancelled ? `${g.name} — cancelled` : held ? `${g.name} met` : `${g.name} meets`,
       repId: g.repId, ringId: g.id, id: mt.id, held: held || cancelled, cancelled,
       sub: held && (attended || absent) ? `${attended} there${absent?`, ${absent} away`:''}`
-        : [g.facName ? 'Facilitator ' + g.facName : '', mt.link ? 'online' : '',
-           /host/i.test(mt.place || '') ? mt.place : ''].filter(Boolean).join(' · '),
+        : [mt.host ? 'Host ' + splitRepName(mt.host).name : '', g.facName ? 'Facilitator ' + g.facName : '',
+           /virtual/i.test(mt.locationType || '') || mt.link ? 'online' : '', mt.venue || ''].filter(Boolean).join(' · '),
       // A town opens in Maps; "at the host's home" is just words
-      where: /host/i.test(mt.place || '') ? '' : mt.place,
+      where: mt.address || (/host/i.test(mt.place || '') ? '' : mt.place),
+      host: mt.host ? splitRepName(mt.host).name : '', hostId: mt.hostId, venue: mt.venue, link: mt.link,
+      online: /virtual/i.test(mt.locationType || ''),
       go: `openRing('${g.id}')`,
     });
   });
@@ -10251,6 +10261,102 @@ function calendarItems(repId, range) {
     });
   });
   return out.sort((a, b) => a.date.localeCompare(b.date) || String(a.time).localeCompare(String(b.time)));
+}
+
+/* ── One calendar entry, opened from the month grid, the day list or the agenda
+   (Mel, 30 Nov): who hosts a ring meeting and where, with directions; the
+   Join link for a call; an event's address, time and brochure. ── */
+var calIndex = new Map();
+const calKey = i => `${i.kind}|${i.id || ''}|${i.date}`;
+/** A Google Calendar link for an event, in US Eastern time (the time Zoho holds it in) */
+function addToCalendarLink(title, date, time, where, minutes){
+  const m = String(time || '').match(/(\d{1,2}):(\d{2})\s*([AP]M)?/i);
+  const pad = n => String(n).padStart(2, '0');
+  let dates;
+  if(m){
+    let h = +m[1] % 12 + (/p/i.test(m[3] || '') ? 12 : 0);
+    const start = new Date(Date.UTC(+date.slice(0,4), +date.slice(5,7) - 1, +date.slice(8,10), h, +m[2]));
+    const end = new Date(+start + (minutes || 120) * 60000);
+    const f = d => `${d.getUTCFullYear()}${pad(d.getUTCMonth()+1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00`;
+    dates = `${f(start)}/${f(end)}&ctz=America/New_York`;
+  } else {
+    const next = addDays(date, 1).replace(/-/g, '');
+    dates = `${date.replace(/-/g, '')}/${next}`;
+  }
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${dates}${where ? '&location=' + encodeURIComponent(where) : ''}`;
+}
+const durationMinutes = d => { const m = String(d || '').match(/(\d+)\s*Hour/i), n = String(d || '').match(/(\d+)\s*Min/i);
+  return (m ? +m[1] * 60 : 0) + (n ? +n[1] : 0) || 0; };
+const phoneLink = p => p ? `<a href="tel:${esc(String(p).replace(/[^\d+]/g, ''))}">${esc(p)}</a>` : '';
+function openCalItem(key){
+  const i = calIndex.get(key); if(!i) return;
+  const kv = (k, v) => v ? `<div class="kv"><span class="k">${k}</span><span>${v}</span></div>` : '';
+  const join = i.link ? `<a class="btn primary" href="${esc(i.link)}" target="_blank" rel="noopener">Join${/zoom/i.test(i.link) ? ' on Zoom' : /zoho/i.test(i.link) ? ' on Zoho' : ''}</a>` : '';
+  const when = `${fmt(i.date)}${i.time ? ' · ' + esc(i.time) : ''}`;
+  let body = '', buttons = '';
+  if(i.kind === 'meeting'){
+    const g = ring(i.ringId) || {}, hostM = i.hostId ? member(i.hostId) : null, fac = g.facId ? facById(g.facId) : null;
+    body = kv('When', when)
+      + kv('Host', i.host ? esc(i.host) + (hostM && (hostM.phone || hostM.mobile) ? ' · ' + phoneLink(hostM.phone || hostM.mobile) : '') : '')
+      + kv('Where', i.online ? 'Online' : [i.venue ? esc(i.venue) : '', i.where ? mapLink(i.where) : ''].filter(Boolean).join('<br>') || esc(g.meetPlace || 'Not set in Zoho'))
+      + kv('Facilitator', g.facName ? esc(g.facName) + (fac && fac.phone ? ' · ' + phoneLink(fac.phone) : '') : '')
+      + kv('Rep', g.repId ? esc(pname(g.repId)) : '')
+      + kv('Status', i.cancelled ? 'Cancelled' : i.held ? 'Held' + (i.sub ? ' · ' + esc(i.sub) : '') : '');
+    buttons = `${join}${i.where && !i.online ? `<a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(i.where)}" target="_blank" rel="noopener">Directions</a>` : ''}
+      <button class="btn" onclick="closeModal();openRing('${esc(i.ringId)}')">Open ring</button>`;
+  } else if(i.kind === 'event'){
+    const e = S.events.find(x => x.id === i.id) || {};
+    body = kv('When', when + (e.duration ? ' · ' + esc(e.duration) : ''))
+      + kv('Type', esc(e.serverType || e.type || ''))
+      + kv('Where', [e.venue ? esc(e.venue) : '', e.address ? mapLink(e.address) : (e.location ? mapLink(e.location) : '')].filter(Boolean).join('<br>'))
+      + kv('About', e.description ? esc(e.description).replace(/\n/g, '<br>') : '')
+      + kv('Registered', i.regs ? String(i.regs) : '')
+      + `<div id="evFiles" class="row-sub" style="margin-top:8px">Looking for a brochure…</div>`;
+    buttons = `${e.joinLink ? `<a class="btn primary" href="${esc(e.joinLink)}" target="_blank" rel="noopener">Join</a>` : ''}
+      ${e.address ? `<a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(e.address)}" target="_blank" rel="noopener">Directions</a>` : ''}
+      <a class="btn" href="${esc(addToCalendarLink(i.title, i.date, i.time, e.address || e.location, durationMinutes(e.duration)))}" target="_blank" rel="noopener">Add to my calendar</a>
+      <button class="btn" onclick="closeModal();openEvent('${esc(i.id)}')">Registrations</button>`;
+    setTimeout(() => loadEventFiles(i.id), 0);
+  } else if(i.kind === 'call'){
+    body = kv('When', when) + kv('Where', i.where ? mapLink(i.where) : i.link ? 'Online' : '') + kv('About', esc(i.sub || ''));
+    buttons = join || '<span class="row-sub">No meeting link in the calendar</span>';
+  } else {
+    body = kv('When', when) + kv('Where', i.where ? mapLink(i.where) : '') + kv('Details', esc(i.sub || ''));
+    buttons = i.go ? `<button class="btn" onclick="closeModal();${i.go}">Open</button>` : '';
+  }
+  openModal(`<h3>${esc(i.title)}</h3><div class="card" style="margin:8px 0">${body}</div>
+    <div class="m-actions" style="flex-wrap:wrap">${buttons}<button class="btn" onclick="closeModal()">Close</button></div>`);
+}
+/* Brochures attached to the event in Zoho: opened (or shared from a phone) without leaving Rep Hub */
+const eventFiles = {};
+async function loadEventFiles(eventId){
+  const el = () => document.getElementById('evFiles');
+  if(!API.live){ if(el()) el().textContent = ''; return; }
+  try{ if(!eventFiles[eventId]) eventFiles[eventId] = (await API.call('/events/' + eventId + '/files')).files || []; }
+  catch(e){ if(el()) el().textContent = ''; return; }
+  const files = eventFiles[eventId];
+  if(!el()) return;
+  el().innerHTML = files.length ? `<strong style="color:var(--ink)">Brochure${files.length === 1 ? '' : 's'}</strong><br>` + files.map(f =>
+    `<span style="display:inline-flex;gap:6px;align-items:center;margin:4px 8px 0 0">${esc(f.name)}
+      <button class="btn sm" type="button" onclick="openEventFile('${esc(eventId)}','${esc(f.id)}',${esc(JSON.stringify(f.name))},false)">Open</button>
+      ${navigator.share ? `<button class="btn sm" type="button" onclick="openEventFile('${esc(eventId)}','${esc(f.id)}',${esc(JSON.stringify(f.name))},true)">Share</button>` : ''}</span>`).join('')
+    : (isOffice() ? 'No brochure yet. Attach one to this event in Zoho (Attachments) and reps can open and share it here.' : '');
+}
+async function openEventFile(eventId, fileId, name, share){
+  // Opened now, while the tap still counts, so the browser does not block it as a pop-up
+  const w = share && navigator.share ? null : window.open('', '_blank');
+  try{
+    const res = await fetch(API.base + '/events/' + eventId + '/files/' + fileId, { headers: API.token ? { Authorization: 'Bearer ' + API.token } : {} });
+    if(!res.ok) throw new Error('Could not open the brochure');
+    const blob = await res.blob();
+    if(share && navigator.share){
+      const file = new File([blob], name, { type: blob.type });
+      if(navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: name }).catch(() => {});
+    }
+    const url = URL.createObjectURL(blob);
+    if(w) w.location.href = url; else window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+  }catch(e){ if(w) w.close(); toast(e.message || 'Could not open the brochure'); }
 }
 
 /* ══════════════════ CALENDAR ══════════════════ */
@@ -10300,6 +10406,7 @@ function vCalendar() {
 
   const byDay = {};
   items.forEach(i => { (byDay[i.date] = byDay[i.date] || []).push(i); });
+  calIndex = new Map(items.map(i => [calKey(i), i]));
 
   const shiftMonth = n => {
     const d = new Date(Date.UTC(yy, mm-1+n, 1));
@@ -10321,7 +10428,8 @@ function vCalendar() {
           onclick="event.stopPropagation();openEventForm(null,'${iso}')">+</button>`:''}
         <div class="cal-num">${d}</div>
       </div>
-      ${list.slice(0,3).map(i=>`<div class="cal-chip k-${i.kind}" title="${esc(i.title)}${i.time?' · '+esc(i.time):''}">
+      ${list.slice(0,3).map(i=>`<div class="cal-chip k-${i.kind}" title="${esc(i.title)}${i.time?' · '+esc(i.time):''}"
+        onclick="event.stopPropagation();openCalItem('${esc(calKey(i))}')">
         ${i.time?`<span class="cal-time">${esc(String(i.time).replace(':00',''))}</span>`:''}
         <span class="cal-txt">${esc(i.title)}</span></div>`).join('')}
       ${list.length>3?`<div class="cal-more">+${list.length-3} more</div>`:''}
@@ -10370,7 +10478,7 @@ function vCalendar() {
       ${byDay[d].map(i => `<div class="ag-item k-${i.kind}">
         <div class="ag-time">${i.time ? esc(i.time) : 'All day'}</div>
         <div class="ag-body">
-          <div class="row-title">${esc(i.title)}</div>
+          <div class="row-title clicky" onclick="openCalItem('${esc(calKey(i))}')">${esc(i.title)}</div>
           ${i.sub || i.where ? `<div class="row-sub">${esc(i.sub||'')}${i.sub && i.where ? ' · ' : ''}${mapLink(i.where)}</div>` : ''}
           <div class="btnrow" style="margin-top:7px">${actions(i)}</div>
         </div></div>`).join('')}
@@ -10432,7 +10540,7 @@ function vCalendar() {
         return `<div class="card" style="margin-bottom:10px;padding:13px 15px">
           <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
             <div style="flex:1;min-width:180px">
-              <div class="row-title clicky" onclick="${i.go||''}">${esc(i.title)}</div>
+              <div class="row-title clicky" onclick="openCalItem('${esc(calKey(i))}')">${esc(i.title)}</div>
               <div class="row-sub">${i.time?esc(i.time)+' · ':''}${esc(i.sub||'')}</div>
             </div>
             <span class="tag ${i.kind==='event'?'info':i.kind==='visit'?'soon':'later'}">
@@ -10501,7 +10609,10 @@ function vEventDetail() {
       <span class="tag info">${days(e.date) < 0 ? 'past' : whenWords(e.date)}</span>
     </div>
     <div class="card">
-      <div class="kv"><span class="k">Where</span><span>${mapLink(e.location) || '—'}</span></div>
+      <div class="kv"><span class="k">Where</span><span>${e.venue ? esc(e.venue) + '<br>' : ''}${mapLink(e.address || e.location) || '—'}</span></div>
+      ${e.description ? `<div class="kv"><span class="k">About</span><span>${esc(e.description).replace(/\n/g, '<br>')}</span></div>` : ''}
+      <div class="kv"><span class="k">Brochure</span><span id="evFiles" class="row-sub">Looking…</span></div>
+      ${(setTimeout(() => loadEventFiles(e.id), 0), '')}
       <div class="kv"><span class="k">Region</span><span>${esc(e.region)}</span></div>
       <div class="kv"><span class="k">Rep</span><span>${pname(e.repId)}</span></div>
       <div class="kv"><span class="k">Registered</span><span>${regs.length} (${heads} expected including guests)</span></div>
@@ -10782,6 +10893,9 @@ function vUnaffiliated() {
       <button class="btn" onclick="exportUnaffiliated()">Export CSV</button></div>
     ${list.length ? `<div class="callout"><strong>${list.length} member${list.length === 1 ? '' : 's'} without a group</strong>
       ${openRings.length ? `${openRings.length} active ring${openRings.length === 1 ? ' has' : 's have'} room right now.` : 'No active ring has room — a new ring may be needed.'}</div>` : ''}
+    ${(() => { const odd = list.filter(m => m.groupText); return odd.length && isOffice() ? `<div class="callout info"><strong>${odd.length} of them have a group written in Zoho</strong>
+      Their contact's "Group(s)" field names a group, but they are not on that group's member list in Zoho, so Zoho's own "not in a group" report leaves them out.
+      If they are in the group, add them to the group in Zoho (the contact's Growth Ring Groups); if not, clear "Group(s)". Marked <span class="tag soon">Zoho says group …</span> below.</div>` : ''; })()}
     ${Object.keys(byRegion).sort().map(region => `
       <h3 class="sub-h">${esc(region)} · ${byRegion[region].length}</h3>
       ${byRegion[region].map(m => {
@@ -10790,7 +10904,7 @@ function vUnaffiliated() {
           <div style="display:flex;gap:10px;align-items:center;flex:1;min-width:0">
             <div class="av">${initials(m.name)}</div>
             <div class="row-main clicky" onclick="openMember('${m.id}')">
-              <div class="row-title">${esc(m.name)}</div>
+              <div class="row-title">${esc(m.name)}${m.groupText ? ` <span class="tag soon" title="Zoho's Group(s) field says ${esc(m.groupText)}, but they are not on that group's member list">Zoho says group ${esc(m.groupText)}</span>` : ''}</div>
               <div class="row-sub">${esc(m.business)} · member since ${fmt(m.joined)} · last spoke ${lc ? fmt(lc.date) : 'never'}</div>
             </div>
           </div>

@@ -145,4 +145,9 @@ app.use((err, req, res, next) => {
 
 // No basePath here: the middleware above normalises the path instead, which
 // works whichever form Netlify delivers.
-module.exports.handler = serverless(app);
+// Files (event brochures: PDFs, images) go out as binary; text and JSON as text
+const textType = /^(text\/|application\/(json|javascript|xml|x-www-form-urlencoded))/i;
+module.exports.handler = serverless(app, {
+  binary: headers => /gzip|deflate|br/.test(String(headers['content-encoding'] || ''))
+    || (!!headers['content-type'] && !textType.test(String(headers['content-type']))),
+});

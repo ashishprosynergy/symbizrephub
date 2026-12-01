@@ -599,6 +599,8 @@ describe('netlify function handler', () => {
   });
 
   test('the Symbiz calendar: L10 and facilitator calls with their Zoom/Zoho links, for reps too', async () => {
+    // The office chooses the words; these tests ask for the L10 too (the default leaves it out, Jeremy 30 Nov)
+    await db.q.setSetting('calendarKeywords', 'L10, Facilitator, Forum, Rep Meeting');
     await db.q.setSetting('calendarZoho', 'off');
     assert.deepEqual(J(await invoke('GET', '/calendar/symbiz', { token: repToken })), { configured: false, items: [] });
     await db.q.setSetting('calendarZoho', 'on');
@@ -662,6 +664,11 @@ describe('netlify function handler', () => {
         ['Weekly L10 Call', 'L10', '2026-11-03', 'https://us02web.zoom.us/j/811?pwd=x', ''],
         ['Forum call - Owners', 'Forum call', '2026-11-06', 'https://meeting.zoho.com/meeting/xyz', 'Online']]);
       assert.equal(out.items[1].start, '2026-11-07T00:00:00.000Z');
+      // The default words (rep, training, facilitator and forum calls) leave the Admin L10 out
+      await db.query("DELETE FROM settings WHERE key = 'calendarKeywords'");
+      const dflt = J(await handler({ httpMethod: 'GET', path: '/.netlify/functions/api/calendar/symbiz', rawUrl: 'https://example.netlify.app/.netlify/functions/api/calendar/symbiz',
+        headers: { authorization: `Bearer ${repToken}` }, queryStringParameters: { from: '2026-11-01', to: '2026-11-14', x: '1' }, body: null, isBase64Encoded: false }, {}));
+      assert.deepEqual(dflt.items.map(i => i.title), ['Forum call - Owners']);
     } finally { store.Events = []; }
   });
 
@@ -1793,7 +1800,8 @@ describe("ring meetings, membership levels and the member map", () => {
     store.Growth_Ring_Groups.push({ id: 'GR9', Name: '99', Active: true, Regional_Rep: { id: 'REPX', name: 'Rep X #0001' } });
     store.Growth_Ring_Meetings_N = [
       { id: 'MT1', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-10-20T19:00:00+05:30',
-        Meeting_Status: 'Scheduled', Meeting_Location: 'Host Address' },
+        Meeting_Status: 'Scheduled', Meeting_Location: 'Host Address', Host: { id: 'H1', name: 'Andrew Lehman #0795' },
+        Host_Street_Address: '9680 W 700 S', Host_City: 'Topeka', Host_State_Province: 'IN', Host_Zip_Postal_Code: '46571' },
       { id: 'MT2', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-09-01T17:30:00+05:30',
         Meeting_Status: 'Complete', Other_City: 'Lititz', Other_State: 'PA' },
     ];
@@ -1813,6 +1821,10 @@ describe("ring meetings, membership levels and the member map", () => {
     assert.equal(planned.date, '2026-10-20'); assert.equal(planned.time, '9:30 AM');
     assert.equal(planned.status, 'planned'); assert.equal(planned.place, "At the host's home");
     assert.equal(held.status, 'held'); assert.equal(held.place, 'Lititz, PA');
+    // Who hosts it and where, for the calendar (Mel, 30 Nov)
+    assert.equal(planned.host, 'Andrew Lehman #0795');
+    assert.equal(planned.address, '9680 W 700 S, Topeka, IN 46571');
+    assert.equal(held.address, 'Lititz, PA');
   });
 
   test("members carry their membership level and real renewal date", async () => {
