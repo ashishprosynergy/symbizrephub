@@ -152,6 +152,19 @@ const fakeZoho = http.createServer((req, res) => {
       (store.attachments = store.attachments || []).push({ module: zatt[1], id: zatt[2], type: req.headers['content-type'], body });
       return json({ data: [{ code: 'SUCCESS', details: { id: 'ATT' + store.attachments.length } }] });
     }
+    // Files on a record (an event's brochure): the list, and one file's bytes
+    if (zatt && req.method === 'GET') {
+      const files = (store.recordFiles || {})[zatt[2]] || [];
+      if (!files.length) { res.writeHead(204); return res.end(); }
+      return json({ data: files.map(f => ({ id: f.id, File_Name: f.name, Size: String(f.bytes.length), Created_Time: '2026-11-30T10:00:00-05:00' })) });
+    }
+    const zfile = url.pathname.match(/^\/crm\/v8\/([A-Za-z_]+)\/([^/]+)\/Attachments\/([^/]+)$/);
+    if (zfile && req.method === 'GET') {
+      const f = ((store.recordFiles || {})[zfile[2]] || []).find(x => x.id === zfile[3]);
+      if (!f) { res.writeHead(404); return res.end('{}'); }
+      res.writeHead(200, { 'Content-Type': f.type, 'Content-Disposition': `attachment; filename="${f.name}"` });
+      return res.end(f.bytes);
+    }
     // A fake Symbiz calendar (its private iCal link)
     if (url.pathname === '/symbiz.ics') {
       res.writeHead(200, { 'Content-Type': 'text/calendar' });
@@ -485,6 +498,43 @@ describe('netlify function handler', () => {
     const filled = await call({ memberId: 'D2', notes: 'Horse training program', clientRef: 'cFILL0005' });
     assert.equal(JSON.parse(filled.body).id, emptyId);
     assert.equal(store.Rep_Visit_Trackings.find(x => x.id === emptyId).Visit_Notes, 'Horse training program');
+  });
+
+  test('event brochures: listed, opened as the real file, only from that event, only when signed in (Mel, 30 Nov)', async () => {
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from([0, 255, 128, 10, 13, 200]), Buffer.from('\n%%EOF')]);
+    store.recordFiles = { '777': [{ id: '90001', name: 'KY Summit brochure.pdf', type: 'application/pdf', bytes: pdf }] };
+    const get = (path, token) => handler({ httpMethod: 'GET', path: '/.netlify/functions/api' + path, rawUrl: 'https://x.netlify.app/.netlify/functions/api' + path,
+      headers: token ? { authorization: `Bearer ${token}` } : {}, queryStringParameters: {}, body: null, isBase64Encoded: false }, {});
+    try {
+      const list = await get('/events/777/files', repToken);
+      assert.equal(list.statusCode, 200, list.body);
+      assert.deepEqual(JSON.parse(list.body).files.map(f => [f.id, f.name, f.size]), [['90001', 'KY Summit brochure.pdf', pdf.length]]);
+      assert.deepEqual(JSON.parse((await get('/events/778/files', repToken)).body).files, [], 'an event with no files');
+      const file = await get('/events/777/files/90001', repToken);
+      assert.equal(file.statusCode, 200);
+      assert.match(file.headers['content-type'], /application\/pdf/);
+      assert.match(file.headers['content-disposition'], /KY Summit brochure\.pdf/);
+      assert.equal(file.isBase64Encoded, true, 'sent as binary, not mangled as text');
+      assert.ok(Buffer.from(file.body, 'base64').equals(pdf), 'the bytes arrive unchanged');
+      assert.equal((await get('/events/778/files/90001', repToken)).statusCode, 404, 'not a file of that event');
+      assert.equal((await get('/events/777/files/90001', null)).statusCode, 401, 'signed in only');
+      // JSON is still sent as text
+      assert.equal(list.isBase64Encoded, false);
+    } finally { store.recordFiles = {}; }
+  });
+
+  test('members not in a group carry Zoho\'s Group(s) text, so a mismatch can be shown (Mel, 30 Nov)', async () => {
+    const before = { c: store.Contacts, g: store.Group_Members };
+    store.Contacts = [{ id: 'GX1', Full_Name: 'Group Mismatch #9001', Active: true, Status: 'Active', Group_s: '66', Region_Rep: { id: 'CONTACT_REP_1' } },
+      { id: 'GX2', Full_Name: 'No Group Written', Active: true, Status: 'Active', Region_Rep: { id: 'CONTACT_REP_1' } }];
+    store.Group_Members = [];
+    try {
+      const res = await invoke('GET', '/members/no-ring', { token: officeToken });
+      assert.equal(res.statusCode, 200, res.body);
+      const by = Object.fromEntries(J(res).map(m => [m.id, m.groupText]));
+      assert.equal(by.GX1, '66');
+      assert.equal(by.GX2, '');
+    } finally { store.Contacts = before.c; store.Group_Members = before.g; }
   });
 
   test('health reports: the latest GR Group Score per ring (Mel, 24 Nov)', async () => {
@@ -1800,10 +1850,21 @@ describe("ring meetings, membership levels and the member map", () => {
     store.Growth_Ring_Groups.push({ id: 'GR9', Name: '99', Active: true, Regional_Rep: { id: 'REPX', name: 'Rep X #0001' } });
     store.Growth_Ring_Meetings_N = [
       { id: 'MT1', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-10-20T19:00:00+05:30',
-        Meeting_Status: 'Scheduled', Meeting_Location: 'Host Address', Host: { id: 'H1', name: 'Andrew Lehman #0795' },
-        Host_Street_Address: '9680 W 700 S', Host_City: 'Topeka', Host_State_Province: 'IN', Host_Zip_Postal_Code: '46571' },
+        Meeting_Status: 'Scheduled', Meeting_Location: 'Host Address', Host: { id: 'H1', name: 'Host Person #0001' },
+        Host_Street_Address: '100 Sample Rd', Host_City: 'Springfield', Host_State_Province: 'IN', Host_Zip_Postal_Code: '46000' },
       { id: 'MT2', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-09-01T17:30:00+05:30',
         Meeting_Status: 'Complete', Other_City: 'Lititz', Other_State: 'PA' },
+      // As in Zoho: group 66 meets at a street with only a zip; its host lives in another state
+      { id: 'MT3', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-11-19T15:30:00+05:30', Meeting_Status: 'Completed',
+        Meeting_Location: 'Other', Other_Street: '500 State Rd 9', Other_Zip: '46999', Host: { id: 'H2', name: 'Other Host #0002' },
+        Host_Street_Address: '1 Example Ln', Host_City: 'Centerville', Host_State_Province: 'OH', Host_Zip_Postal_Code: '45000' },
+      // A named place with no address: the host's town; and one still to be decided
+      { id: 'MT4', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-11-25T16:15:00+05:30', Meeting_Status: 'Scheduled',
+        Meeting_Location: 'Other', Other_Street: 'Sample Workshop', Host_City: 'Springfield', Host_State_Province: 'IN', Host_Zip_Postal_Code: '46000' },
+      { id: 'MT5', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-11-25T17:30:00+05:30', Meeting_Status: 'Scheduled',
+        Meeting_Location: 'Other', Other_Street: 'To Be Determined', Host_City: 'Fairview', Host_State_Province: 'OH' },
+      { id: 'MT6', Growth_Ring_Group: { id: 'GR9', name: '99' }, Meeting_Datetime: '2026-11-25T16:30:00+05:30', Meeting_Status: 'Completed',
+        Meeting_Location: 'Virtual Meeting', Host_City: 'Riverside', Host_State_Province: 'IA', Virtual_Meeting_Link: 'https://us06web.zoom.us/j/5' },
     ];
     store.Contacts.push({ id: 'C9', Full_Name: 'Map Member #9', Status: 'Active', Active: true,
       Mailing_Street: '1 Main St', Mailing_City: 'Lititz', Mailing_State: 'PA', Mailing_Zip: '17543' });
@@ -1822,9 +1883,15 @@ describe("ring meetings, membership levels and the member map", () => {
     assert.equal(planned.status, 'planned'); assert.equal(planned.place, "At the host's home");
     assert.equal(held.status, 'held'); assert.equal(held.place, 'Lititz, PA');
     // Who hosts it and where, for the calendar (Mel, 30 Nov)
-    assert.equal(planned.host, 'Andrew Lehman #0795');
-    assert.equal(planned.address, '9680 W 700 S, Topeka, IN 46571');
+    assert.equal(planned.host, 'Host Person #0001');
+    assert.equal(planned.address, '100 Sample Rd, Springfield, IN 46000');
     assert.equal(held.address, 'Lititz, PA');
+    const by = Object.fromEntries(rows.map(r => [r.id, r]));
+    assert.equal(by.MT3.address, '500 State Rd 9, 46999', 'never mixed with the host in Ohio');
+    assert.equal(by.MT3.venue, '', 'a street is the address, not a place name');
+    assert.deepEqual([by.MT4.venue, by.MT4.address], ['Sample Workshop', 'Springfield, IN 46000']);
+    assert.deepEqual([by.MT5.venue, by.MT5.address], ['', '']);
+    assert.deepEqual([by.MT6.address, by.MT6.link], ['', 'https://us06web.zoom.us/j/5'], 'online: no address, the Zoom link');
   });
 
   test("members carry their membership level and real renewal date", async () => {
@@ -2311,6 +2378,25 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
     const res = await invoke('POST', '/messages/reps', { token: office, body: { repIds: ['REPM'], subject: 'Hello', body: 'Hi all' } });
     assert.equal(res.statusCode, 502);
     assert.equal((await invoke('POST', '/messages/reps', { token: rep, body: { repIds: 'all', subject: 'a', body: 'b' } })).statusCode, 403);
+  });
+
+  test('Email this rep goes To that rep with the sender copied; several reps go in BCC (Mel, 30 Nov)', async () => {
+    const reminders = require('../src/reminders'), realSend = reminders.sendEmail, sent = [];
+    reminders.sendEmail = async (to, subject, html, opts = {}) => { sent.push({ to, subject, cc: opts.cc, bcc: opts.bcc, replyTo: opts.replyTo }); return { ok: true }; };
+    const reps = J(await invoke('GET', '/messages/reps', { token: office })).reps.filter(r => r.email);
+    try {
+      const one = await invoke('POST', '/messages/reps', { token: office, body: { repIds: [reps[0].id], subject: 'Your A/R list', body: 'Hi' } });
+      assert.equal(one.statusCode, 200, one.body);
+      assert.equal(sent[0].to, reps[0].email, 'addressed to the rep');
+      assert.ok(sent[0].cc && !sent[0].bcc, 'the sender is copied, nobody hidden');
+      assert.equal(sent[0].cc, sent[0].replyTo, 'the copy and replies go to the sender');
+      assert.deepEqual(J(one).to.map(x => x.email), [reps[0].email], 'the confirmation can name the rep');
+      if (reps.length > 1) {
+        await invoke('POST', '/messages/reps', { token: office, body: { repIds: reps.slice(0, 2).map(r => r.id), subject: 'All', body: 'Hi all' } });
+        assert.equal(sent[1].to, sent[0].cc, 'to several: To the sender');
+        assert.deepEqual([...sent[1].bcc].sort(), reps.slice(0, 2).map(r => r.email).sort(), 'the reps in BCC');
+      }
+    } finally { reminders.sendEmail = realSend; }
   });
 
   test('inviting reps: an account linked to their Zoho contact, a link to set a password, and who has started', async () => {

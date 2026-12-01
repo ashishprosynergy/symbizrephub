@@ -10237,7 +10237,7 @@ function calendarItems(repId, range) {
         : [mt.host ? 'Host ' + splitRepName(mt.host).name : '', g.facName ? 'Facilitator ' + g.facName : '',
            /virtual/i.test(mt.locationType || '') || mt.link ? 'online' : '', mt.venue || ''].filter(Boolean).join(' · '),
       // A town opens in Maps; "at the host's home" is just words
-      where: mt.address || (/host/i.test(mt.place || '') ? '' : mt.place),
+      where: mt.address || (/host|^other$|^virtual/i.test(mt.place || '') ? '' : mt.place),
       host: mt.host ? splitRepName(mt.host).name : '', hostId: mt.hostId, venue: mt.venue, link: mt.link,
       online: /virtual/i.test(mt.locationType || ''),
       go: `openRing('${g.id}')`,

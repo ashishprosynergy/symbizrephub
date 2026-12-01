@@ -1727,15 +1727,23 @@ r.get('/meetings', auth.authRequired, wrap(async (req, res) => {
       host: z.Host?.name || z.Other_Host || '',
       hostId: z.Host?.id || null,
       locationType: z.Meeting_Location || '',
-      venue: z.Meeting_Location === 'Other' && z.Other_Street && !/to be determined|tbd/i.test(z.Other_Street) ? z.Other_Street : '',
+      // A named place (a workshop, a restaurant); a street address is shown as the address instead
+      venue: z.Meeting_Location === 'Other' && z.Other_Street && !/\d/.test(z.Other_Street) && !/to be determined|tbd/i.test(z.Other_Street) ? z.Other_Street : '',
       address: (() => {
-        const virtual = /virtual/i.test(z.Meeting_Location || '');
-        if (virtual) return '';
+        if (/virtual/i.test(z.Meeting_Location || '')) return '';
         const host = [z.Host_Street_Address, z.Host_City, [z.Host_State_Province, z.Host_Zip_Postal_Code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
         if (z.Meeting_Location === 'Other' || (z.Meeting_Location !== 'Host Address' && (z.Other_City || z.Other_Street))) {
-          const town = [z.Other_City || z.Host_City, [z.Other_State || z.Host_State_Province, z.Other_Zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+          // The meeting's own address only. The host's town is used only when the
+          // place has no town, state or zip at all. A meeting place with only a street and
+          // a zip, whose host lives in another state, came out as the host's town with
+          // the meeting's zip: the wrong town in the wrong state.
           const street = z.Other_Street && /\d/.test(z.Other_Street) ? z.Other_Street : '';
-          return [street, town].filter(Boolean).join(', ') || host;
+          const own = [z.Other_City, [z.Other_State, z.Other_Zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+          if (own) return [street, own].filter(Boolean).join(', ');
+          const hostTown = [z.Host_City, [z.Host_State_Province, z.Host_Zip_Postal_Code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+          // A street on its own, or a named place in the host's town; "To be determined" gives nothing
+          if (street) return street;
+          return z.Other_Street && !/to be determined|tbd/i.test(z.Other_Street) ? hostTown : '';
         }
         return host;
       })(),
