@@ -1,0 +1,124 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+
+/* ── small shared pieces: the design system's building blocks ── */
+
+export function Logo({ compact = false }: { compact?: boolean }) {
+  return (
+    <span className="logo">
+      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="var(--primary)" />
+        <path d="M9 21c2.5 2 9.5 2.6 11.6-.6 2-3.2-1.2-4.6-4.6-5.4-3.4-.8-6.2-2.2-4.6-5.2 1.6-3 8-2.6 10.4-.6"
+          fill="none" stroke="var(--accent-soft)" strokeWidth="2.6" strokeLinecap="round" />
+      </svg>
+      {!compact && <span className="logo-text">Symbiz <em>Hub</em></span>}
+    </span>
+  );
+}
+
+const PATHS: Record<string, string> = {
+  grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  map: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14',
+  people: 'M16 20v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-1a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+  chevron: 'M6 9l6 6 6-6',
+  out: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  external: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+  refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
+  download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
+  check: 'M20 6 9 17l-5-5',
+};
+export function Icon({ name, size = 18 }: { name: keyof typeof PATHS | string; size?: number }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={PATHS[name] || ''} />
+    </svg>
+  );
+}
+
+/** A headline number. Not a chart: one value and what it means. */
+export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: 'warn' }) {
+  return (
+    <div className={`stat${tone ? ' ' + tone : ''}`}>
+      <div className="stat-label">{label}</div>
+      <div className="stat-value">{value}</div>
+      {hint && <div className="stat-hint">{hint}</div>}
+    </div>
+  );
+}
+
+/** One series of counts as horizontal bars, each labelled with its number.
+    Single hue: the label names the series; values stay in text ink. */
+export function BarList({ rows, onPick, empty = 'Nothing to show' }:
+  { rows: { label: string; value: number }[]; onPick?: (label: string) => void; empty?: string }) {
+  if (!rows.length) return <p className="muted">{empty}</p>;
+  const max = Math.max(...rows.map(r => r.value), 1);
+  const total = rows.reduce((s, r) => s + r.value, 0);
+  return (
+    <ul className="barlist">
+      {rows.map(r => (
+        <li key={r.label}>
+          <button type="button" disabled={!onPick} onClick={() => onPick?.(r.label)}
+            title={`${r.label}: ${r.value} (${Math.round((r.value / (total || 1)) * 100)}%)`}>
+            <span className="bl-label">{r.label}</span>
+            <span className="bl-track"><span className="bl-bar" style={{ width: `${(r.value / max) * 100}%` }} /></span>
+            <span className="bl-value">{r.value.toLocaleString()}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Card({ title, action, children, className = '' }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <section className={`card ${className}`}>
+      {(title || action) && <header className="card-head">{title && <h2>{title}</h2>}{action}</header>}
+      {children}
+    </section>
+  );
+}
+
+export function Loading({ label = 'Loading…' }: { label?: string }) {
+  return <div className="loading" role="status"><span className="spinner" />{label}</div>;
+}
+export function ErrorBox({ error, retry }: { error: string; retry?: () => void }) {
+  return <div className="alert" role="alert">{error}{retry && <> <button className="linkish" onClick={retry}>Try again</button></>}</div>;
+}
+
+/** Load something from the API, with loading / error / reload */
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const run = useCallback(() => {
+    setBusy(true); setError('');
+    fn().then(d => setData(d)).catch(e => setError(e.message || 'Something went wrong')).finally(() => setBusy(false));
+  }, deps);
+  useEffect(() => { run(); }, [run]);
+  return { data, error, busy, reload: run };
+}
+
+/* ── formatting ── */
+export const fmtDate = (d: string | null | undefined) => {
+  if (!d) return '';
+  const x = new Date(d.length === 10 ? d + 'T12:00:00' : d);
+  return isNaN(+x) ? d : x.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+};
+export const ago = (d: string | null | undefined) => {
+  if (!d) return '';
+  const days = Math.floor((Date.now() - +new Date(d)) / 86400000);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 30) return `${days} days ago`;
+  return fmtDate(d);
+};
+export function countBy<T>(items: T[], key: (t: T) => string) {
+  const m = new Map<string, number>();
+  for (const i of items) { const k = key(i) || '(none)'; m.set(k, (m.get(k) || 0) + 1); }
+  return [...m.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+}

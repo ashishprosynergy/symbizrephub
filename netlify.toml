@@ -14,6 +14,19 @@
   status = 200
   force = true
 
+# Symbiz Hub (the React app built from hub/ into public/hub). Its own pages
+# fall back to its own index.html, never to Rep Hub's. Real files (its
+# scripts and styles) are served as they are.
+[[redirects]]
+  from = "/hub"
+  to = "/hub/"
+  status = 301
+
+[[redirects]]
+  from = "/hub/*"
+  to = "/hub/index.html"
+  status = 200
+
 # Single-page app: unknown paths serve index.html rather than 404.
 [[redirects]]
   from = "/*"

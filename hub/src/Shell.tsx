@@ -1,0 +1,92 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Me, Workspace } from './api';
+import { Icon, Logo } from './ui';
+import { linkProps, workspaceLink } from './router';
+
+export interface NavItem { path: string; label: string; icon: string }
+
+/** The frame every workspace sits in: switcher and account at the top, the
+    workspace's own pages down the side (across the top on a phone). */
+export function Shell({ me, current, nav, path, onSignOut, children }:
+  { me: Me; current: Workspace | null; nav: NavItem[]; path: string; onSignOut: () => void; children: ReactNode }) {
+  return (
+    <div className={`shell${nav.length ? '' : ' no-nav'}`}>
+      <header className="topbar">
+        <a className="brand" {...linkProps('/')} aria-label="Symbiz Hub home"><Logo /></a>
+        <Switcher me={me} current={current} />
+        <span className="grow" />
+        <Account me={me} onSignOut={onSignOut} />
+      </header>
+      {nav.length > 0 && (
+        <nav className="sidenav" aria-label={`${current?.name || ''} pages`}>
+          {nav.map(n => (
+            <a key={n.path} {...linkProps(n.path)} className={path === n.path ? 'active' : ''} aria-current={path === n.path ? 'page' : undefined}>
+              <Icon name={n.icon} /> <span>{n.label}</span>
+            </a>
+          ))}
+        </nav>
+      )}
+      <main className="content">{children}</main>
+    </div>
+  );
+}
+
+function useOutside(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const on = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) close(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('mousedown', on); document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('mousedown', on); document.removeEventListener('keydown', key); };
+  }, [open, close]);
+  return ref;
+}
+
+function Switcher({ me, current }: { me: Me; current: Workspace | null }) {
+  const [open, setOpen] = useState(false);
+  const ref = useOutside(open, () => setOpen(false));
+  const mine = me.workspaces.filter(w => w.role && w.url);
+  return (
+    <div className="switcher" ref={ref}>
+      <button className="switch-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className="switch-org">{me.org.name}</span>
+        <span className="switch-ws">{current ? current.name : 'All workspaces'}</span>
+        <Icon name="chevron" size={16} />
+      </button>
+      {open && (
+        <div className="menu" role="menu">
+          <a role="menuitem" {...linkProps('/')} onClickCapture={() => setOpen(false)} className={!current ? 'on' : ''}>
+            <Icon name="grid" /> All workspaces
+          </a>
+          <div className="menu-sep">Your workspaces</div>
+          {mine.map(w => (
+            <a role="menuitem" key={w.key} {...workspaceLink(w.url!)} onClickCapture={() => setOpen(false)} className={current?.key === w.key ? 'on' : ''}>
+              <span className={`dot ws-${w.key}`} /> {w.name}
+              {w.status === 'preview' && <span className="pill">Preview</span>}
+              {!w.url!.startsWith('/hub') && <Icon name="external" size={14} />}
+            </a>
+          ))}
+          {!mine.length && <div className="menu-empty">You are not in any workspace yet.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useOutside(open, () => setOpen(false));
+  const initials = me.user.name.split(/\s+/).map(s => s[0]).slice(0, 2).join('').toUpperCase();
+  return (
+    <div className="account" ref={ref}>
+      <button className="avatar" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)} title={me.user.name}>{initials}</button>
+      {open && (
+        <div className="menu right" role="menu">
+          <div className="menu-who"><strong>{me.user.name}</strong><span>{me.user.email}</span>{me.owner && <span className="pill">Owner</span>}</div>
+          <button role="menuitem" onClick={onSignOut}><Icon name="out" /> Sign out</button>
+        </div>
+      )}
+    </div>
+  );
+}

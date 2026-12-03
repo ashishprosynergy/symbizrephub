@@ -2907,3 +2907,98 @@ describe('Mel, 17 Nov: calls, groups and attrition', () => {
     assert.match(queries.ringsForRep('C1'), /\) and Regional_Rep = 'C1'/, 'brackets kept so COQL accepts more than two conditions');
   });
 });
+
+describe('Symbiz Hub: one sign-in, a workspace per department', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path}`,
+    rawUrl: `https://x.netlify.app/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: {}, body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const tok = (id, role) => auth.issue({ id, role, name: id });
+  const owner = tok('adm1', 'admin'), office = tok('off1', 'staff'), rep = tok('rep1', 'rep');
+  const ws = (me, key) => me.workspaces.find(w => w.key === key);
+
+  before(async () => {
+    await db.q.setSetting('owner_user_id', 'adm1'); access.clear();
+    store.Leads = [
+      { id: 'LD1', Full_Name: 'Sample Lead #1', Company: 'Sample Farm', Street: '1 Main St', City: 'Lititz', State: 'Pennsylvania',
+        Zip_Code: '17543', Lead_Status: 'Initial Contact', Created_Time: '2026-12-01T10:00:00-05:00', Is_Active: true },
+      { id: 'LD2', Full_Name: 'Sample Lead #2', City: 'Berlin', State: 'oh', Lead_Status: 'Continuing',
+        Created_Time: '2026-11-20T10:00:00-05:00', Is_Active: true, Sales_Rep: { id: 'C1', name: 'Sample Rep' } },
+      { id: 'LD3', Full_Name: 'Closed Lead #3', Is_Active: false },
+    ];
+  });
+  after(async () => { await db.q.setSetting('owner_user_id', ''); access.clear(); delete store.Leads; });
+
+  test('the owner is an admin of every open workspace; planned ones cannot be opened', async () => {
+    const me = J(await invoke('GET', '/hub/me', { token: owner }));
+    assert.equal(me.owner, true);
+    assert.equal(ws(me, 'member-support').role, 'admin');
+    assert.equal(ws(me, 'sales').role, 'admin');
+    assert.equal(ws(me, 'sales').canManage, true);
+    assert.equal(ws(me, 'member-support').canManage, false, 'Member Support people are managed in Rep Hub');
+    assert.equal(ws(me, 'leadership').role, null);
+    assert.equal(ws(me, 'member-support').url, '/', 'Member Support opens Rep Hub');
+  });
+
+  test('everyone with a Rep Hub account is in Member Support, and in nothing else until added', async () => {
+    const me = J(await invoke('GET', '/hub/me', { token: rep }));
+    assert.equal(me.owner, false);
+    assert.equal(ws(me, 'member-support').role, 'member');
+    assert.equal(ws(me, 'sales').role, null);
+    assert.equal(ws(J(await invoke('GET', '/hub/me', { token: office })), 'member-support').role, 'manager');
+    const res = await invoke('GET', '/hub/sales/leads', { token: rep });
+    assert.equal(res.statusCode, 403);
+    assert.match(J(res).error, /not in the Sales workspace/);
+    assert.equal((await invoke('GET', '/hub/me')).statusCode, 401);
+  });
+
+  test('a workspace admin adds people; they then open Sales and see the open leads', async () => {
+    assert.equal((await invoke('PUT', '/hub/workspaces/sales/people/off1', { token: office, body: { role: 'admin' } })).statusCode, 403,
+      'not an admin of Sales yet');
+    const add = await invoke('PUT', '/hub/workspaces/sales/people/off1', { token: owner, body: { role: 'admin' } });
+    assert.equal(add.statusCode, 200, add.body);
+    // Now an admin of Sales, the office account adds the rep as a viewer
+    assert.equal((await invoke('PUT', '/hub/workspaces/sales/people/rep1', { token: office, body: { role: 'viewer' } })).statusCode, 200);
+    assert.equal((await invoke('PUT', '/hub/workspaces/sales/people/rep1', { token: office, body: { role: 'boss' } })).statusCode, 400);
+
+    const meRep = J(await invoke('GET', '/hub/me', { token: rep }));
+    assert.equal(ws(meRep, 'sales').role, 'viewer');
+    assert.equal(ws(meRep, 'sales').canManage, false);
+    assert.equal((await invoke('GET', '/hub/workspaces/sales/people', { token: rep })).statusCode, 403, 'viewers cannot see the people page');
+
+    const leads = J(await invoke('GET', '/hub/sales/leads', { token: rep }));
+    assert.deepEqual(leads.leads.map(l => l.id).sort(), ['LD1', 'LD2'], 'closed leads are left out');
+    assert.deepEqual(leads.leads.map(l => l.state).sort(), ['OH', 'PA'], 'one state code each');
+    assert.equal(leads.unassigned, 1);
+
+    const people = J(await invoke('GET', '/hub/workspaces/sales/people', { token: office }));
+    assert.deepEqual(people.members.map(m => [m.userId, m.source]).sort(), [['adm1', 'owner'], ['off1', 'direct'], ['rep1', 'direct']]);
+    assert.ok(!people.candidates.some(c => ['adm1', 'off1', 'rep1'].includes(c.userId)), 'people already in are not offered again');
+  });
+
+  test('removing someone takes Sales away and leaves Member Support alone', async () => {
+    assert.equal((await invoke('DELETE', '/hub/workspaces/sales/people/rep1', { token: office })).statusCode, 200);
+    const me = J(await invoke('GET', '/hub/me', { token: rep }));
+    assert.equal(ws(me, 'sales').role, null);
+    assert.equal(ws(me, 'member-support').role, 'member');
+    // The last admin cannot leave without handing over
+    const self = await invoke('DELETE', '/hub/workspaces/sales/people/off1', { token: office });
+    assert.equal(self.statusCode, 400);
+    assert.match(J(self).error, /only admin/);
+    assert.equal((await invoke('PUT', '/hub/workspaces/member-support/people/rep1', { token: owner, body: { role: 'admin' } })).statusCode, 400);
+    assert.equal((await invoke('GET', '/hub/sales/summary', { token: owner })).statusCode, 200);
+  });
+
+  test('the hub has its own page fallback, declared before Rep Hub\'s', () => {
+    const toml = require('fs').readFileSync(`${__dirname}/../netlify.toml`, 'utf8');
+    assert.ok(toml.indexOf('from = "/hub/*"') > 0 && toml.indexOf('from = "/hub/*"') < toml.indexOf('from = "/*"'));
+    assert.match(require('fs').readFileSync(`${__dirname}/../public/sw.js`, 'utf8'), /startsWith\('\/hub\/'\)\) return/,
+      'Rep Hub\'s offline worker must not save the hub as its own page');
+  });
+});

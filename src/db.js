@@ -451,6 +451,33 @@ CREATE TABLE IF NOT EXISTS geocodes (
   source      TEXT,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+/* Symbiz Hub: one organisation, a workspace per department, and who belongs
+   to which (src/hub). Every row carries org_id so a second organisation can
+   be added later without mixing data. */
+CREATE TABLE IF NOT EXISTS organisations (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS workspaces (
+  id         TEXT PRIMARY KEY,
+  org_id     TEXT NOT NULL,
+  key        TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'planned',
+  sort       INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (org_id, key)
+);
+CREATE TABLE IF NOT EXISTS memberships (
+  workspace_id TEXT NOT NULL,
+  user_id      TEXT NOT NULL,
+  org_id       TEXT NOT NULL,
+  role         TEXT NOT NULL,
+  added_by     TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, user_id)
+);
 CREATE INDEX IF NOT EXISTS idx_token_user ON login_tokens (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_pending_status ON pending_writes (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_time_user ON time_entries (user_id, entry_date);

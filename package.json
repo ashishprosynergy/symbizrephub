@@ -4,26 +4,39 @@
   "description": "Rep Hub — Symbiz Network. Netlify deployment: static front-end + serverless API + scheduled reminders.",
   "private": true,
   "scripts": {
-    "build": "echo 'Static site — nothing to compile'",
+    "build": "vite build hub",
     "dev": "netlify dev",
     "test": "node --test test/*.test.js",
     "seed": "node scripts/seed-users.js",
-    "setup:zoho": "node scripts/zoho-token.js"
+    "setup:zoho": "node scripts/zoho-token.js",
+    "hub:dev": "vite hub",
+    "hub:check": "tsc -p hub --noEmit"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@netlify/functions": "^2.8.1",
-    "serverless-http": "^3.2.0",
-    "express": "^4.19.2",
-    "pg": "^8.12.0",
     "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^6.9.14",
-    "helmet": "^7.1.0",
-    "cors": "^2.8.5",
-    "dotenv": "^16.4.5"
+    "pg": "^8.12.0",
+    "serverless-http": "^3.2.0"
   },
   "devDependencies": {
-    "pg-mem": "^2.8.1"
+    "@types/leaflet": "^1.9.23",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "leaflet": "^1.9.4",
+    "pg-mem": "^2.8.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
   }
 }

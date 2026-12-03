@@ -1,0 +1,89 @@
+import { api, type SalesSummary } from '../api';
+import { ago, BarList, Card, countBy, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
+import { go, linkProps } from '../router';
+import { useLeads, weekStart } from './data';
+
+export function SalesDashboard() {
+  const sum = useLoad(() => api<SalesSummary>('/hub/sales/summary'));
+  const leads = useLeads();
+  const l = leads.data;
+  const wk = weekStart();
+  const newThisWeek = l ? l.leads.filter(x => x.created && new Date(x.created) >= wk).length : null;
+  const s = sum.data;
+  const calls = s?.calls.thisWeek;
+
+  const refresh = () => { sum.reload(); leads.reload(); };
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>Sales</h1>
+          <p className="muted">Live from Zoho CRM. Read-only while the Sales workspace is a preview.</p>
+        </div>
+        <button className="btn" onClick={refresh} disabled={sum.busy || leads.busy}><Icon name="refresh" size={16} /> Refresh</button>
+      </div>
+
+      {(sum.error || leads.error) && <ErrorBox error={sum.error || leads.error} retry={refresh} />}
+
+      <div className="stats">
+        <Stat label="Open leads" value={l ? l.total.toLocaleString() : '…'} hint={l ? `${newThisWeek} new this week` : ''} />
+        <Stat label="Calls this week" value={s ? (calls == null ? '–' : `${calls} / ${s.calls.quota}`) : '…'}
+          hint={s ? (calls == null ? 'Calls could not be read from Zoho' : `Quota ${s.calls.quota} a week, from Monday`) : ''}
+          tone={s && calls != null && calls < s.calls.quota ? 'warn' : undefined} />
+        <Stat label="Active members" value={s ? s.members.active.toLocaleString() : '…'} />
+        <Stat label={`Joined in ${s?.members.quarter || 'this quarter'}`} value={s ? s.members.joinedQuarter.toLocaleString() : '…'}
+          hint={s ? `${s.members.joinedYear.toLocaleString()} so far in ${s.members.year}` : ''} />
+      </div>
+
+      <div className="grid-2">
+        <Card title="Newest leads" action={<a className="small" {...linkProps('/sales/leads')}>All leads</a>}>
+          {!l ? <Loading /> : (
+            <ul className="rows">
+              {l.leads.slice(0, 8).map(x => (
+                <li key={x.id}>
+                  <div><strong>{x.name}</strong>{x.business && <span className="muted"> · {x.business}</span>}
+                    <div className="tiny muted">{[x.city, x.state].filter(Boolean).join(', ') || 'No address'} · {x.status || 'No status'}</div></div>
+                  <span className="tiny muted nowrap">{ago(x.created)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card title="Leads by status">
+          {!l ? <Loading /> : <BarList rows={countBy(l.leads, x => x.status)} onPick={v => go(`/sales/leads?status=${encodeURIComponent(v)}`)} />}
+        </Card>
+
+        <Card title="Leads by state" action={<a className="small" {...linkProps('/sales/map')}>Map</a>}>
+          {!l ? <Loading /> : <BarList rows={countBy(l.leads, x => x.state).slice(0, 10)} onPick={v => go(`/sales/leads?state=${encodeURIComponent(v)}`)} />}
+        </Card>
+
+        <Card title="Upcoming events">
+          {!s ? <Loading /> : !s.events.length ? <p className="muted">No events on the portal.</p> : (
+            <ul className="rows">
+              {s.events.map(e => (
+                <li key={e.id}>
+                  <div><strong>{e.title}</strong>
+                    <div className="tiny muted">{e.format === 'Virtual' ? 'Virtual' : [e.city, e.state].filter(Boolean).join(', ')} · {e.type}</div></div>
+                  <div className="right"><div className="small nowrap">{fmtDate(e.date)}</div>
+                    {e.registrationCount != null && <div className="tiny muted">{e.registrationCount} registered</div>}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      {l && (
+        <Card title="Gaps in the lead data" className="gaps">
+          <p className="muted small">Leads missing these cannot be placed on the map or given to a rep. Fix them in Zoho.</p>
+          <div className="stats">
+            <Stat label="No state" value={l.noState} tone={l.noState ? 'warn' : undefined} />
+            <Stat label="No address" value={l.noAddress} tone={l.noAddress ? 'warn' : undefined} />
+            <Stat label="No sales rep" value={l.unassigned} tone={l.unassigned ? 'warn' : undefined} />
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}

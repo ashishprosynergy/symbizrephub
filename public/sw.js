@@ -24,6 +24,8 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/.netlify/')) return;   // live data only
+  // Symbiz Hub is a separate app: never saved as Rep Hub's offline copy
+  if (url.pathname === '/hub' || url.pathname.startsWith('/hub/')) return;
 
   // The app itself: always the newest when online, the saved copy when not
   // Separate pages (the how-to guide, event sign-up) are not the app: never
