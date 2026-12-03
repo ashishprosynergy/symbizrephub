@@ -26,7 +26,7 @@ function publicUser(u) {
 /** The person as the app sees them: who they are plus what they may do. */
 async function withAccess(u) {
   const access = require('./access');
-  return { ...publicUser(u), owner: await access.isOwner(u), perms: await access.permsFor(u) };
+  return { ...publicUser(u), owner: await access.isOwner(u), perms: await access.permsFor(u), sales: await access.isSales(u) };
 }
 
 /* ── Wrong passwords: after this many in a quarter of an hour, stop trying ── */

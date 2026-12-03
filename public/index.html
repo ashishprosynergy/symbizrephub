@@ -2055,6 +2055,11 @@ var elevation = (() => { try{ const e = JSON.parse(sessionStorage.getItem('rephu
   return e && e.until > Date.now() ? e : { token: null, until: 0 }; }catch(x){ return { token: null, until: 0 }; } })();
 function keepElevation(){ try{ elevation.token ? sessionStorage.setItem('rephub_elev', JSON.stringify(elevation)) : sessionStorage.removeItem('rephub_elev'); }catch(e){} }
 const isOffice = () => me().role==='staff' || me().role==='admin';
+/* Sales Hub (Phase 0). Sales reps are rep accounts ticked for it in Access &
+   security; the office sees it with Members access. Same login, own sidebar. */
+const isSalesRep = () => isRep() && !!me().sales;
+const canSales = () => !!API.live && (isSalesRep() || isOwner() || (isOffice() && can('members')));
+const homeView = () => isSalesRep() ? 'sales' : isRep() ? 'today' : 'dash';
 const ring = id => S.rings.find(r=>r.id===id);
 const member = id => S.members.find(m=>m.id===id) || (S.membersInactive||[]).find(m=>m.id===id);
 /* Every member the office can look up: the working list plus inactive people
@@ -2295,7 +2300,7 @@ const ICON_PATHS = {
   shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
   flag:'<path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/>',
 };
-const VIEW_ICONS = { today:'home', dash:'grid', rings:'ring', allrings:'ring', people:'users', members:'users',
+const VIEW_ICONS = { sales:'trend', leads:'userplus', today:'home', dash:'grid', rings:'ring', allrings:'ring', people:'users', members:'users',
   calendar:'calendar', timesheet:'clock', resources:'folder', callsheet:'printer', manager:'briefcase',
   approvals:'check', ar:'receipt', events:'flag', visits:'pin', unaffiliated:'userplus', reports:'chart', coverage:'map', insights:'trend',
   onboarding:'trend', devel:'users', candidates:'userplus',
@@ -7186,6 +7191,7 @@ var mapBusy = false, leafletMap = null, leafletP = null, mapCluster = null, mapM
 function prefetchView(id){
   if(!API.live || !ui.me) return;
   if(id === 'map') prefetchMap();
+  else if((id === 'sales' || id === 'leads') && canSales()) loadSales();
   else if(id === 'insights' && can('reports')) loadRetention();
   else if(id === 'summits' && can('summits')) loadSummits();
   else if(id === 'ar') loadAR();
@@ -7212,6 +7218,9 @@ function ensureLeaflet(){
   return leafletP;
 }
 function loadMapData(force){
+  if(canSales()) loadSales(force);
+  // A sales rep's map is leads only: no rings, so no members of their own
+  if(isSalesRep()){ if(!mapData || mapData.error || (mapData.members || []).length) mapData = { members: [], located: 0, total: 0, pending: 0, noAddress: 0 }; mapFresh = true; return; }
   if(mapBusy || (mapFresh && !force) || !API.live) return;
   mapBusy = true;
   if(ui.view === 'map') mapRefreshButton();
@@ -7232,16 +7241,49 @@ function mapRefreshButton(){
   const b = document.getElementById('mapRefresh');
   if(b){ b.disabled = mapBusy; b.textContent = mapBusy ? 'Updating…' : 'Refresh'; }
 }
-/** The members the filters let through. `over` tries one filter at another value, for the counts on the chips */
+/* Members, and the Sales Hub's leads (Dale, 1 Dec: leads and members apart, by state) */
+const LEAD_COLOUR = '#C2185B';
+var mapPeopleCache = { m: null, l: null, list: [] };
+function mapPeople(){
+  const m = (mapData && mapData.members) || [], l = (canSales() && salesData.leads && salesData.leads.leads) || [];
+  if(mapPeopleCache.m === m && mapPeopleCache.l === l) return mapPeopleCache.list;
+  m.forEach(x => { if(!x.kind) x.kind = 'member'; });
+  l.forEach(x => { x.kind = 'lead'; });
+  mapPeopleCache = { m, l, list: m.concat(l) };
+  return mapPeopleCache.list;
+}
+/** Members, leads or both. A sales rep sees leads; the office starts on members. */
+const mapKindNow = () => isSalesRep() ? 'leads' : (canSales() && ui.mapKind) || 'members';
+/** The people the filters let through. `over` tries one filter at another value, for the counts on the chips */
 function mapShown(over){
-  const f = { mapRep: ui.mapRep, mapTier: ui.mapTier, mapRing: ui.mapRing, ...(over || {}) };
+  const f = { mapRep: ui.mapRep, mapTier: ui.mapTier, mapRing: ui.mapRing, mapKind: mapKindNow(), mapState: ui.mapState, ...(over || {}) };
   // A rep's view from an office login holds every member: show only theirs
   if(previewRepId) f.mapRep = ui.me;
   const q = (ui.mapQ || '').trim().toLowerCase();
-  return (mapData.members || []).filter(m =>
-    (!f.mapRep || m.repId === f.mapRep) && (!f.mapTier || m.tier === f.mapTier) &&
-    (!f.mapRing || (f.mapRing === 'in' ? (m.rings||[]).length : !(m.rings||[]).length)) &&
-    (!q || [m.name, m.business, m.address, (m.rings||[]).join(' '), m.rep].join(' ').toLowerCase().includes(q)));
+  return mapPeople().filter(m => {
+    const lead = m.kind === 'lead';
+    if(lead ? f.mapKind === 'members' : f.mapKind === 'leads') return false;
+    if(f.mapState && (m.state || '') !== f.mapState) return false;
+    // Rep, level and ring are about members: picking one leaves leads out
+    if(lead) return !f.mapRep && !f.mapTier && !f.mapRing &&
+      (!q || [m.name, m.business, m.address, m.status, m.source, m.salesRep].join(' ').toLowerCase().includes(q));
+    return (!f.mapRep || m.repId === f.mapRep) && (!f.mapTier || m.tier === f.mapTier) &&
+      (!f.mapRing || (f.mapRing === 'in' ? (m.rings||[]).length : !(m.rings||[]).length)) &&
+      (!q || [m.name, m.business, m.address, (m.rings||[]).join(' '), m.rep].join(' ').toLowerCase().includes(q));
+  });
+}
+function setMapState(v){ ui.mapState = v || null; drawMemberMap(true); }
+/* Members/leads/both and the state, redrawn in place when the leads arrive */
+function mapSalesToolsHTML(){
+  if(!canSales()) return '';
+  const kindChip = (val, label, dot) => `<button class="chip ${mapKindNow()===val?'on':''}" data-mk="mapKind" data-mv="${val}" onclick="setMapFilter('mapKind','${val}')">${dot ? `<span class="d-dot" style="background:${dot}"></span>` : ''}${label}</button>`;
+  const states = [...new Set(mapPeople().map(m => m.state).filter(Boolean))].sort();
+  return `<div class="map-tools" id="mapSalesTools">
+      ${isSalesRep() ? '' : `<div class="chips" style="margin:0">${kindChip('members','Members')}${kindChip('leads','Leads',LEAD_COLOUR)}${kindChip('both','Both')}</div>`}
+      <select class="sel map-state" onchange="setMapState(this.value)" style="width:auto;min-width:150px">
+        <option value="">Every state</option>${states.map(st => `<option value="${esc(st)}" ${ui.mapState===st?'selected':''}>${esc(st)}</option>`).join('')}</select>
+      ${!salesData.leads && !salesData.err.leads ? '<span class="row-sub">Loading leads…</span>' : ''}
+      ${salesData.err.leads ? `<span class="row-sub" style="color:var(--rust)">Leads could not load: ${esc(salesData.err.leads)}</span>` : ''}</div>`;
 }
 /* Each chip says how many it would show, so a choice that changes nothing
    (every Seedling member is in a ring, say) is plain to see rather than puzzling */
@@ -7255,8 +7297,8 @@ function mapChipCounts(){
   });
 }
 function vMemberMap(){
-  const head = `<div class="section-head"><div><h2>Member map</h2>
-    <div class="sub">${isRep() ? 'Your members, at their mailing addresses.' : 'Every active member at their mailing address.'} Tap a pin or a name for details.</div></div>
+  const head = `<div class="section-head"><div><h2>${isSalesRep() ? 'Lead map' : 'Member map'}</h2>
+    <div class="sub">${isSalesRep() ? 'Every open lead in Zoho, at the address on the lead.' : isRep() ? 'Your members, at their mailing addresses.' : 'Every active member at their mailing address.'} Tap a pin or a name for details.</div></div>
     ${mapData && !mapData.error ? `<button class="btn sm" id="mapRefresh" onclick="loadMapData(true)" ${mapBusy?'disabled':''}>${mapBusy?'Updating…':'Refresh'}</button>` : ''}</div>`;
   if(!API.live) return head + `<div class="empty">The map needs the live server.</div>`;
   loadMapData();            // once per visit, behind whatever is showing
@@ -7267,7 +7309,22 @@ function vMemberMap(){
   setTimeout(() => drawMemberMap('enter'), 0);
   const chip = (key, val, label, dot) => `<button class="chip ${(ui[key]||'')===val?'on':''}" data-mk="${key}" data-mv="${val}"
     onclick="setMapFilter('${key}','${val}')">${dot ? `<span class="d-dot" style="background:${dot}"></span>` : ''}${label}</button>`;
-  return head + `
+  const salesTools = mapSalesToolsHTML();
+  const paneTabs = `<div class="map-tabs">${['map','list'].map(v => `<button class="chip ${(ui.mapPane||'map')===v?'on':''}" onclick="ui.mapPane='${v}';document.querySelector('.map-wrap').dataset.pane='${v}';this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c===this));if('${v}'==='map'&&leafletMap)setTimeout(()=>leafletMap.invalidateSize(),50)">${v==='map'?'Map':'List'}</button>`).join('')}</div>
+    <div class="map-wrap" data-pane="${ui.mapPane||'map'}">
+      <div id="mapSlot" class="map-slot"></div>
+      <div class="map-list" id="mapList"></div>
+    </div>`;
+  // A sales rep: leads only, none of the member tools
+  if(isSalesRep()) return head + salesTools + `
+    <div class="map-tools">
+      <input class="map-search" placeholder="Find a lead, business or town…" value="${esc(ui.mapQ||'')}"
+        oninput="ui.mapQ=this.value;clearTimeout(window.__mq);window.__mq=setTimeout(()=>mapSearchDone(false),220)"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();ui.mapQ=this.value;clearTimeout(window.__mq);mapSearchDone(true)}">
+      <div class="chips" style="margin:0"><button class="chip" onclick="exportMapCSV()">Export these</button></div></div>
+    <div class="map-legend" id="mapLegend"></div>
+    <div class="map-meta" id="mapMeta"></div>` + paneTabs;
+  return head + salesTools + `
     <div class="map-tools">
       ${isRep() ? '' : repPicker('mapRep', reps, ui.mapRep, 'All reps')}
       <input class="map-search" placeholder="Find a member, business, ring or town…" value="${esc(ui.mapQ||'')}"
@@ -7304,6 +7361,7 @@ function setMapFilter(key, val){
 const REP_COLOURS = ['#2E5132','#AD7E21','#2C5A6E','#A2452C','#6B4E9B','#3E8E7E','#C2185B','#5D6D1E','#1F6FB2','#8D5524','#00897B','#7B1FA2'];
 var mapRepColour = new Map();
 function pinColour(m){
+  if(m.kind === 'lead') return LEAD_COLOUR;
   if(ui.mapColour === 'rep'){
     if(!m.repId) return '#9AA394';
     if(!mapRepColour.has(m.repId)) mapRepColour.set(m.repId, REP_COLOURS[mapRepColour.size % REP_COLOURS.length]);
@@ -7314,20 +7372,21 @@ function pinColour(m){
 function setMapColour(mode){
   ui.mapColour = mode === 'rep' ? 'rep' : null;
   document.querySelectorAll('.chip[data-mc]').forEach(c => c.classList.toggle('on', c.dataset.mc === (mode || 'level')));
-  (mapData.members || []).forEach(m => { const mk = mapMarkers.get(m.id); if(mk) mk.setStyle({ fillColor: pinColour(m) }); });
+  mapPeople().forEach(m => { const mk = mapMarkers.get(m.id); if(mk) mk.setStyle({ fillColor: pinColour(m) }); });
   document.querySelectorAll('#mapList .map-item').forEach(el => { const m = mapById.get(el.dataset.id); const d = el.querySelector('.d-dot'); if(m && d) d.style.background = pinColour(m); });
   mapLegend();
 }
 function mapLegend(){
   const el = document.getElementById('mapLegend'); if(!el || !mapData) return;
-  const shown = mapShown();
+  const all = mapShown(), shown = all.filter(m => m.kind !== 'lead'), leads = all.length - shown.length;
+  const leadKey = leads ? `<span class="lg"><span class="d-dot" style="background:${LEAD_COLOUR}"></span>Lead <b>${leads}</b></span>` : '';
   if(ui.mapColour === 'rep'){
     const by = new Map(); shown.forEach(m => { const k = m.repId || ''; by.set(k, (by.get(k) || 0) + 1); });
     el.innerHTML = [...by.entries()].sort((a,b) => b[1]-a[1]).map(([id, n]) => { const m = shown.find(x => (x.repId||'') === id);
-      return `<span class="lg"><span class="d-dot" style="background:${pinColour(m)}"></span>${esc(id ? splitRepName(m.rep).name : 'No rep')} <b>${n}</b></span>`; }).join('');
+      return `<span class="lg"><span class="d-dot" style="background:${pinColour(m)}"></span>${esc(id ? splitRepName(m.rep).name : 'No rep')} <b>${n}</b></span>`; }).join('') + leadKey;
   } else {
     el.innerHTML = Object.keys(TIER_COLOURS).map(t => { const n = shown.filter(m => m.tier === t).length;
-      return n ? `<span class="lg"><span class="d-dot" style="background:${TIER_COLOURS[t]}"></span>${esc(t)} <b>${n}</b></span>` : ''; }).join('');
+      return n ? `<span class="lg"><span class="d-dot" style="background:${TIER_COLOURS[t]}"></span>${esc(t)} <b>${n}</b></span>` : ''; }).join('') + leadKey;
   }
 }
 
@@ -7368,7 +7427,19 @@ function drawRingLayer(){
   })).addTo(leafletMap);
 }
 
+function leadPopup(m){
+  const addr = encodeURIComponent(m.address);
+  return `<div class="map-pop"><strong>${esc(m.name)}</strong> <span class="tag" style="background:#FBE4EE;color:${LEAD_COLOUR}">Lead</span>
+    ${m.business ? `<div>${esc(m.business)}</div>` : ''}<div class="mp-sub">${esc(m.address)}</div>
+    <div class="mp-sub">${esc([m.status, m.source, m.since ? 'since ' + fmt(m.since) : ''].filter(Boolean).join(' · '))}</div>
+    <div class="mp-sub">${m.salesRep ? 'Sales rep: ' + esc(m.salesRep) : 'No sales rep yet'}</div>
+    <div class="mp-actions">
+      <a href="https://www.google.com/maps/dir/?api=1&destination=${addr}" target="_blank" rel="noopener">Directions</a>
+      ${m.phone ? `<a href="tel:${esc(m.phone.replace(/[^0-9+]/g,''))}">Call</a>` : ''}
+      <a href="#" onclick="event.preventDefault();openLead('${m.id}')">Details</a></div></div>`;
+}
 function mapPopup(m){
+  if(m.kind === 'lead') return leadPopup(m);
   const addr = encodeURIComponent(m.address);
   const near = !(m.rings||[]).length && m.lat != null ? nearestRings(m, 3).filter(c => c.mi <= 40) : [];
   return `<div class="map-pop"><strong>${esc(m.name)}</strong>${m.tier ? ` <span class="tag tier tier-${esc(m.tier.toLowerCase().replace(/\s+/g,'-'))}">${esc(m.tier)}</span>` : ''}
@@ -7388,9 +7459,10 @@ function memberIds(){ if(memberIdSetFor !== S.members){ memberIdSet = new Set(S.
    hidden. Rebuilding 500 pins and rows on every keystroke was the lag. */
 var mapBuiltFor = null, mapById = new Map();
 function buildMapPins(){
-  if(mapBuiltFor === mapData) return false;
+  const people = mapPeople();
+  if(mapBuiltFor === people) return false;
   mapMarkers = new Map(); mapById = new Map(); mapRepColour = new Map();
-  (mapData.members || []).forEach(m => {
+  people.forEach(m => {
     mapById.set(m.id, m);
     if(m.lat == null) return;
     const mk = L.circleMarker([m.lat, m.lng], { radius: 8, color: '#fff', weight: 2, fillColor: pinColour(m), fillOpacity: .95 })
@@ -7398,13 +7470,13 @@ function buildMapPins(){
     mapMarkers.set(m.id, mk);
   });
   const list = document.getElementById('mapList');
-  if(list) list.innerHTML = (mapData.members || []).slice().sort((a,b) => String(a.name).localeCompare(String(b.name), undefined, {numeric:true})).map(m =>
+  if(list) list.innerHTML = people.slice().sort((a,b) => String(a.name).localeCompare(String(b.name), undefined, {numeric:true})).map(m =>
     `<button class="map-item ${m.lat == null ? 'unplaced' : ''}" data-id="${esc(m.id)}" onclick="focusMapMember('${m.id}')">
       <span class="d-dot" style="background:${pinColour(m)}"></span>
       <span class="mi-main"><span class="mi-name">${esc(m.name)}</span>
-        <span class="mi-sub">${esc([m.business, (m.address||'').split(',').slice(-3, -1).join(',').trim()].filter(Boolean).join(' · ') || '—')}</span></span>
+        <span class="mi-sub">${esc([m.kind === 'lead' ? 'Lead' + (m.status ? ', ' + m.status : '') : '', m.business, m.kind === 'lead' ? [m.city, m.state].filter(Boolean).join(', ') : (m.address||'').split(',').slice(-3, -1).join(',').trim()].filter(Boolean).join(' · ') || '—')}</span></span>
       ${m.lat == null ? '<span class="mi-tag">not placed</span>' : ''}</button>`).join('') + `<div class="empty" id="mapNone" style="margin:10px" hidden>Nobody matches.</div>`;
-  mapBuiltFor = mapData;
+  mapBuiltFor = people;
   return true;
 }
 async function drawMemberMap(fit){
@@ -7448,9 +7520,12 @@ async function drawMemberMap(fit){
   }
   drawRingLayer();
   const meta = document.getElementById('mapMeta');
-  if(meta) meta.innerHTML = `<strong>${shown.length}</strong> member${shown.length===1?'':'s'}${placed.length < shown.length ? ` · ${placed.length} on the map` : ''}
-    ${mapData.pending ? ` · ${mapData.pending} address${mapData.pending===1?'':'es'} still being placed — press Refresh in a few minutes` : ''}
-    ${mapData.noAddress ? ` · ${mapData.noAddress} with no address in Zoho` : ''}`;
+  const kindNow = mapKindNow(), nLeads = shown.filter(m => m.kind === 'lead').length, nMem = shown.length - nLeads, ld = salesData.leads;
+  if(meta) meta.innerHTML = `${kindNow !== 'leads' ? `<strong>${nMem}</strong> member${nMem===1?'':'s'}` : ''}${kindNow === 'both' ? ' · ' : ''}${kindNow !== 'members' ? `<strong>${nLeads}</strong> lead${nLeads===1?'':'s'}` : ''}${placed.length < shown.length ? ` · ${placed.length} on the map` : ''}
+    ${kindNow !== 'members' && ld && ld.pending ? ` · ${ld.pending} lead address${ld.pending===1?'':'es'} still being placed` : ''}
+    ${kindNow !== 'members' && ld && ld.noAddress ? ` · ${ld.noAddress} lead${ld.noAddress===1?'':'s'} with no street address in Zoho` : ''}
+    ${kindNow !== 'leads' && mapData.pending ? ` · ${mapData.pending} address${mapData.pending===1?'':'es'} still being placed — press Refresh in a few minutes` : ''}
+    ${kindNow !== 'leads' && mapData.noAddress ? ` · ${mapData.noAddress} with no address in Zoho` : ''}`;
   if(list){ list.querySelectorAll('.map-item').forEach(el => { el.hidden = !ids.has(el.dataset.id); });
     const none = document.getElementById('mapNone'); if(none) none.hidden = shown.length > 0; }
   mapLegend();
@@ -7460,7 +7535,7 @@ async function drawMemberMap(fit){
    mark the spot, open their card */
 var mapHere = null;
 function focusMapMember(id){
-  const m = mapById.get(id) || (mapData && (mapData.members || []).find(x => x.id === id));
+  const m = mapById.get(id) || (mapData && mapPeople().find(x => x.id === id));
   const mk = mapMarkers.get(id);
   if(!mk || !m || m.lat == null){
     // Not pinned yet: Google Maps can still find the address
@@ -7506,8 +7581,8 @@ async function mapSearchDone(enter){
   if(hits.length === 1 || (enter && hits.length)) focusMapMember((placed[0] || hits[0]).id);
 }
 /** From a member's page: open the map on them */
-function showOnMap(id){
-  ui.mapRep = null; ui.mapTier = null; ui.mapRing = null; ui.mapQ = '';
+function showOnMap(id, kind){
+  ui.mapRep = null; ui.mapTier = null; ui.mapRing = null; ui.mapQ = ''; ui.mapState = null; ui.mapKind = kind || null; ui.keepMapKind = true;
   setView('map');
   const ready = () => { if(!leafletMap || !mapCluster || !mapData || mapData.error) return false;
     const mk = mapMarkers.get(id); return mk ? mapCluster.hasLayer(mk) : mapMarkers.size > 0; };
@@ -7519,10 +7594,13 @@ function showOnMap(id){
 function exportMapCSV(){
   const shown = mapShown();
   if(!shown.length) return toast('Nobody to export');
-  downloadCSV(`members-on-map-${TODAY_S}.csv`, [['Member','Business','Level','Address','Phone','Growth Ring','Rep','Closest ring if none','Miles'],
-    ...shown.map(m => { const n = !(m.rings||[]).length && m.lat != null ? nearestRings(m, 1)[0] : null;
+  const leads = mapKindNow() !== 'members';
+  downloadCSV(`${mapKindNow() === 'leads' ? 'leads' : 'members'}-on-map-${TODAY_S}.csv`, [['Member','Business','Level','Address','Phone','Growth Ring','Rep','Closest ring if none','Miles',
+      ...(leads ? ['Type','State','Lead status','Lead source','Lead since','Sales rep'] : [])],
+    ...shown.map(m => { const lead = m.kind === 'lead', n = !lead && !(m.rings||[]).length && m.lat != null ? nearestRings(m, 1)[0] : null;
       return [m.name, m.business || '', m.tier || '', m.address || '', m.phone || '', (m.rings||[]).join(', '), m.rep ? splitRepName(m.rep).name : '',
-        n ? n.name : '', n ? Math.round(n.mi) : '']; })]);
+        n ? n.name : '', n ? Math.round(n.mi) : '',
+        ...(leads ? [lead ? 'Lead' : 'Member', m.state || '', lead ? m.status : '', lead ? m.source : '', lead ? (m.since || '') : '', lead ? m.salesRep : ''] : [])]; })]);
 }
 
 /* A pie (donut) chart with a legend you can tap. segs: [{label, value, color, go}] */
@@ -8359,6 +8437,7 @@ function closeSearch(){ const b=document.getElementById('gres'); if(b){b.classLi
 
 /* ══════════════════ NAV + RENDER ══════════════════ */
 function navItems(){
+  if(isSalesRep()) return [['sales','Sales','◉'],['leads','Leads','☰'],['map','Lead map','▦'],['calendar','Calendar','▦']];
   // Kept deliberately short. A rep has four places to go, not eleven.
   if(isRep()) return [
     ['today','Today','◉'],
@@ -8385,6 +8464,11 @@ function navItems(){
 }
 
 function navGroups(){
+  // Sales reps: no support-only screens (A/R over 60 days, rings, visits, hours)
+  if(isSalesRep()) return [
+    ['Sales Hub', [['sales','Sales dashboard'],['leads','Leads'],['map','Lead map'],['events','Events & summits'],['calendar','Calendar']]],
+    ['Your work', [['resources','Forms'],['access','Your account & Claude']]],
+  ];
   if(isRep()) return [
     ['', [['today','Today'],['rings','My Rings'],['people','People'],['onboarding','Onboarding'],['ar','A/R over 60 days'],['map','Member map'],['calendar','Calendar'],['events','Events & summits']]],
     ['Your work', [['timesheet','Hours & expenses'],['resources','Forms'],['callsheet','Call sheet'],['access','Your account & Claude'],
@@ -8392,6 +8476,7 @@ function navGroups(){
   ];
   const office = [
     ['', [['dash','Overview'],['manager','Rep manager'],['approvals','Approvals'],['calendar','Calendar'],['summits','Summits']]],
+    ...(canSales() ? [['Sales Hub', [['sales','Sales dashboard'],['leads','Leads']]]] : []),
     ['Records', [['members','Members'],['ar','A/R over 60 days'],['map','Member map'],['allrings','Rings'],['visits','Visits'],['unaffiliated','Not in a Growth Ring'],['onboarding','Onboarding']]],
     ['Member Development', [...(teamCan('devel') ? [['devel','Hand-offs & coaches']] : []), ...(teamCan('candidates') ? [['candidates','Rep candidates']] : [])]],
     ['Reporting', [['reports','Reports'],['coverage','Coverage'],['insights','Retention'],['timesheet','Hours & expenses']]],
@@ -8441,10 +8526,12 @@ function drill(v, setup){
 function drillBackBar(){
   if(!ui.drilled || ui.drilled !== ui.view || !(ui.trail || []).length) return '';
   const from = ui.trail[ui.trail.length - 1];
-  const name = from.view === 'dash' ? 'Overview' : from.view === 'today' ? 'Today' : (VIEW_TITLE[from.view] || 'where you were');
-  return `<button class="back" onclick="goBack('${isRep() ? 'today' : 'dash'}')">← Back to ${esc(name)}</button>`;
+  const name = from.view === 'dash' ? 'Overview' : from.view === 'today' ? 'Today' : from.view === 'sales' ? 'Sales dashboard' : (VIEW_TITLE[from.view] || 'where you were');
+  return `<button class="back" onclick="goBack('${homeView()}')">← Back to ${esc(name)}</button>`;
 }
-function setView(v){ ui.drilled=null; goingTo(); ui.trail = []; ui.view=v; ui.accSec=null; ui.ringId=null; ui.memberId=null; ui.facId=null; ui.eventId=null; ui.q=''; ui.ringHealth=null; resetPaging(); closeSheet(); render(); }
+function setView(v){ if(v === 'map' && !ui.keepMapKind) ui.mapKind = null;   // the menu's map starts on members
+  ui.keepMapKind = false;
+  ui.drilled=null; goingTo(); ui.trail = []; ui.view=v; ui.accSec=null; ui.ringId=null; ui.memberId=null; ui.facId=null; ui.eventId=null; ui.q=''; ui.ringHealth=null; resetPaging(); closeSheet(); render(); }
 function openRing(id){ goingTo(); ui.ringId=id; ui.view='ringDetail'; closeSheet(); render(); }
 function openMember(id){ goingTo(); ui.memberId=id; ui.view='memberDetail'; closeSheet(); render(); }
 function openFac(id){ goingTo(); ui.facId=id; ui.view='facDetail'; closeSheet(); render(); }
@@ -8453,7 +8540,7 @@ function logout(){ placeByScreen = {};
   elevation = { token: null, until: 0 }; keepElevation(); accessStatus = null; accessData = null; myDevices = null; ui.twoStep = null;
   try{ localStorage.removeItem('rephub_user'); localStorage.removeItem('rephub_team'); localStorage.removeItem('rephub_retention'); localStorage.removeItem('rephub_map'); localStorage.removeItem('rephub_summits'); sessionStorage.removeItem('rephub_screen'); }catch(e){}
   retentionData = null; retentionFresh = false; summitList = null; summitFresh = false; summitMine = null; summitDetail = null; summitDetails = {}; mapData = null; mapFresh = false;
-  mgrData = null; myGoal = undefined; onboard = null; repMail = null; repMailP = null; arData = null;
+  salesData = { summary: null, leads: null, err: {} }; mgrData = null; myGoal = undefined; onboard = null; repMail = null; repMailP = null; arData = null;
   serverUsers = null; zohoReps = null; usersLoadedAt = 0;
   try{ localStorage.removeItem('rephub_mode'); }catch(e){}
   API.setToken(null); ui.me=null; previewRepId=null; officeIdBeforePreview=null; selfRepView=false; render(); }
@@ -9847,7 +9934,7 @@ function renderContentSafe(el){
       <div class="callout rust"><strong>${esc(e.message||'Unknown error')}</strong>
         Your other screens should still work. If this keeps happening, resetting the data on this device usually clears it.</div>
       <div class="btnrow">
-        <button class="btn" onclick="setView(isRep()?'today':'dash')">Go to the home screen</button>
+        <button class="btn" onclick="setView(homeView())">Go to the home screen</button>
         <button class="btn danger" onclick="resetDemo()">Reset data on this device</button>
       </div>`;
   }
@@ -9855,7 +9942,7 @@ function renderContentSafe(el){
 const VIEW_TITLE = { manager:'Rep manager', approvals:'Approvals', calendar:'Calendar', members:'Members', map:'Member map', summits:'Summits', summitDetail:'Summits', allrings:'Rings',
   visits:'Visits', unaffiliated:'Not in a Growth Ring', reports:'Reports', coverage:'Coverage', insights:'Retention', team:'Reps', repAccount:'Reps',
   reminders:'Reminders', ar:'A/R over 60 days', events:'Events & summits', timesheet:'Hours and expenses', checks:'System check', settings:'Settings', access:'Access & security',
-  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates' };
+  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates', sales:'Sales dashboard', leads:'Leads' };
 function renderContentInner(el){
   const v=ui.view;
   // A screen switched off by the owner can't be reached by a stale tab or link either
@@ -9863,6 +9950,7 @@ function renderContentInner(el){
   if(v==='onboarding'){ el.innerHTML=vOnboarding(); return; }
   if(v==='devel'){ el.innerHTML=vDevel(); return; }
   if(v==='candidates'){ el.innerHTML=vCandidates(); return; }
+  if(v==='sales' || v==='leads'){ el.innerHTML = canSales() ? (v==='sales' ? vSales() : vLeads()) : noAccess(v==='sales' ? 'Sales dashboard' : 'Leads'); return; }
   if(!canView(v)){ el.innerHTML = noAccess(VIEW_TITLE[v] || 'This screen'); return; }
   if(v==='ringDetail'){ el.innerHTML=vRingDetail(); return; }
   if(v==='memberDetail'){ el.innerHTML=vMemberDetail(); return; }
@@ -9881,6 +9969,7 @@ function renderContentInner(el){
     if(v==='map'){ el.innerHTML=vMemberMap(); return; }
     // Their Email button, Connect Claude and devices (it fell through to Today)
     if(v==='access'){ el.innerHTML=vAccess(); return; }
+    if(isSalesRep()){ el.innerHTML=vSales(); return; }      // their home; rep screens are not theirs
     el.innerHTML=v==='rings'?vMyRings():v==='people'?vPeople():v==='requests'?vRequests():v==='progress'?vMyProgress():vToday();
     return;
   }
@@ -9942,7 +10031,8 @@ function refreshAfterSend(){
 function tabbarHTML(){
   // Four screens and "More". Office people used to get the first five of
   // eleven with no way to reach Settings, Reps or Reports on a phone.
-  const main = isRep()
+  const main = isSalesRep() ? [['sales','Sales'],['leads','Leads'],['map','Map'],['calendar','Calendar']]
+    : isRep()
     ? [['today','Today'],['rings','Rings'],['calendar','Calendar'],['timesheet','Hours']]
     // The first four screens this person can open, Overview first
     : [['dash','Overview'],['approvals','Approvals'],['calendar','Calendar'],['members','Members'],['manager','Reps'],
@@ -9955,7 +10045,7 @@ function tabbarHTML(){
   const tabs = main.map(tab);
   const more = `<button class="${inMain?'':'active'}" onclick="openMoreMenu()">${icon('more',21)}<span>More</span></button>`;
   // Reps get the + in the middle of the bar, where a thumb lands
-  if(isRep()) tabs.splice(2, 0, `<button class="tab-add" onclick="openQuickAdd()" aria-label="Add a call, expense, hours or visit"><span>${icon('plus',24)}</span></button>`);
+  if(isRep() && !isSalesRep()) tabs.splice(2, 0, `<button class="tab-add" onclick="openQuickAdd()" aria-label="Add a call, expense, hours or visit"><span>${icon('plus',24)}</span></button>`);
   return tabs.join('') + more;
 }
 function render(){
@@ -10925,6 +11015,170 @@ function vUnaffiliated() {
       }).join('')}`).join('') || `<div class="empty">Everyone is in a Growth Ring.</div>`}`;
 }
 
+/* ══════════════════ SALES HUB (Phase 0 prototype) ══════════════════
+   Agreed with Dale and Mel on the 1 Dec 2026 Sales Hub call: a sales dashboard,
+   the leads newest first, and leads on the map by state. Reads live Zoho data
+   and changes nothing. Sales areas, call logging and the Monday email to each
+   sales rep come next (Phase 1). */
+var salesData = { summary: null, leads: null, err: {} };
+var salesBusy = false;
+function loadSales(force){
+  if(!canSales() || salesBusy || (!force && salesData.summary && salesData.leads)) return;
+  salesBusy = true;
+  const q = force ? '?fresh=1' : '';
+  Promise.all([
+    API.call('/sales/summary').then(v => { salesData.summary = v; delete salesData.err.summary; }).catch(e => { salesData.err.summary = e.message || 'Could not load'; }),
+    API.call('/sales/leads' + q).then(v => { salesData.leads = v; delete salesData.err.leads; }).catch(e => { salesData.err.leads = e.message || 'Could not load'; }),
+  ]).finally(() => {
+    salesBusy = false;
+    if(ui.view === 'map' && document.getElementById('memberMap')){
+      const t = document.getElementById('mapSalesTools'); if(t) t.outerHTML = mapSalesToolsHTML();
+      drawMemberMap(mapKindNow() !== 'members');   // fit to the leads when they are what is shown
+    } else if(['sales','leads','map'].includes(ui.view)) renderContent();
+    if(force) toast('Up to date with Zoho');
+  });
+}
+const leadList = () => (salesData.leads && salesData.leads.leads) || [];
+const leadDay = l => String(l.created || l.since || '').slice(0, 10);
+function leadTags(l){
+  return `${l.status ? `<span class="tag">${esc(l.status)}</span>` : ''}${l.salesRep ? '' : ' <span class="tag soon" title="Sales Rep is empty on this lead in Zoho">No sales rep</span>'}`;
+}
+function leadRow(l){
+  return `<div class="row tight clicky" onclick="openLead('${esc(l.id)}')">
+    <div style="display:flex;gap:10px;align-items:center;flex:1;min-width:0">
+      <div class="av" style="background:#FBE4EE;color:${LEAD_COLOUR}">${esc(initials(l.name || '?'))}</div>
+      <div class="row-main"><div class="row-title">${esc(l.name)} ${leadTags(l)}</div>
+        <div class="row-sub">${esc([l.business, [l.city, l.state].filter(Boolean).join(', '), l.source, l.since ? 'since ' + fmt(l.since) : ''].filter(Boolean).join(' · ') || '—')}</div></div></div></div>`;
+}
+function vSales(){
+  loadSales();
+  const sm = salesData.summary, ld = salesData.leads, err = salesData.err;
+  const wk = sm ? sm.calls.weekStart : null;
+  const leads = leadList();
+  const newWeek = wk ? leads.filter(l => leadDay(l) >= wk).length : null;
+  const newMonth = leads.filter(l => leadDay(l).slice(0, 7) === TODAY_S.slice(0, 7)).length;
+  const tile = (n, label, opts = {}) => `<div class="stat ${opts.go ? 'click' : ''}" ${opts.go ? `onclick="${opts.go}"` : ''} ${opts.title ? `title="${esc(opts.title)}"` : ''}>
+    <div class="n" ${opts.colour ? `style="color:${opts.colour}"` : ''}>${n == null ? '…' : n}</div><div class="l">${label}</div></div>`;
+  const calls = sm ? sm.calls : null;
+  const callN = calls ? (calls.thisWeek == null ? '—' : `${calls.thisWeek}<span style="font-size:.55em;opacity:.6"> / ${calls.quota}</span>`) : null;
+  const mem = sm ? sm.members : null;
+  const events = sm ? sm.events : [];
+  return `<div class="hello"><h2>Sales Hub</h2><div class="sub">${todayLong()} · new leads, calls and upcoming events</div></div>
+    <div class="callout info"><strong>Prototype for Dale and Mel</strong>
+      Live Zoho data, read only: nothing here changes Zoho. Sales areas, logging calls on a lead and the Monday email to each sales rep come next, once Dale's areas and rep list are in.</div>
+    ${err.summary || err.leads ? `<div class="callout rust"><strong>Some of this could not load</strong>${esc(err.summary || err.leads)}
+      <div class="btnrow" style="margin-top:9px"><button class="btn sm" onclick="loadSales(true)">Try again</button></div></div>` : ''}
+    <div class="stats mini">
+      ${tile(ld ? newWeek : null, 'New leads this week', { go: "drill('leads',()=>{ui.leadSince='week'})", colour: 'var(--accent)', title: 'Leads created in Zoho since Monday' })}
+      ${tile(callN, 'Calls this week', { colour: calls && calls.thisWeek != null && calls.thisWeek < calls.quota ? 'var(--rust)' : 'var(--primary)',
+        title: calls ? `Calls logged in Zoho since Monday ${fmt(calls.weekStart)}, against the quota of ${calls.quota} a week` : '' })}
+      ${tile(ld ? ld.total : null, 'Open leads', { go: "drill('leads')" })}
+      ${tile(mem ? mem.active : null, 'Active members')}
+      ${tile(mem ? '+' + mem.joinedQuarter : null, mem ? `Joined in ${esc(mem.quarter)}` : 'Joined this quarter', { colour: 'var(--primary)', title: 'Active members whose paid start date in Zoho is this calendar quarter' })}
+      ${tile(mem ? '+' + mem.joinedYear : null, mem ? `Joined in ${esc(mem.year)}` : 'Joined this year', { colour: 'var(--primary)', title: 'Calendar year until Symbiz confirms when its fiscal year starts' })}
+    </div>
+    ${calls && calls.thisWeek === 0 ? `<div class="card nudge">${icon('phone',18)}<div style="flex:1"><strong>No calls logged in Zoho this week</strong>
+      <div class="row-sub">The quota is ${calls.quota} calls a week. Logging a call on a lead from here comes in the next step; until then this counts calls entered in Zoho.</div></div></div>` : ''}
+    <div class="dash-pair">
+      <div class="card"><div class="trend-t" style="display:flex;justify-content:space-between;align-items:center">Newest leads
+        ${ld ? `<span class="row-sub">${newMonth} this month</span>` : ''}</div>
+        ${!ld && !err.leads ? skeleton(5) : leads.slice(0, 8).map(leadRow).join('') || '<div class="empty">No open leads in Zoho.</div>'}
+        ${leads.length > 8 ? `<div class="btnrow" style="margin-top:8px"><button class="btn sm" onclick="drill('leads')">All ${leads.length} leads</button>
+          <button class="btn sm" onclick="leadsOnMap()">${icon('pin',14)} On the map</button></div>` : ''}</div>
+      <div class="card"><div class="trend-t">Upcoming Symbiz events</div>
+        ${!sm && !err.summary ? skeleton(4) : events.map(e => { const known = (S.events || []).some(x => x.id === e.id);
+          return `<div class="row tight ${known ? 'clicky' : ''}" ${known ? `onclick="openEvent('${esc(e.id)}')"` : ''}><div class="row-main">
+            <div class="row-title">${esc(e.title)}</div>
+            <div class="row-sub">${fmt(e.date)}${e.time ? ' · ' + esc(e.time) : ''} · ${esc(e.type)}${e.city || e.state ? ' · ' + esc([e.city, e.state].filter(Boolean).join(', ')) : ''}${e.registrationCount ? ` · ${e.registrationCount} registered` : ''}</div></div></div>`; }).join('')
+          || '<div class="empty">No upcoming events on the portal.</div>'}</div>
+    </div>
+    ${isOffice() && ld ? salesGapsCard(ld) : ''}
+    <div class="row-sub" style="margin-top:10px">From Zoho ${sm ? 'at ' + new Date(sm.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''} ·
+      <a href="#" onclick="event.preventDefault();loadSales(true)">Refresh</a></div>`;
+}
+/* Gaps in the lead data that stop leads going on the map or to an area (roadmap risk) */
+function salesGapsCard(ld){
+  const rows = [
+    [ld.noState, 'have no state', 'They cannot be given to a sales area.'],
+    [ld.noAddress, 'have no street address', 'They cannot go on the map.'],
+    [ld.unassigned, 'have no sales rep', 'Sales Rep on the lead in Zoho. Areas will fill this in Phase 1.'],
+  ].filter(r => r[0]);
+  if(!rows.length) return '';
+  return `<div class="card"><div class="trend-t">Lead data to fill in Zoho</div>
+    ${rows.map(([n, what, why]) => `<div class="row tight"><div class="row-main"><div class="row-title">${n} of ${ld.total} leads ${what}</div>
+      <div class="row-sub">${why}</div></div></div>`).join('')}</div>`;
+}
+function leadsOnMap(id){
+  if(id) return showOnMap(id, isSalesRep() ? null : 'both');
+  ui.mapRep = null; ui.mapTier = null; ui.mapRing = null; ui.mapQ = ''; ui.mapKind = isSalesRep() ? null : 'leads';
+  drill('map', () => { ui.mapKind = isSalesRep() ? null : 'leads'; });
+}
+
+/* Every open lead, newest first, with search, status and state */
+function leadsShown(){
+  const q = (ui.leadQ || '').trim().toLowerCase();
+  const wk = salesData.summary ? salesData.summary.calls.weekStart : null;
+  return leadList().filter(l =>
+    (!ui.leadStatus || l.status === ui.leadStatus) && (!ui.leadState || (ui.leadState === '-' ? !l.state : l.state === ui.leadState)) &&
+    (ui.leadSince !== 'week' || !wk || leadDay(l) >= wk) &&
+    (!q || [l.name, l.business, l.city, l.state, l.source, l.status, l.email, l.phone, l.salesRep].join(' ').toLowerCase().includes(q)));
+}
+function leadRowsHTML(){
+  const shown = leadsShown(), max = ui.leadShow || 100;
+  return `<div class="row-sub" style="margin:4px 0 8px"><strong>${shown.length}</strong> lead${shown.length === 1 ? '' : 's'}</div>
+    ${shown.slice(0, max).map(leadRow).join('') || '<div class="empty">No lead matches.</div>'}
+    ${shown.length > max ? `<div class="btnrow" style="margin-top:8px"><button class="btn sm" onclick="ui.leadShow=${max + 100};document.getElementById('leadList').innerHTML=leadRowsHTML()">Show more</button></div>` : ''}`;
+}
+function setLeadFilter(key, val){ ui[key] = val || null; ui.leadShow = 100; renderContent(); }
+function vLeads(){
+  loadSales();
+  const ld = salesData.leads;
+  const head = `<div class="section-head"><div><h2>Leads</h2>
+    <div class="sub">Every open lead in Zoho, newest first. Read only for now.</div></div>
+    <div class="btnrow"><button class="btn sm" onclick="leadsOnMap()">${icon('pin',14)} Map</button>
+      <button class="btn sm" onclick="exportLeads()">Export CSV</button></div></div>`;
+  if(salesData.err.leads && !ld) return head + `<div class="callout rust"><strong>Could not load the leads</strong>${esc(salesData.err.leads)}
+    <div class="btnrow" style="margin-top:9px"><button class="btn sm" onclick="loadSales(true)">Try again</button></div></div>`;
+  if(!ld) return head + `<div class="card">${skeleton(8)}</div>`;
+  const all = leadList();
+  const count = (k, v) => all.filter(l => l[k] === v).length;
+  const statuses = [...new Set(all.map(l => l.status).filter(Boolean))].sort((a, b) => count('status', b) - count('status', a));
+  const states = [...new Set(all.map(l => l.state).filter(Boolean))].sort();
+  const chip = (key, val, label) => `<button class="chip ${(ui[key] || '') === val ? 'on' : ''}" onclick="setLeadFilter('${key}','${esc(val)}')">${label}</button>`;
+  return head + `
+    <div class="map-tools">
+      <input class="map-search" placeholder="Find a lead, business, town, source…" value="${esc(ui.leadQ || '')}"
+        oninput="ui.leadQ=this.value;ui.leadShow=100;clearTimeout(window.__lq);window.__lq=setTimeout(()=>{const b=document.getElementById('leadList');if(b)b.innerHTML=leadRowsHTML()},200)">
+      <select class="sel" onchange="setLeadFilter('leadState',this.value)" style="width:auto;min-width:150px">
+        <option value="">Every state</option>${states.map(st => `<option value="${esc(st)}" ${ui.leadState === st ? 'selected' : ''}>${esc(st)} (${count('state', st)})</option>`).join('')}
+        ${ld.noState ? `<option value="-" ${ui.leadState === '-' ? 'selected' : ''}>No state (${ld.noState})</option>` : ''}</select>
+    </div>
+    <div class="chips">${chip('leadSince', '', 'Any time')}${chip('leadSince', 'week', 'New this week')}</div>
+    <div class="chips">${chip('leadStatus', '', 'Every status')}${statuses.map(st => chip('leadStatus', st, `${esc(st)} <span class="chip-n">${count('status', st)}</span>`)).join('')}</div>
+    <div id="leadList">${leadRowsHTML()}</div>`;
+}
+function exportLeads(){
+  const shown = leadsShown();
+  if(!shown.length) return toast('No leads to export');
+  downloadCSV(`leads-${TODAY_S}.csv`, [['Lead','Business','Status','Source','Lead since','Email','Phone','Street','City','State','Zip','Sales rep','Sales region'],
+    ...shown.map(l => [l.name, l.business, l.status, l.source, l.since || '', l.email, l.phone, l.street, l.city, l.state, l.zip, l.salesRep, l.region])]);
+}
+function openLead(id){
+  const l = leadList().find(x => String(x.id) === String(id));
+  if(!l) return toast('That lead is not in the list any more');
+  const line = (label, v) => v ? `<div class="row tight"><div class="row-main"><div class="row-sub">${label}</div><div class="row-title" style="font-weight:500">${v}</div></div></div>` : '';
+  const phone = l.phone ? `<a href="tel:${esc(l.phone.replace(/[^0-9+]/g, ''))}">${esc(l.phone)}</a>` : '';
+  openModal(`<h3>${esc(l.name)}</h3><p class="lead">${esc(l.business || 'Lead')}${l.status ? ' · ' + esc(l.status) : ''}</p>
+    ${line('Phone', phone)}${line('Email', l.email ? `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : '')}
+    ${line('Address', esc(l.address))}
+    ${line('Source', esc(l.source))}${line('Lead since', l.since ? fmt(l.since) : '')}
+    ${line('Follow-up date', l.followUp ? fmt(l.followUp) : '')}
+    ${line('Sales rep', esc(l.salesRep || 'None yet'))}${line('Sales region', esc(l.region))}
+    <div class="m-actions"><button class="btn" onclick="closeModal()">Close</button>
+      ${l.lat != null ? `<button class="btn primary" onclick="closeModal();leadsOnMap('${esc(l.id)}')">Show on map</button>`
+        : l.address ? `<a class="btn primary" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.address)}" target="_blank" rel="noopener" onclick="closeModal()">Open in Google Maps</a>` : ''}</div>`);
+}
+
 /* ══════════════════ RESOURCES ══════════════════ */
 /* ═══════════ JEREMY'S REQUESTS (28 Oct) ═══════════
    Onboarding (everyone, reps see their own), Rep candidates (Mel, Jeremy and
@@ -11165,11 +11419,12 @@ function teamAccessBox(){
   if(teamAccessData.error) return `<div class="callout rust">${esc(teamAccessData.error)}</div>`;
   const pick = (key, label, hint) => `<label style="display:block;font-weight:600;margin:4px 0">${label}</label><div class="row-sub" style="margin-bottom:6px">${hint}</div>
     <div class="pick-list" style="max-height:30vh;overflow:auto;margin-bottom:14px">${teamAccessData.people.map(p => `<label class="pick" style="display:flex;gap:8px;align-items:center;padding:4px 0">
-      <input type="checkbox" class="ta-${key}" value="${esc(p.id)}" style="width:auto" ${teamAccessData[key].includes(String(p.id)) ? 'checked' : ''} onchange="saveTeamAccess('${key}')">
+      <input type="checkbox" class="ta-${key}" value="${esc(p.id)}" style="width:auto" ${(teamAccessData[key] || []).includes(String(p.id)) ? 'checked' : ''} onchange="saveTeamAccess('${key}')">
       <span>${esc(p.name)} <span class="muted">${esc(p.email || '')} · ${p.role === 'rep' ? 'rep' : 'office'}</span></span></label>`).join('')}</div>`;
   return `<div class="card">
     ${pick('devPeople', 'Member Development', 'Get the Member Development dashboard, an email for each hand-off, and can offboard members. (Elvin.) People who manage reps can see it too.')}
-    ${pick('candidatePeople', 'Rep candidates', 'Can see and edit the rep candidates list. Member Development can always see it. (Mel and Jeremy.)')}</div>`;
+    ${pick('candidatePeople', 'Rep candidates', 'Can see and edit the rep candidates list. Member Development can always see it. (Mel and Jeremy.)')}
+    ${pick('salesPeople', 'Sales Hub', 'Sales reps. Tick their rep account: they get the Sales Hub (sales dashboard, leads, lead map) instead of the rep screens, with no A/R or rings. The office with Members access always sees the Sales Hub. (Dale.)')}</div>`;
 }
 /* Copy to Zoho (James: one source of truth). Nothing in Rep Hub changes: it
    only sends Zoho a copy, and the check below shows it matches before anyone
@@ -12963,7 +13218,7 @@ function signInAs(user, { keepView } = {}){
   const isRep = user.role === 'rep';
   const id = isRep ? (user.zoho_owner_id || user.id) : user.id;
   const entry = { id, name: user.name, email: user.email, role: user.role, region: user.region || '',
-    owner: !!user.owner, perms: user.perms || null,
+    owner: !!user.owner, perms: user.perms || null, sales: !!user.sales,
     // Office people who are also a rep: their own rep record in Zoho
     zohoId: !isRep ? (user.zoho_owner_id || null) : null, loginId: user.id };
   const at = PEOPLE.findIndex(p => p.id === id);
@@ -12974,9 +13229,9 @@ function signInAs(user, { keepView } = {}){
   const same = ui.me === id;
   ui.me = id;
   if(keepView && same) return;
-  ui.view = isRep ? 'today' : 'dash';
+  ui.view = isRep ? (user.sales ? 'sales' : 'today') : 'dash';
   if(!resumingSession) applyGoto();      // a link from an email, followed after signing in
-  if (isRep && !user.zoho_owner_id) {
+  if (isRep && !user.zoho_owner_id && !user.sales) {
     setTimeout(()=>toast('Your login is not linked to a Zoho contact yet — ask the office'), 400);
   }
 }

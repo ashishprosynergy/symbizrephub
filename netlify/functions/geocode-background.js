@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Background: puts member addresses on the map (see src/lib/geocode.js).
+ * Background: puts member (and Sales Hub lead) addresses on the map (see src/lib/geocode.js).
  * Started by the member map when some addresses are not placed yet; runs up
  * to ~14 minutes, then the next visit to the map carries on.
  */
@@ -19,7 +19,9 @@ exports.handler = async (event) => {
     await migrate();
     const members = (await zoho.coql(queries.allActiveMembers())).map(fromZoho.member)
       .filter(m => /^active$/i.test(m.status)).map(m => ({ ...m, state: m.region }));
-    const out = await geo.geocodeMissing(members, { budgetMs: 13 * 60 * 1000 });
+    // Sales Hub leads after members, in the same run
+    const leads = await require('../../src/sales').activeLeads().catch(() => []);
+    const out = await geo.geocodeMissing(members.concat(leads), { budgetMs: 13 * 60 * 1000 });
     console.log('[geocode-background]', JSON.stringify(out));
   } catch (e) {
     console.error('[geocode-background] failed:', e.message);

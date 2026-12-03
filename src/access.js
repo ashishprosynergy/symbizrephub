@@ -60,10 +60,11 @@ let cache = null;
 const TTL = 10_000;
 async function load() {
   if (cache && Date.now() - cache.at < TTL) return cache;
-  let perms = {}, twoStep = {};
-  const s = await require('./db').settings({ permissions: '{}', two_step: '{}', owner_user_id: '' });   // one trip, not three
+  let perms = {}, twoStep = {}, salesIds = [];
+  const s = await require('./db').settings({ permissions: '{}', two_step: '{}', owner_user_id: '', salesPeople: '[]' });   // one trip, not three
   try { perms = JSON.parse(s.permissions) || {}; } catch (_) { /* defaults */ }
   try { twoStep = JSON.parse(s.two_step) || {}; } catch (_) { /* defaults */ }
+  try { const a = JSON.parse(s.salesPeople); salesIds = Array.isArray(a) ? a.map(String) : []; } catch (_) { /* nobody */ }
   const ownerId = s.owner_user_id || null;
   const merged = {};
   for (const role of ROLES) {
@@ -75,7 +76,7 @@ async function load() {
   }
   const ts = {};
   for (const k of Object.keys(TWO_STEP_DEFAULTS)) ts[k] = typeof twoStep[k] === 'boolean' ? twoStep[k] : TWO_STEP_DEFAULTS[k];
-  cache = { at: Date.now(), ownerId, perms: merged, twoStep: ts };
+  cache = { at: Date.now(), ownerId, perms: merged, twoStep: ts, salesIds };
   return cache;
 }
 function clear() { cache = null; }
@@ -94,6 +95,10 @@ async function permsFor(user) {
 async function isOwner(user) {
   const a = await load();
   return !!(user && a.ownerId && user.id === a.ownerId);
+}
+/** Ticked for the Sales Hub in Access & security (Dale's sales reps) */
+async function isSales(user) {
+  return !!(user && (await load()).salesIds.includes(String(user.id)));
 }
 async function ownerId() { return (await load()).ownerId; }
 
@@ -143,5 +148,5 @@ async function setOwner(userId) {
   clear();
 }
 
-module.exports = { CAPS, ROLES, load, clear, permsFor, isOwner, ownerId, needsTwoStep, requirePerm, requireOwner,
+module.exports = { CAPS, ROLES, load, clear, permsFor, isOwner, isSales, ownerId, needsTwoStep, requirePerm, requireOwner,
   savePermissions, saveTwoStep, setOwner };

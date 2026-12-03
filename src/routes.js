@@ -11,6 +11,7 @@ const reminders = require('./reminders');
 const exits = require('./exits');
 const { tablePDF } = require('./lib/pdf');
 const books = require('./lib/books');
+const sales = require('./sales');
 const {
   nextDueDate, ringHealth, toZoho, fromZoho, daysUntil, today, addDays, queries, M, latestByDueKey,
 } = require('./domain');
@@ -1834,7 +1835,7 @@ r.get('/members/map', auth.authRequired, mapGuard, wrap(async (req, res) => {
     const p = pos.get(geo.keyOf(m));
     const rg = (inRings.get(m.id) || []).map(id => rings.get(id)).filter(Boolean);
     const t = tiers.get(m.id);
-    return { id: m.id, name: m.name, business: m.business, address: m.address, phone: m.phone,
+    return { id: m.id, name: m.name, business: m.business, address: m.address, phone: m.phone, state: sales.stateCode(m.region),
       lat: p ? p.lat : null, lng: p ? p.lng : null, tier: t ? t.Membership_Tier || '' : '',
       rings: rg.map(r => r.name), rep: rg[0] ? (rg[0].repName || '') : '', repId: rg[0] ? (rg[0].repZohoId || null) : null,
       repIds: [...new Set(rg.map(r => r.repZohoId).filter(Boolean))] };
@@ -4855,6 +4856,7 @@ async function teamAccess(user) {
     devel: !!(user.owner || isDev || (user.perms && user.perms.manager)),
     develOwn: isDev,
     candidates: !!(user.owner || isDev || candIds.includes(String(user.id))),
+    sales: sales.salesAccess(user),
   };
 }
 const needAccess = key => async (req, res, next) => {
@@ -4865,9 +4867,9 @@ r.get('/team-access', auth.authRequired, wrap(async (req, res) => res.json(await
 
 /** Who has Member Development and rep candidates (Access & security) */
 r.get('/admin/team-access', auth.authRequired, auth.requireOffice, access.requirePerm('settings'), wrap(async (req, res) => {
-  const [people, dev, cand] = await Promise.all([q.allUsers(), setting('devPeople', '[]'), setting('candidatePeople', '[]')]);
+  const [people, dev, cand, sal] = await Promise.all([q.allUsers(), setting('devPeople', '[]'), setting('candidatePeople', '[]'), setting('salesPeople', '[]')]);
   res.json({ people: people.filter(u => u.active !== false).map(u => ({ id: u.id, name: u.name, email: u.email, role: u.role })),
-    devPeople: ids(dev), candidatePeople: ids(cand) });
+    devPeople: ids(dev), candidatePeople: ids(cand), salesPeople: ids(sal) });
 }));
 r.put('/admin/team-access', auth.authRequired, auth.requireOffice, access.requirePerm('settings'), wrap(async (req, res) => {
   const b = req.body || {};
@@ -4875,8 +4877,9 @@ r.put('/admin/team-access', auth.authRequired, auth.requireOffice, access.requir
   const clean = list => [...new Set((Array.isArray(list) ? list : []).map(String).filter(id => known.has(id)))].slice(0, 50);
   if (b.devPeople) await q.setSetting('devPeople', JSON.stringify(clean(b.devPeople)));
   if (b.candidatePeople) await q.setSetting('candidatePeople', JSON.stringify(clean(b.candidatePeople)));
-  await audit(req.user.id, 'team.access', { dev: b.devPeople && clean(b.devPeople).length, cand: b.candidatePeople && clean(b.candidatePeople).length }, req.ip);
-  res.json({ devPeople: ids(await setting('devPeople', '[]')), candidatePeople: ids(await setting('candidatePeople', '[]')) });
+  if (b.salesPeople) { await q.setSetting('salesPeople', JSON.stringify(clean(b.salesPeople))); access.clear(); }
+  await audit(req.user.id, 'team.access', { dev: b.devPeople && clean(b.devPeople).length, cand: b.candidatePeople && clean(b.candidatePeople).length, sales: b.salesPeople && clean(b.salesPeople).length }, req.ip);
+  res.json({ devPeople: ids(await setting('devPeople', '[]')), candidatePeople: ids(await setting('candidatePeople', '[]')), salesPeople: ids(await setting('salesPeople', '[]')) });
 }));
 
 /* ── 1. Onboarding ── */
@@ -5100,4 +5103,7 @@ r.delete('/me/claude-links/:id', auth.authRequired, wrap(async (req, res) => {
 }));
 
 r._checklistFromCsv = checklistFromCsv;      // for the tests
+/* Sales Hub (Phase 0): read-only, see src/sales.js */
+sales.mount(r, { auth, wrap, kickBackground, netlifySite });
+
 module.exports = r;
