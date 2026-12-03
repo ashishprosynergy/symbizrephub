@@ -537,6 +537,20 @@ describe('netlify function handler', () => {
     } finally { store.Contacts = before.c; store.Group_Members = before.g; }
   });
 
+  test('inactive members with no group can still be found by the office (Keturah, 2 Dec)', async () => {
+    const before = { c: store.Contacts, g: store.Group_Members };
+    store.Contacts = [{ id: 'IN1', Full_Name: 'Sample Former #0123', Member_Id: 123, Active: false, Status: 'Inactive', Group_s: '60' },
+      { id: 'IN2', Full_Name: 'Still Active #0124', Member_Id: 124, Active: true, Status: 'Active' }];
+    store.Group_Members = [];
+    try {
+      const res = await invoke('GET', '/members/inactive', { token: officeToken });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.deepEqual(J(res).map(m => [m.id, m.memberNo, m.status]), [['IN1', 123, 'Inactive']]);
+      assert.deepEqual(J(await invoke('GET', '/members/inactive', { token: repToken })), [], 'a rep keeps to their own rings');
+      assert.equal((await invoke('GET', '/members/inactive', {})).statusCode, 401, 'signed in only');
+    } finally { store.Contacts = before.c; store.Group_Members = before.g; }
+  });
+
   test('health reports: the latest GR Group Score per ring (Mel, 24 Nov)', async () => {
     store.Growth_Ring_Group_Scores = [
       { id: 'S1', Growth_Ring_Group: { id: 'R77', name: '77' }, Date: '2026-09-02' },

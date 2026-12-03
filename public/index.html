@@ -1427,6 +1427,7 @@ const API = {
   visits(as){ return this.call('/visits' + (as ? '?as='+encodeURIComponent(as) : '')); },
   // A rep's own patch; the office previewing a rep asks for that rep's
   membersNoRingLive(as){ return this.call('/members/no-ring' + (as ? '?as=' + encodeURIComponent(as) : '')); },
+  membersInactive(){ return this.call('/members/inactive'); },
   symbizCalendar(from, to){ return this.call(`/calendar/symbiz?from=${from}&to=${to}`); },
   time(){ return this.call('/time'); },
   addTime(d){ return this.call('/time',{method:'POST',body:JSON.stringify(d)}); },
@@ -2055,7 +2056,15 @@ var elevation = (() => { try{ const e = JSON.parse(sessionStorage.getItem('rephu
 function keepElevation(){ try{ elevation.token ? sessionStorage.setItem('rephub_elev', JSON.stringify(elevation)) : sessionStorage.removeItem('rephub_elev'); }catch(e){} }
 const isOffice = () => me().role==='staff' || me().role==='admin';
 const ring = id => S.rings.find(r=>r.id===id);
-const member = id => S.members.find(m=>m.id===id);
+const member = id => S.members.find(m=>m.id===id) || (S.membersInactive||[]).find(m=>m.id===id);
+/* Every member the office can look up: the working list plus inactive people
+   with no group, who are kept apart so counts and rep screens don't change. */
+const lookupMembers = () => { const seen = new Set(S.members.map(m=>m.id));
+  return S.members.concat((S.membersInactive||[]).filter(m=>!seen.has(m.id))); };
+/* A search matches the name, business, or member number (with or without # and leading zeros) */
+const memberHit = (m, t) => { const n = t.replace(/^#/, '').replace(/^0+(?=\d)/, '');
+  return m.name.toLowerCase().includes(t) || (m.business||'').toLowerCase().includes(t)
+    || (/^\d+$/.test(n) && String(m.memberNo||'') === n); };
 const fac = id => facById(id);
 const pname = id => (PEOPLE.find(p=>p.id===id)||{name:'—'}).name;
 const initials = n => n.split(' ').map(x=>x[0]).slice(0,2).join('').toUpperCase();
@@ -3680,7 +3689,7 @@ function exportCoverage(){ ui.report='rep-activity'; exportReport(); }
 
 function vMembersAll(){
   const q=ui.q.toLowerCase();
-  let list=S.members.filter(m=>!q||m.name.toLowerCase().includes(q)||(m.business||'').toLowerCase().includes(q));
+  let list=lookupMembers().filter(m=>!q||memberHit(m, q.trim()));
   if(!['all','active','joined','renewing','discontinued','noconf'].includes(ui.filter)) ui.filter='all';
   const yrStart = TODAY_S.slice(0,4) + '-01-01';
   if(ui.filter==='active') list=list.filter(m=>m.status==='active');
@@ -8334,8 +8343,8 @@ function globalSearch(q){
   const t=q.trim().toLowerCase();
   if(t.length<2){ box.classList.remove('open'); box.innerHTML=''; return; }
   const hits=[];
-  S.members.filter(m=>m.name.toLowerCase().includes(t)||m.business.toLowerCase().includes(t))
-    .forEach(m=>hits.push({t:m.name,s:`Member · ${m.business}`,go:`openMember('${m.id}')`}));
+  lookupMembers().filter(m=>memberHit(m, t))
+    .forEach(m=>hits.push({t:m.name,s:`${m.status==='active'?'Member':'Inactive member'} · ${m.business||'—'}`,go:`openMember('${m.id}')`}));
   S.facilitators.filter(f=>f.name.toLowerCase().includes(t)||f.business.toLowerCase().includes(t))
     .forEach(f=>hits.push({t:f.name,s:`Facilitator · ${f.business}`,go:`openFac('${f.id}')`}));
   S.rings.filter(r=>r.name.toLowerCase().includes(t))
@@ -9640,6 +9649,7 @@ async function loadFromServer(){
       });
     }),
     settle(API.membersNoRingLive(previewRepId), v => { got.noRing = (v||[]).map(m=>adapt.member(m,{})); }),
+    isOffice() && can('members') ? settle(API.membersInactive(), v => { S.membersInactive = (v||[]).map(m=>({...adapt.member(m,{}), repId:null})); }) : Promise.resolve(),
     loadSymbizCalls(TODAY_S, addDays(TODAY_S, 60)),
   ]);
   if(got.members){

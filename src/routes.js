@@ -1255,6 +1255,19 @@ r.get('/members/no-ring', auth.authRequired, wrap(async (req, res) => {
   res.json(out.map(m => withMembership(m, tiers)));
 }));
 
+/**
+ * Inactive members — Keturah, 2 Dec: an inactive member with no group link
+ * could not be found anywhere in Rep Hub, because the
+ * member list is built from group links plus ACTIVE members with no group.
+ * Office with Members access only; a rep's lists stay their own rings.
+ */
+r.get('/members/inactive', auth.authRequired, wrap(async (req, res) => {
+  if (req.user.role === 'rep') return res.json([]);
+  if (!req.user.perms || !req.user.perms.members) return res.status(403).json({ error: 'Your account does not have access to members. Ask the owner.' });
+  const [rows, tiers] = await Promise.all([zoho.coql(queries.inactiveMembers()), membershipsByContact()]);
+  res.json(rows.filter(c => c.Active === false).map(c => withMembership(fromZoho.member(c), tiers)));
+}));
+
 /** Events the office has flagged Show_on_Portal — requests #2 and #4. */
 /* ═══════════ THE SYMBIZ CALENDAR ═══════════
  * Weekly L10 calls, facilitator calls and forum calls, read from the

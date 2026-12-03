@@ -434,6 +434,11 @@ const queries = {
     `select ${MEMBER_FIELDS} from ${M.CONTACT}
      where Active = true limit 200`,
 
+  /** Inactive contacts, so the office can still look one up (Keturah, 2 Dec). */
+  inactiveMembers: () =>
+    `select ${MEMBER_FIELDS} from ${M.CONTACT}
+     where Active = false limit 200`,
+
   /** Exact totals, counted by Zoho itself — the Overview's headline numbers. */
   memberCounts: year => [
     `select COUNT(id) from ${M.CONTACT} where Active = true and Status = 'Active'`,
