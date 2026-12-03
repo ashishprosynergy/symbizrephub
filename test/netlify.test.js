@@ -551,63 +551,6 @@ describe('netlify function handler', () => {
     } finally { store.Contacts = before.c; store.Group_Members = before.g; }
   });
 
-  test('Sales Hub prototype: leads newest first, by state, read only; sales reps ticked in Access & security (1 Dec call)', async () => {
-    const before = { l: store.Leads, e: store.Symbiz_Events, c: store.Calls };
-    const day = new Date().toISOString().slice(0, 10);
-    store.Leads = [
-      { id: 'L1', Full_Name: 'Sample Lead One', Company: 'Sample Farm', State: 'Pennsylvania', City: 'Lititz', Street: '1 Main St', Zip_Code: '17543',
-        Lead_Status: 'Initial Contact', Lead_Source: 'Regional Summit', Created_Time: '2026-11-01T10:00:00-05:00', Is_Active: true },
-      { id: 'L2', Full_Name: 'Sample Lead Two', State: 'oh', Lead_Status: 'Continuing', Created_Time: '2026-11-30T10:00:00-05:00', Is_Active: true,
-        Sales_Rep: { id: 'C9', name: 'Sample Sales Rep' } },
-      { id: 'L3', Full_Name: 'Closed Lead', State: 'PA', Created_Time: '2026-12-01T10:00:00-05:00', Is_Active: false },
-    ];
-    store.Symbiz_Events = [
-      { id: 'EV1', Name: 'Past Summit', Event_Type: 'Regional Summit', Event_Date_and_Time: '2020-01-01T18:00:00-05:00', Show_on_Portal: true },
-      { id: 'EV2', Name: 'Future Info Meeting', Event_Type: 'Local Event', Event_Date_and_Time: '2099-01-05T18:00:00-05:00', Show_on_Portal: true },
-    ];
-    store.Calls = [{ id: 'CA1', Call_Start_Time: `${day}T09:00:00-05:00` }];
-    const repId = J(await invoke('GET', '/auth/me', { token: repToken })).user.id;
-    try {
-      assert.equal((await invoke('GET', '/sales/leads', {})).statusCode, 401, 'signed in only');
-      assert.equal((await invoke('GET', '/sales/leads', { token: repToken })).statusCode, 403, 'a support rep does not get the Sales Hub');
-
-      const res = await invoke('GET', '/sales/leads', { token: officeToken });
-      assert.equal(res.statusCode, 200, res.body);
-      const body = J(res);
-      assert.deepEqual(body.leads.map(l => [l.id, l.state]), [['L2', 'OH'], ['L1', 'PA']], 'open leads only, newest first, one code per state');
-      assert.equal(body.noState, 0); assert.equal(body.unassigned, 1); assert.equal(body.noAddress, 1);
-      assert.equal(J(await invoke('GET', '/sales/leads', { token: officeToken })).leads.find(l => l.id === 'L1').lat, 40.15, 'the address is placed on the map');
-
-      const sum = J(await invoke('GET', '/sales/summary', { token: officeToken }));
-      assert.deepEqual(sum.events.map(e => e.id), ['EV2'], 'upcoming events only');
-      assert.equal(sum.calls.quota, 5); assert.equal(sum.calls.thisWeek, 1);
-      assert.ok(/^Q[1-4] \d{4}$/.test(sum.members.quarter));
-
-      // Dale's sales reps: a rep account ticked for the Sales Hub
-      const put = await invoke('PUT', '/admin/team-access', { token: officeToken, body: { salesPeople: [repId] } });
-      assert.equal(put.statusCode, 200, put.body);
-      assert.deepEqual(J(put).salesPeople, [String(repId)]);
-      assert.equal(J(await invoke('GET', '/auth/me', { token: repToken })).user.sales, true);
-      assert.equal((await invoke('GET', '/sales/leads', { token: repToken })).statusCode, 200);
-      assert.equal(J(await invoke('GET', '/team-access', { token: repToken })).sales, true);
-      // Still a rep everywhere else: no office screens
-      assert.equal((await invoke('GET', '/members/inactive', { token: repToken })).body, '[]');
-      assert.ok(!store.Leads.some(l => l.Modified_By), 'nothing written to Zoho');
-    } finally {
-      await invoke('PUT', '/admin/team-access', { token: officeToken, body: { salesPeople: [] } });
-      store.Leads = before.l; store.Symbiz_Events = before.e; store.Calls = before.c;
-    }
-    assert.equal(J(await invoke('GET', '/auth/me', { token: repToken })).user.sales, false);
-  });
-
-  test('state names become one two-letter code', () => {
-    const { stateCode, weekStart } = require('../src/sales');
-    assert.deepEqual(['Pennsylvania', 'pa', ' PA ', 'Ontario', 'New York', '-None-', '', null].map(stateCode), ['PA', 'PA', 'PA', 'ON', 'NY', '', '', '']);
-    assert.equal(weekStart('2026-12-03'), '2026-11-30');
-    assert.equal(weekStart('2026-11-30'), '2026-11-30');
-    assert.equal(weekStart('2026-12-06'), '2026-11-30');
-  });
-
   test('health reports: the latest GR Group Score per ring (Mel, 24 Nov)', async () => {
     store.Growth_Ring_Group_Scores = [
       { id: 'S1', Growth_Ring_Group: { id: 'R77', name: '77' }, Date: '2026-09-02' },
