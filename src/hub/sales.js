@@ -101,6 +101,132 @@ async function team() {
 /** Zoho's date-time format, from anything Date understands */
 const zohoTime = d => new Date(d).toISOString().replace(/\.\d{3}Z$/, '+00:00');
 
+/* ── Step 3: members and rings with room on the Sales map, conversions ── */
+
+/* Target_Group_Size is empty on every ring in Zoho, so a ring is full at the
+   size a Sales admin sets: 8 in person, 6 virtual (1 Dec meeting notes). A
+   size typed on the ring in Zoho wins. */
+const isVirtual = r => /virtual/i.test(`${r.name || ''} ${r.meetingFormat || ''}`);
+const isTestRing = r => /\btest\b/i.test(r.name || '');
+async function ringSizes() {
+  const [inPerson, virtual] = await Promise.all([setting('salesRingSize', '8'), setting('salesVirtualRingSize', '6')]);
+  return { inPerson: Number(inPerson) || 8, virtual: Number(virtual) || 6 };
+}
+
+/**
+ * Active members (name, business, city and state, rings: nothing else, money
+ * stays in Member Support) and every ring with its room. A ring's pin sits in
+ * the middle of its members' pins; a virtual ring has no place.
+ */
+async function membersAndRings() {
+  const [contacts, links, ringRows, cached, sizes] = await Promise.all([
+    zoho.coql(queries.allActiveMembers()), zoho.coql(queries.allGroupMembers()), zoho.coql(queries.ringsForRep(null)),
+    q.allGeocodes(), ringSizes(),
+  ]);
+  const members = contacts.map(fromZoho.member).filter(m => /^active$/i.test(m.status)).map(m => ({ ...m, state: m.region }));
+  const rings = ringRows.map(fromZoho.ring).filter(r => r.active && !isTestRing(r));
+  const ringById = new Map(rings.map(r => [r.id, r]));
+  const pos = new Map(cached.filter(x => x.lat != null).map(x => [x.address_key, x]));
+  const inRings = new Map(), ofRing = new Map();
+  for (const l of links) {
+    const c = l.Members?.id, g = l.Growth_Ring_Groups?.id;
+    if (!c || !ringById.has(g)) continue;
+    (inRings.get(c) || inRings.set(c, []).get(c)).push(g);
+    (ofRing.get(g) || ofRing.set(g, new Set()).get(g)).add(c);
+  }
+  const outMembers = members.map(m => {
+    const p = pos.get(geo.keyOf(m));
+    return { id: m.id, name: m.name, business: m.business, city: m.city || '', state: stateCode(m.state),
+      rings: (inRings.get(m.id) || []).map(id => ringById.get(id).name), lat: p ? p.lat : null, lng: p ? p.lng : null };
+  });
+  const byId = new Map(outMembers.map(m => [m.id, m]));
+  const outRings = rings.map(r => {
+    const virtual = isVirtual(r);
+    const ids = [...(ofRing.get(r.id) || [])].filter(id => byId.has(id));
+    const placed = ids.map(id => byId.get(id)).filter(m => m.lat != null);
+    const size = r.capacity || (virtual ? sizes.virtual : sizes.inPerson);
+    // Active members linked in Zoho; Zoho's own count when no links are read
+    const count = ids.length || Number(r.memberCount) || 0;
+    const states = countStates(ids.map(id => byId.get(id).state));
+    return { id: r.id, name: r.name, virtual, members: count, size, room: Math.max(0, size - count),
+      sizeFromZoho: !!r.capacity, rep: r.repName || '', facilitator: r.facName || '', state: states[0] || '',
+      lat: !virtual && placed.length ? mid(placed.map(m => m.lat)) : null,
+      lng: !virtual && placed.length ? mid(placed.map(m => m.lng)) : null };
+  }).sort((a, b) => b.room - a.room || String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+  const pending = geo.missing(members, new Map(cached.map(x => [x.address_key, x]))).length;
+  return { members: outMembers, rings: outRings, sizes, pending, addresses: members, located: outMembers.filter(m => m.lat != null).length, total: outMembers.length };
+}
+/** The middle value: one member who moved away does not drag the ring's pin with them */
+const mid = xs => { const v = xs.slice().sort((a, b) => a - b), h = v.length >> 1;
+  return Math.round((v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2) * 1e5) / 1e5; };
+/** The states in a list, most common first */
+function countStates(list) {
+  const n = new Map();
+  list.filter(Boolean).forEach(s => n.set(s, (n.get(s) || 0) + 1));
+  return [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+
+/** The month (YYYY-MM) a Zoho time falls in, on Symbiz's clock (Eastern) */
+const monthOf = t => {
+  if (!t) return '';
+  const d = new Date(t);
+  if (isNaN(+d)) return String(t).slice(0, 7);
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit' }).formatToParts(d);
+  return `${p.find(x => x.type === 'year').value}-${p.find(x => x.type === 'month').value}`;
+};
+function lastMonths(n, day = today()) {
+  const out = [];
+  let y = Number(day.slice(0, 4)), m = Number(day.slice(5, 7));
+  for (let i = 0; i < n; i++) { out.unshift(`${y}-${String(m).padStart(2, '0')}`); if (--m === 0) { m = 12; y--; } }
+  return out;
+}
+
+/**
+ * Leads made and leads converted, month by month for a year, by source and by
+ * rep, with the members who joined (paid start date) beside them. Zoho cannot
+ * filter on the conversion time, so every converted lead is read and counted
+ * by the month it converted.
+ */
+async function conversions(day = today()) {
+  const months = lastMonths(12, day), from = months[0] + '-01';
+  const since = new Date(from + 'T00:00:00-05:00').toISOString().replace(/\.\d{3}Z$/, '+00:00');
+  const F = 'id, Full_Name, Created_Time, Converted__s, Converted_Date_Time, Lead_Source, Sales_Rep';
+  const [made, converted, joined] = await Promise.all([
+    zoho.coql(`select ${F} from Leads where Created_Time >= '${since}' limit 200`),
+    zoho.coql(`select ${F} from Leads where Converted__s = true limit 200`),
+    zoho.coql(`select id, Paid_Membership_StartDate from ${M.CONTACT} where Paid_Membership_StartDate >= '${from}' limit 200`).catch(() => []),
+  ]);
+  const inRange = mo => mo >= months[0] && mo <= months[months.length - 1];
+  // The fake Zoho in tests ignores "where": check each row here too
+  const madeRows = made.filter(z => inRange(monthOf(z.Created_Time)));
+  const convRows = converted.filter(z => z.Converted__s === true && inRange(monthOf(z.Converted_Date_Time || z.Created_Time)));
+  const joinRows = joined.filter(z => z.Paid_Membership_StartDate && inRange(String(z.Paid_Membership_StartDate).slice(0, 7)));
+  const src = z => (z.Lead_Source && z.Lead_Source !== '-None-' ? z.Lead_Source : 'No source');
+  const rep = z => z.Sales_Rep?.name || 'No sales rep';
+
+  const byMonth = months.map(mo => ({ month: mo,
+    leads: madeRows.filter(z => monthOf(z.Created_Time) === mo).length,
+    converted: convRows.filter(z => monthOf(z.Converted_Date_Time || z.Created_Time) === mo).length,
+    joined: joinRows.filter(z => String(z.Paid_Membership_StartDate).slice(0, 7) === mo).length }));
+  const group = key => {
+    const g = new Map();
+    const row = k => g.get(k) || g.set(k, { name: k, leads: 0, converted: 0 }).get(k);
+    madeRows.forEach(z => { row(key(z)).leads++; });
+    convRows.forEach(z => { row(key(z)).converted++; });
+    return [...g.values()].sort((a, b) => b.converted - a.converted || b.leads - a.leads || a.name.localeCompare(b.name));
+  };
+  const days = convRows.filter(z => z.Converted_Date_Time && z.Created_Time)
+    .map(z => Math.max(0, Math.round((new Date(z.Converted_Date_Time) - new Date(z.Created_Time)) / 86400e3))).sort((a, b) => a - b);
+  const median = days.length ? (days.length % 2 ? days[(days.length - 1) / 2] : Math.round((days[days.length / 2 - 1] + days[days.length / 2]) / 2)) : null;
+  const recent = convRows.slice().sort((a, b) => String(b.Converted_Date_Time || '').localeCompare(String(a.Converted_Date_Time || ''))).slice(0, 10)
+    .map(z => ({ id: z.id, name: z.Full_Name || '', source: src(z) === 'No source' ? '' : src(z), rep: z.Sales_Rep?.name || '',
+      converted: z.Converted_Date_Time || null,
+      days: z.Converted_Date_Time && z.Created_Time ? Math.max(0, Math.round((new Date(z.Converted_Date_Time) - new Date(z.Created_Time)) / 86400e3)) : null }));
+  return { from, to: day, months: byMonth, bySource: group(src), byRep: group(rep),
+    totals: { leads: madeRows.length, converted: convRows.length, joined: joinRows.length, medianDays: median },
+    recent, at: new Date().toISOString() };
+}
+
 function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner }) {
   const guard = need('viewer');
   const n = rows => Number((rows && rows[0] && (rows[0]['COUNT(id)'] ?? rows[0].count)) || 0);
@@ -153,12 +279,40 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner }) {
     res.json(body);
   }));
 
+  /** Members and rings for the map: kept 5 minutes, 1 while addresses are being placed */
+  let ringCache = null;
+  r.get('/hub/sales/rings', ...guard, wrap(async (req, res) => {
+    if (ringCache && req.query.fresh !== '1' && Date.now() - ringCache.at < (ringCache.body.pending ? 60000 : 300000)) {
+      return res.json(ringCache.body);
+    }
+    let body = { ...(await membersAndRings()), at: new Date().toISOString() };
+    const site = netlifySite(req);
+    if (body.pending && site) await kickBackground(site, 'geocode-background');
+    else if (body.pending) {
+      // No background worker (a local run): place some now and read again
+      await geo.geocodeMissing(body.addresses, { budgetMs: 4000 }).catch(e => console.error('[geocode members]', e.message));
+      body = { ...(await membersAndRings()), at: new Date().toISOString() };
+    }
+    delete body.addresses;
+    ringCache = { at: Date.now(), body };
+    res.json(body);
+  }));
+
+  /** Leads made and converted, the last 12 months: kept 15 minutes */
+  let convCache = null;
+  r.get('/hub/sales/conversions', ...guard, wrap(async (req, res) => {
+    if (convCache && req.query.fresh !== '1' && Date.now() - convCache.at < 900000) return res.json(convCache.body);
+    const body = await conversions();
+    convCache = { at: Date.now(), body };
+    res.json(body);
+  }));
+
   /** The sales team, each person's area, and the settings */
   r.get('/hub/sales/team', ...guard, wrap(async (req, res) => {
-    const [people, quota, weekly] = await Promise.all([team(), setting('salesCallQuota', '5'), setting('hubSalesWeeklyEmail', 'off')]);
+    const [people, quota, weekly, sizes] = await Promise.all([team(), setting('salesCallQuota', '5'), setting('hubSalesWeeklyEmail', 'off'), ringSizes()]);
     const me = people.find(p => p.userId === req.user.id);
     res.json({ people, myStates: me ? me.states : [], myRole: req.workspace.role,
-      settings: { quota: Number(quota) || 5, weeklyEmail: weekly === 'on', mailOn: cfg.mail.enabled },
+      settings: { quota: Number(quota) || 5, weeklyEmail: weekly === 'on', mailOn: cfg.mail.enabled, ringSize: sizes.inPerson, virtualRingSize: sizes.virtual },
       callResults: CALL_RESULTS });
   }));
 
@@ -180,11 +334,21 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner }) {
   /** Workspace settings (admins) */
   r.put('/hub/sales/settings', ...need('admin'), wrap(async (req, res) => {
     const b = req.body || {};
+    // Check everything first, so a bad value saves nothing
+    const save = [];
     if (b.quota !== undefined) {
       const qn = Math.round(Number(b.quota));
       if (!(qn >= 0 && qn <= 200)) return res.status(400).json({ error: 'The weekly call quota is a number from 0 to 200' });
-      await q.setSetting('salesCallQuota', String(qn));
+      save.push(['salesCallQuota', qn]);
     }
+    for (const [k, key, label] of [['ringSize', 'salesRingSize', 'An in-person ring'], ['virtualRingSize', 'salesVirtualRingSize', 'A virtual ring']]) {
+      if (b[k] === undefined) continue;
+      const n = Math.round(Number(b[k]));
+      if (!(n >= 2 && n <= 30)) return res.status(400).json({ error: `${label} is full at a number from 2 to 30` });
+      save.push([key, n]);
+      ringCache = null;
+    }
+    for (const [key, v] of save) await q.setSetting(key, String(v));
     if (b.weeklyEmail !== undefined) await q.setSetting('hubSalesWeeklyEmail', b.weeklyEmail ? 'on' : 'off');
     await audit(req.user.id, 'hub.sales.settings', b, req.ip);
     res.json({ ok: true });
@@ -308,5 +472,5 @@ async function runSalesWeekly({ dryRun = false, site = '' } = {}) {
   return { sent };
 }
 
-module.exports = { mount, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS };
+module.exports = { mount, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS, membersAndRings, conversions, monthOf, lastMonths };
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api';
 import { Card, Loading } from '../ui';
 import { forgetLeads, loadTeam, useLeads, useTeam } from './data';
+import { forgetRings } from './LeadMap';
 
 /** The sales team: who covers which states, and the workspace settings */
 export function Team() {
@@ -11,6 +12,7 @@ export function Team() {
   const [problem, setProblem] = useState('');
   const [note, setNote] = useState('');
   const [quota, setQuota] = useState<string | null>(null);
+  const [sizes, setSizes] = useState<{ ringSize?: string; virtualRingSize?: string }>({});
 
   if (!team) return <div className="page"><Loading /></div>;
   const canArea = ['admin', 'manager'].includes(team.myRole);
@@ -27,9 +29,9 @@ export function Team() {
       await loadTeam(true);
     } catch (e) { setProblem((e as Error).message); }
   }
-  async function saveSettings(change: { quota?: number; weeklyEmail?: boolean }) {
+  async function saveSettings(change: { quota?: number; weeklyEmail?: boolean; ringSize?: number; virtualRingSize?: number }) {
     setProblem(''); setNote('');
-    try { await api('/hub/sales/settings', { method: 'PUT', json: change }); await loadTeam(true); forgetLeads(); setNote('Saved.'); setQuota(null); }
+    try { await api('/hub/sales/settings', { method: 'PUT', json: change }); await loadTeam(true); forgetLeads(); setNote('Saved.'); setQuota(null); setSizes({}); forgetRings(); }
     catch (e) { setProblem((e as Error).message); }
   }
 
@@ -75,6 +77,19 @@ export function Team() {
             ? <div className="inline-form"><input type="number" min={0} max={200} value={quota ?? String(team.settings.quota)} onChange={e => setQuota(e.target.value)} aria-label="Weekly call quota" />
                 <button className="btn small" disabled={quota === null} onClick={() => saveSettings({ quota: Number(quota) })}>Save</button></div>
             : <strong>{team.settings.quota}</strong>}
+        </div>
+        <div className="setting">
+          <div><strong>When a ring is full</strong><div className="small muted">Members a ring holds, for "Rings with room" on the map.
+            A size typed on the ring in Zoho (Target Group Size) wins.</div></div>
+          {isAdmin
+            ? <div className="inline-form">
+                <label className="small">In person <input type="number" min={2} max={30} value={sizes.ringSize ?? String(team.settings.ringSize)}
+                  onChange={e => setSizes({ ...sizes, ringSize: e.target.value })} aria-label="In-person ring size" /></label>
+                <label className="small">Virtual <input type="number" min={2} max={30} value={sizes.virtualRingSize ?? String(team.settings.virtualRingSize)}
+                  onChange={e => setSizes({ ...sizes, virtualRingSize: e.target.value })} aria-label="Virtual ring size" /></label>
+                <button className="btn small" disabled={sizes.ringSize === undefined && sizes.virtualRingSize === undefined}
+                  onClick={() => saveSettings({ ringSize: Number(sizes.ringSize ?? team.settings.ringSize), virtualRingSize: Number(sizes.virtualRingSize ?? team.settings.virtualRingSize) })}>Save</button></div>
+            : <strong>{team.settings.ringSize} in person, {team.settings.virtualRingSize} virtual</strong>}
         </div>
         <div className="setting">
           <div><strong>Monday email</strong><div className="small muted">Each person gets their week on Monday morning: calls logged, follow-ups due, new leads in their area.

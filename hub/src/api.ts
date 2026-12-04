@@ -75,7 +75,25 @@ export interface PeopleResponse {
 export interface SalesPerson { userId: string; name: string; email: string; role: Role | 'owner'; states: string[] }
 export interface SalesTeam {
   people: SalesPerson[]; myStates: string[]; myRole: Role;
-  settings: { quota: number; weeklyEmail: boolean; mailOn: boolean };
+  settings: { quota: number; weeklyEmail: boolean; mailOn: boolean; ringSize: number; virtualRingSize: number };
   callResults: string[];
+}
+export interface MapMember { id: string; name: string; business: string; city: string; state: string; rings: string[]; lat: number | null; lng: number | null }
+export interface Ring {
+  id: string; name: string; virtual: boolean; members: number; size: number; room: number; sizeFromZoho: boolean;
+  rep: string; facilitator: string; state: string; lat: number | null; lng: number | null;
+}
+export interface RingsResponse {
+  members: MapMember[]; rings: Ring[]; sizes: { inPerson: number; virtual: number };
+  pending: number; located: number; total: number; at: string;
+}
+export interface ConvRow { name: string; leads: number; converted: number }
+export interface Conversions {
+  from: string; to: string;
+  months: { month: string; leads: number; converted: number; joined: number }[];
+  bySource: ConvRow[]; byRep: ConvRow[];
+  totals: { leads: number; converted: number; joined: number; medianDays: number | null };
+  recent: { id: string; name: string; source: string; rep: string; converted: string | null; days: number | null }[];
+  at: string;
 }
 export interface LoggedCall { id: number; result: string; notes: string; at: string; by: string; inZoho: boolean }

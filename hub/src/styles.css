@@ -229,3 +229,26 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .switch input { width: 18px; height: 18px; accent-color: var(--primary); }
 .table input { min-height: 34px; padding: 5px 8px; width: 100%; max-width: 240px; }
 .table th.right { text-align: right; }
+
+/* Sales map: layer toggles (they are the legend) and ring pins */
+.layer { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px 6px 10px;
+  background: var(--surface); font-size: 14px; cursor: pointer; user-select: none; }
+.layer.on { border-color: var(--ink-faint); background: var(--surface-2); font-weight: 600; }
+.layer input { margin: 0; accent-color: var(--primary); }
+.swatch { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--line); }
+.swatch.ring { width: 16px; height: 16px; }
+.ring-pin { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #1F72A8; color: #fff;
+  font: 700 13px/1 var(--sans); box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, .3); }
+.ring-pin.full { background: #fff; color: #1F72A8; box-shadow: 0 0 0 2px #1F72A8; }
+.tag.info { background: var(--info-soft); color: var(--info); }
+.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rings-card { margin-top: 18px; }
+
+/* Conversions: one bar per month, value labelled on hover and in the table */
+.cols { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; align-items: end; height: 180px; padding-top: 18px; }
+.col { position: relative; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+.col-bar { background: #3F7F45; border-radius: 4px 4px 0 0; min-height: 2px; }
+.col:hover .col-bar { background: #2E5132; }
+.col-val { font-size: 12px; text-align: center; color: var(--ink-muted); margin-bottom: 3px; }
+.col-axis { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; border-top: 1px solid var(--line);
+  padding-top: 6px; font-size: 12px; color: var(--ink-faint); text-align: center; }

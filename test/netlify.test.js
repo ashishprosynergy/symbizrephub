@@ -3148,3 +3148,109 @@ describe('Forms page links are kept on the server, for every rep', () => {
     await put(officeToken, { id: 'doc_manual', url: '' });
   });
 });
+
+describe('Sales map: members, rings with room, and conversions', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const geo = require('../src/lib/geocode');
+  const zoho = require('../src/lib/zoho');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
+    rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'adm1' });
+  const rep = auth.issue({ id: 'rep1', role: 'rep', name: 'rep1' });
+  const keep = {};
+  const ago = d => new Date(Date.now() - d * 86400e3).toISOString();
+
+  before(async () => {
+    for (const k of ['Contacts', 'Group_Members', 'Growth_Ring_Groups', 'Leads']) keep[k] = store[k];
+    await db.q.setSetting('owner_user_id', 'adm1'); access.clear();
+    await db.query("DELETE FROM memberships WHERE workspace_id = 'symbiz:sales' AND user_id = 'rep1'");
+    store.Contacts = [
+      { id: 'SM1', Full_Name: 'Sample Member #1', Account_Name: { name: 'Sample Shop' }, Phone: '000-000-0001', Status: 'Active', Active: true,
+        Mailing_Street: '1 Test Rd', Mailing_City: 'Testville', Mailing_State: 'Pennsylvania', Mailing_Zip: '00001', Paid_Membership_StartDate: ago(20).slice(0, 10) },
+      { id: 'SM2', Full_Name: 'Sample Member #2', Status: 'Active', Active: true,
+        Mailing_Street: '2 Test Rd', Mailing_City: 'Testville', Mailing_State: 'PA', Mailing_Zip: '00001' },
+      { id: 'SM3', Full_Name: 'Sample Member #3', Status: 'Active', Active: true, Mailing_State: 'OH' },
+      { id: 'SM4', Full_Name: 'Former Member #4', Status: 'Inactive', Active: false, Mailing_State: 'PA' },
+    ];
+    store.Growth_Ring_Groups = [
+      { id: 'GA', Name: '01 - Sample Ring', Active: true, Regional_Rep: { id: 'CR', name: 'Sample Rep' } },
+      { id: 'GB', Name: '02 - Sample Virtual', Active: true },
+      { id: 'GT', Name: '99 - This is Test Group', Active: true },
+    ];
+    store.Group_Members = [
+      { id: 'L1', Members: { id: 'SM1' }, Growth_Ring_Groups: { id: 'GA' } },
+      { id: 'L2', Members: { id: 'SM2' }, Growth_Ring_Groups: { id: 'GA' } },
+      { id: 'L3', Members: { id: 'SM4' }, Growth_Ring_Groups: { id: 'GA' } },
+      { id: 'L4', Members: { id: 'SM3' }, Growth_Ring_Groups: { id: 'GB' } },
+      { id: 'L5', Members: { id: 'SM3' }, Growth_Ring_Groups: { id: 'GT' } },
+    ];
+    store.Leads = [
+      { id: 'CL1', Full_Name: 'Sample Lead #11', Created_Time: ago(40), Converted__s: true, Converted_Date_Time: ago(30), Lead_Source: 'Sample Show', Sales_Rep: { name: 'Sample Rep' }, Is_Active: true },
+      { id: 'CL2', Full_Name: 'Sample Lead #12', Created_Time: ago(10), Lead_Source: 'Sample Show', Is_Active: true },
+      { id: 'CL3', Full_Name: 'Sample Lead #13', Created_Time: ago(5), Is_Active: true },
+      { id: 'CL4', Full_Name: 'Old Lead #14', Created_Time: ago(800), Is_Active: true },
+    ];
+    await db.q.saveGeocode(geo.keyOf({ street: '1 Test Rd', city: 'Testville', state: 'Pennsylvania', zip: '00001' }), 40, -76, 'test');
+    await db.q.saveGeocode(geo.keyOf({ street: '2 Test Rd', city: 'Testville', state: 'PA', zip: '00001' }), 41, -77, 'test');
+    await zoho.clearCache();
+  });
+  after(async () => { Object.assign(store, keep); await db.q.setSetting('owner_user_id', ''); access.clear(); await zoho.clearCache(); });
+
+  test('members on the map carry no phone or money; rings show their room, test rings left out', async () => {
+    assert.equal((await invoke('GET', '/hub/sales/rings', { token: rep })).statusCode, 403, 'only people in Sales');
+    const res = await invoke('GET', '/hub/sales/rings?fresh=1', { token: owner });
+    assert.equal(res.statusCode, 200, res.body);
+    const b = J(res);
+    assert.deepEqual(b.members.map(m => m.id).sort(), ['SM1', 'SM2', 'SM3'], 'active members only');
+    const m1 = b.members.find(m => m.id === 'SM1');
+    assert.deepEqual(Object.keys(m1).sort(), ['business', 'city', 'id', 'lat', 'lng', 'name', 'rings', 'state']);
+    assert.equal(m1.state, 'PA');
+    assert.deepEqual(m1.rings, ['01 - Sample Ring']);
+    assert.ok(!res.body.includes('000-000-0001'), 'no phone numbers');
+    assert.deepEqual(b.rings.map(r => r.id).sort(), ['GA', 'GB'], 'the test group is left out');
+    const ga = b.rings.find(r => r.id === 'GA'), gb = b.rings.find(r => r.id === 'GB');
+    assert.deepEqual([ga.members, ga.size, ga.room, ga.virtual, ga.state], [2, 8, 6, false, 'PA'], 'former members do not count');
+    assert.deepEqual([ga.lat, ga.lng], [40.5, -76.5], 'the pin sits between its members');
+    assert.deepEqual([gb.members, gb.size, gb.room, gb.virtual, gb.lat], [1, 6, 5, true, null], 'virtual rings: 6 and no pin');
+  });
+
+  test('a Sales admin sets when a ring is full', async () => {
+    assert.equal((await invoke('PUT', '/hub/sales/settings', { token: owner, body: { ringSize: 1 } })).statusCode, 400);
+    assert.equal((await invoke('PUT', '/hub/sales/settings', { token: owner, body: { quota: 7, virtualRingSize: 99 } })).statusCode, 400);
+    assert.notEqual(J(await invoke('GET', '/hub/sales/team', { token: owner })).settings.quota, 7, 'a bad value saves nothing');
+    assert.equal((await invoke('PUT', '/hub/sales/settings', { token: owner, body: { ringSize: 3, virtualRingSize: 4 } })).statusCode, 200);
+    const t = J(await invoke('GET', '/hub/sales/team', { token: owner }));
+    assert.deepEqual([t.settings.ringSize, t.settings.virtualRingSize], [3, 4]);
+    const ga = J(await invoke('GET', '/hub/sales/rings', { token: owner })).rings.find(r => r.id === 'GA');
+    assert.deepEqual([ga.size, ga.room], [3, 1]);
+    await invoke('PUT', '/hub/sales/settings', { token: owner, body: { ringSize: 8, virtualRingSize: 6 } });
+  });
+
+  test('conversions: leads made and converted by month, source and rep, for the last year', async () => {
+    const res = await invoke('GET', '/hub/sales/conversions?fresh=1', { token: owner });
+    assert.equal(res.statusCode, 200, res.body);
+    const c = J(res);
+    assert.equal(c.months.length, 12);
+    assert.deepEqual([c.totals.leads, c.totals.converted, c.totals.medianDays], [3, 1, 10], 'the old lead is outside the year');
+    assert.equal(c.totals.joined, 1);
+    assert.equal(c.months.reduce((s, m) => s + m.leads, 0), 3);
+    assert.deepEqual(c.bySource[0], { name: 'Sample Show', leads: 2, converted: 1 });
+    assert.ok(c.byRep.some(r => r.name === 'No sales rep' && r.leads === 2));
+    assert.deepEqual(c.recent.map(r => [r.id, r.days]), [['CL1', 10]]);
+    assert.equal((await invoke('GET', '/hub/sales/conversions', { token: rep })).statusCode, 403);
+  });
+
+  test('months are counted on the Eastern clock', () => {
+    const s = require('../src/hub/sales');
+    assert.equal(s.monthOf('2026-12-01T02:00:00+05:30'), '2026-11', 'late evening 30 Nov in Pennsylvania');
+    assert.deepEqual(s.lastMonths(3, '2026-02-10'), ['2025-12', '2026-01', '2026-02']);
+  });
+});
