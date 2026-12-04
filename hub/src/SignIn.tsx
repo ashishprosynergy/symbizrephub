@@ -104,7 +104,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
               'The same sign-in as Rep Hub'].map(t => <li key={t}><Icon name="check" size={18} /><span>{t}</span></li>)}
           </ul>
         </div>
-        <div className="signin-side-foot">Secure sign-in · Managed by Prosynergy Bookkeeping</div>
+        <div className="signin-side-foot">Secure sign-in · Managed by <a className="ps-link" href="https://www.prosynergybookkeeping.com" target="_blank" rel="noopener noreferrer">Prosynergy Bookkeeping</a></div>
       </aside>
       <div className="signin-main">
       <div className="signin-card">

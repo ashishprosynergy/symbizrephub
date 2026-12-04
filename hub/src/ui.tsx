@@ -5,11 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 export function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <span className="logo">
-      <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-        <rect width="32" height="32" rx="8" fill="var(--primary)" />
-        <path d="M9 21c2.5 2 9.5 2.6 11.6-.6 2-3.2-1.2-4.6-4.6-5.4-3.4-.8-6.2-2.2-4.6-5.2 1.6-3 8-2.6 10.4-.6"
-          fill="none" stroke="var(--accent-soft)" strokeWidth="2.6" strokeLinecap="round" />
-      </svg>
+      <img src="/symbiz-mark.png" width="30" height="30" alt="" aria-hidden="true" className="logo-mark" />
       {!compact && <span className="logo-text">Symbiz <em>Hub</em></span>}
     </span>
   );
