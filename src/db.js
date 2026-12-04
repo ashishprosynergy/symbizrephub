@@ -602,6 +602,17 @@ ALTER TABLE hub_items ADD COLUMN IF NOT EXISTS rank INTEGER;
 ALTER TABLE hub_items ADD COLUMN IF NOT EXISTS term TEXT;
 -- Seconds spent on each agenda step of an L10
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS times TEXT;
+-- Rock milestones, issue votes and to-dos that come back every week or month
+ALTER TABLE hub_items ADD COLUMN IF NOT EXISTS milestones TEXT;
+ALTER TABLE hub_items ADD COLUMN IF NOT EXISTS votes TEXT;
+ALTER TABLE hub_items ADD COLUMN IF NOT EXISTS recur TEXT;
+-- How a measurable adds up over a month or a quarter: sum or average
+ALTER TABLE hub_measures ADD COLUMN IF NOT EXISTS rollup TEXT;
+-- A meeting's own agenda, its shared notes, who is presenting, and when it was paused
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS agenda TEXT;
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS shared_notes TEXT;
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS presenter TEXT;
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ;
 -- Team chat, kept with the workspace
 CREATE TABLE IF NOT EXISTS hub_chat (
   id          SERIAL PRIMARY KEY,

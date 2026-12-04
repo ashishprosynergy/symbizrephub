@@ -118,26 +118,31 @@ export interface Item {
   id: number; kind: ItemKind; title: string; notes: string; ownerId: string | null; due: string | null;
   status: 'on' | 'off' | 'done' | 'dropped' | null; priority: number | null; done: boolean; doneAt: string | null;
   rank: number | null; term: 'short' | 'long' | null;
+  milestones: Milestone[]; voters: string[]; recur: 'weekly' | 'monthly' | null; next?: Item;
   createdBy: string | null; createdAt: string; updatedAt: string;
 }
-export interface Measure { id: number; name: string; ownerId: string | null; goal: number | null; dir: 'min' | 'max'; sort: number; source: string | null }
+export interface Milestone { id: string; title: string; due: string | null; done: boolean }
+export interface Measure { id: number; name: string; ownerId: string | null; goal: number | null; dir: 'min' | 'max'; sort: number; source: string | null; rollup: 'sum' | 'avg' }
+export interface AgendaSection { key: string; label: string; minutes: number; on?: boolean; hint?: string }
 export interface L10Recap {
   minutes: number; attendees: string[]; rating: number | null; ratings: Record<string, number>;
   todos: { title: string; ownerId: string | null; due: string | null }[]; solved: { title: string }[];
   headlines: { title: string; ownerId: string | null }[]; messages: string; todoRate: { done: number; total: number };
-  seconds?: Record<string, number>;
+  seconds?: Record<string, number>; notes?: string; agenda?: AgendaSection[];
 }
 export interface L10Schedule { day: number; time: string; minutes: number; link: string }
 export interface Meeting {
   id: number; ws: string; kind: 'meeting' | 'l10'; title: string; startsAt: string; minutes: number; link: string; notes: string;
   startedAt: string | null; endedAt: string | null; ratings: Record<string, number>; createdBy: string | null;
-  step: number; attendees: string[]; summary: L10Recap | null; emailed?: number; times: { s: Record<string, number>; at: string | null };
+  step: number; attendees: string[]; summary: L10Recap | null; emailed?: number; times: { s: Record<string, number>; at: string | null; p?: number };
+  agenda: AgendaSection[]; sharedNotes: string; presenter: string | null; pausedAt: string | null;
 }
 export interface L10Data {
   weeks: string[]; thisWeek: string; items: Item[]; measures: Measure[];
   values: { measureId: number; week: string; value: number | null; auto?: boolean }[];
   meetings: Meeting[]; live: Meeting | null; canManage: boolean; canEdit: boolean;
   schedule: L10Schedule; todoRate: { done: number; total: number }; sources: Record<string, string>; stamp: string;
+  agenda: AgendaSection[]; votesEach: number;
 }
 export interface ChatMsg { id: number; userId: string; name: string; body: string; deleted: boolean; at: string }
 export interface Note { id: number; ws: string | null; text: string; link: string | null; read: boolean; at: string }

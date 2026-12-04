@@ -3376,7 +3376,7 @@ describe('Shared tools (L10, meetings, chat, bell, directory) and Leadership', (
     assert.equal((await invoke('GET', '/hub/ws/sales/l10', { token: rep })).statusCode, 403, 'the rep is not in Sales');
     assert.equal((await invoke('GET', `${MS}/l10`)).statusCode, 401);
     const l10 = J(await invoke('GET', `${MS}/l10`, { token: rep }));
-    assert.deepEqual([l10.canEdit, l10.canManage, l10.weeks.length, l10.thisWeek], [true, false, 13, mondayOf()]);
+    assert.deepEqual([l10.canEdit, l10.canManage, l10.weeks.length, l10.thisWeek], [true, false, 53, mondayOf()]);
     const team = J(await invoke('GET', `${MS}/team`, { token: rep })).people.map(p => p.userId);
     assert.ok(['adm1', 'off1', 'rep1'].every(id => team.includes(id)));
   });
@@ -3668,5 +3668,122 @@ describe('L10 like Ninety: top three, short and long-term issues, cascading head
     const ended = J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { end: true } }));
     assert.ok(ended.summary.seconds['0'] >= 299);
     assert.ok('1' in ended.summary.seconds);
+  });
+});
+
+describe('L10 like Ninety, part two: milestones, votes, repeating to-dos, agendas, notes, presenter, pause', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
+    rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+  const rep = auth.issue({ id: 'rep1', role: 'rep', name: 'Test Rep' });
+  const MS = '/hub/ws/member-support';
+  const add = (body, token = rep) => invoke('POST', `${MS}/items`, { token, body }).then(J);
+  const put = (id, body, token = rep) => invoke('PUT', `${MS}/items/${id}`, { token, body });
+  const vote = (id, on = true, token = rep) => invoke('POST', `${MS}/items/${id}/vote`, { token, body: { on } });
+
+  before(async () => { await db.q.setSetting('owner_user_id', 'adm1'); access.clear(); });
+  after(async () => {
+    for (const t of ['hub_items', 'hub_meetings', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
+    await db.q.setSetting('l10agenda:member-support', '');
+    await db.q.setSetting('owner_user_id', ''); access.clear();
+  });
+
+  test('a rock keeps its milestones', async () => {
+    const r = await add({ kind: 'rock', title: 'Sample rock with steps', milestones: [{ title: 'Sample step one', due: '2027-01-15' }, { title: '' }] });
+    assert.equal(r.milestones.length, 1);
+    const ms = [...r.milestones, { title: 'Sample step two' }].map(m => ({ ...m, done: m.title.endsWith('one') }));
+    const u = J(await put(r.id, { milestones: ms }));
+    assert.deepEqual(u.milestones.map(m => [m.title, m.done]), [['Sample step one', true], ['Sample step two', false]]);
+    assert.equal((await put((await add({ kind: 'todo', title: 'Sample to-do' })).id, { milestones: ms })).statusCode, 400);
+  });
+
+  test('each person has three votes; a closed issue gives them back', async () => {
+    const issues = [];
+    for (const n of [1, 2, 3, 4]) issues.push(await add({ kind: 'issue', title: `Sample voting issue ${n}` }));
+    for (const i of issues.slice(0, 3)) assert.equal((await vote(i.id)).statusCode, 200);
+    const fourth = await vote(issues[3].id);
+    assert.equal(fourth.statusCode, 400);
+    assert.match(J(fourth).error, /three votes|3 votes/);
+    assert.deepEqual(J(await vote(issues[0].id)).voters, ['rep1'], 'voting twice counts once');
+    await put(issues[0].id, { done: true });
+    assert.equal(J(await vote(issues[3].id)).voters.length, 1, 'the vote came back when the issue closed');
+    assert.equal(J(await vote(issues[3].id, false)).voters.length, 0, 'and can be taken back');
+    assert.equal((await invoke('POST', `${MS}/l10/votes/clear`, { token: rep })).statusCode, 403);
+    assert.equal((await invoke('POST', `${MS}/l10/votes/clear`, { token: owner })).statusCode, 200);
+  });
+
+  test('a repeating to-do comes back when it is done', async () => {
+    const t = await add({ kind: 'todo', title: 'Sample weekly report', recur: 'weekly', due: '2030-03-04' });
+    assert.equal(t.recur, 'weekly');
+    const done = J(await put(t.id, { done: true }));
+    assert.equal(done.recur, null, 'the done one no longer repeats');
+    assert.equal(done.next.title, 'Sample weekly report');
+    assert.equal(done.next.due, '2030-03-11');
+    assert.equal(done.next.recur, 'weekly');
+    const m = J(await put(done.next.id, { recur: 'monthly' }));
+    assert.equal(J(await put(m.id, { done: true })).next.due, '2030-04-11');
+    assert.equal((await put((await add({ kind: 'issue', title: 'Sample issue' })).id, { recur: 'weekly' })).statusCode, 400);
+  });
+
+  test('a manager sets the agenda; the meeting runs through it, Conclude last', async () => {
+    assert.equal((await invoke('PUT', `${MS}/l10/agenda`, { token: rep, body: { sections: [] } })).statusCode, 403);
+    const out = J(await invoke('PUT', `${MS}/l10/agenda`, { token: owner, body: { sections: [
+      { key: 'conclude', label: 'Conclude', minutes: 10 }, { key: 'segue', label: 'Good news', minutes: 3 },
+      { key: 'xnew', label: 'Sample custom section', minutes: 15, hint: 'Sample hint' }, { key: 'scorecard', on: false }, { key: 'ids', label: 'IDS', minutes: 40 },
+    ] } }));
+    assert.deepEqual(out.agenda.map(a => a.key).slice(-1), ['conclude']);
+    assert.equal(out.agenda.find(a => a.key === 'scorecard').on, false);
+    const m = J(await invoke('POST', `${MS}/l10/start`, { token: owner }));
+    assert.deepEqual(m.agenda.map(a => a.label), ['Good news', 'Sample custom section', 'IDS', 'Conclude']);
+    assert.equal(m.minutes, 68);
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { step: 4 } })).statusCode, 400, 'only four sections');
+    assert.equal(J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { step: 3 } })).step, 3);
+    await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { end: true } });
+  });
+
+  test('anyone writes in the shared notes; the presenter is handed the meeting, pauses and resumes it', async () => {
+    const m = J(await invoke('POST', `${MS}/l10/start`, { token: owner }));
+    assert.equal(m.presenter, 'adm1');
+    assert.equal(J(await invoke('PUT', `${MS}/meetings/${m.id}/notes`, { token: rep, body: { text: 'Sample note\nline two' } })).sharedNotes, 'Sample note\nline two');
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { step: 1 } })).statusCode, 403, 'not the presenter yet');
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { presenter: 'nobody' } })).statusCode, 400);
+    assert.equal(J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { presenter: 'rep1' } })).presenter, 'rep1');
+    assert.equal(J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { step: 1 } })).step, 1, 'the new presenter moves the agenda');
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { title: 'Renamed' } })).statusCode, 403, 'but only runs it');
+    const paused = J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { pause: true } }));
+    assert.ok(paused.pausedAt);
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { step: 2 } })).statusCode, 400, 'no moving while paused');
+    // Ten minutes away, then back
+    await db.query('UPDATE hub_meetings SET paused_at = $2 WHERE id = $1', [m.id, new Date(Date.now() - 600e3).toISOString()]);
+    const back = J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { resume: true } }));
+    assert.equal(back.pausedAt, null);
+    assert.ok(back.times.p >= 599 && back.times.p <= 602, 'the pause is counted apart');
+    const pulse = J(await invoke('GET', `${MS}/l10/pulse`, { token: rep }));
+    assert.equal(pulse.live.sharedNotes, 'Sample note\nline two');
+    const ended = J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { end: true } }));
+    assert.equal(ended.summary.notes, 'Sample note\nline two');
+    assert.equal(ended.summary.minutes, 1, 'the ten paused minutes are not in its length');
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}/notes`, { token: rep, body: { text: 'late' } })).statusCode, 400);
+  });
+
+  test('a measurable adds up by total or average over a month', async () => {
+    const mk = J(await invoke('POST', `${MS}/measures`, { token: owner, body: { name: 'Sample calls', ownerId: 'adm1', goal: 5, rollup: 'avg' } }));
+    assert.equal(mk.rollup, 'avg');
+    assert.equal((await invoke('PUT', `${MS}/measures/${mk.id}`, { token: owner, body: { rollup: 'median' } })).statusCode, 400);
+    await invoke('PUT', `${MS}/measures/${mk.id}`, { token: owner, body: { rollup: 'sum' } });
+    const l10 = J(await invoke('GET', `${MS}/l10`, { token: rep }));
+    assert.equal(l10.measures.find(x => x.id === mk.id).rollup, 'sum');
+    assert.equal(l10.weeks.length, 53, 'a year of weeks for the month and quarter views');
+    assert.equal(l10.votesEach, 3);
+    await db.query('DELETE FROM hub_measures WHERE id = $1', [mk.id]);
   });
 });
