@@ -378,7 +378,7 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .top-link { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--ink-muted); font-weight: 500; font-size: 14px; }
 .top-link:hover { color: var(--ink); }
 .msg-link { position: relative; } .msg-link.on { color: var(--ink); }
-.msg-count { top: -8px; right: -12px; }
+.top-link .msg-count { position: static; margin-left: 2px; }
 .dm { display: grid; grid-template-columns: 300px 1fr; height: calc(100vh - 170px); min-height: 420px; padding: 0; overflow: hidden; }
 .dm-side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .dm-new { padding: 12px; border-bottom: 1px solid var(--line); }
