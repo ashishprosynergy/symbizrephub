@@ -130,7 +130,8 @@ const toZoho = {
   activity: a => ({
     Visit_Date: a.date,
     Visit_Type: a.type,                                   // existing free-text field
-    Visit_Notes: a.notes || '',
+    // Visit_Notes holds 2,000 characters; longer is refused and the call lost
+    Visit_Notes: (s => s.length > 2000 ? s.slice(0, 1999) + '…' : s)(String(a.notes || '')),
     Growth_Ring_Group: a.ringId ? { id: a.ringId } : undefined,
     Rep: a.repZohoId ? { id: a.repZohoId } : undefined,   // TO ADD: lookup -> Contacts
     Member: a.memberId ? { id: a.memberId } : undefined,  // TO ADD: lookup -> Contacts

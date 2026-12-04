@@ -3106,3 +3106,16 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
       'Rep Hub\'s offline worker must not save the hub as its own page');
   });
 });
+
+describe('Conversation guide answers fit in Zoho', () => {
+  test('call notes longer than Visit_Notes holds are trimmed, not refused', () => {
+    const { toZoho } = require('../src/domain');
+    const long = 'x'.repeat(2600);
+    const out = toZoho.activity({ date: '2026-12-04', type: 'Member Call', notes: long, ringId: 'g1' });
+    assert.strictEqual(out.Visit_Notes.length, 2000);
+    assert.ok(out.Visit_Notes.endsWith('…'));
+    const short = toZoho.activity({ date: '2026-12-04', type: 'Member Call', notes: 'Life: busy season\nNeeds: nothing' });
+    assert.strictEqual(short.Visit_Notes, 'Life: busy season\nNeeds: nothing');
+    assert.strictEqual(toZoho.activity({ date: '2026-12-04', type: 'Member Call' }).Visit_Notes, '');
+  });
+});

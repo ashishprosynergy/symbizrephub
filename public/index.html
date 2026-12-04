@@ -7927,16 +7927,66 @@ function openLog(o){
       <div class="field"><label>How did it go?</label>
         <div class="choices" id="outChoices">${OUTCOMES.map(x=>`<button type="button" class="choice ${x==='Connected'?'on':''}" onclick="pickOutcome('${x}')">${x}</button>`).join('')}</div>
         <div class="hint" id="outHint">The next call will be scheduled on the normal cycle.</div></div>
-      <div class="field"><label>Worth asking</label><div class="card flat" id="prompts" style="margin:0;padding:11px">${promptList()}</div></div>
+      <div class="field" id="promptsWrap" data-guide="${isGuideType(logType)}">${promptBlock()}</div>
       <div class="field"><label>Notes <span style="font-weight:400;color:var(--ink-muted)">(optional)</span></label>
         <textarea name="notes" placeholder="Anything worth remembering before the next call"></textarea></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
       <button type="submit" class="btn primary">Save</button></div></form>`);
 }
 function promptList(){ return (CALL_PROMPTS[logType]||[]).map(p=>`<div style="font-size:13px;color:var(--ink-muted);padding:3px 0">· ${p}</div>`).join(''); }
-function refreshPrompts(){ const el=document.getElementById('prompts'); if(el) el.innerHTML=promptList(); }
+/* Facilitator and member calls follow the office's Quarterly Facilitator /
+   Annual Member Conversation Guide (Revision 2, 10/06/2026). Every answer is
+   optional: the guide says connection comes first, and they may answer it all
+   just talking. What is filled in goes into the call's notes in Zoho, one
+   labelled line each. */
+const CONVO_GUIDE = [
+  ['life', 'What’s going on in your life?', 'Life'],
+  ['working', 'What’s working? What do you love about your Growth Ring? Your life? Your business?', 'Working'],
+  ['notWorking', 'What’s not working? Where do you see that your Growth Ring could improve?', 'Not working'],
+  ['fromSymbiz', 'What would you like to see from Symbiz?', 'Wants from Symbiz'],
+  ['needs', 'Do you have what you need?', 'Needs'],
+];
+const CORE_VALUES = ['Personal Growth', 'Generosity', 'Healthy Relationships'];
+function isGuideType(t){ return t==='Facilitator Call' || t==='Member Call'; }
+function promptBlock(){
+  if(!isGuideType(logType)) return `<label>Worth asking</label><div class="card flat" id="prompts" style="margin:0;padding:11px">${promptList()}</div>`;
+  const ta=(k,q,n)=>`<div class="field" style="margin-bottom:8px"><label style="font-weight:500">${n}. ${esc(q)}</label><textarea name="g_${k}" rows="2" maxlength="300" style="min-height:52px"></textarea></div>`;
+  const opts='<option value="">–</option>'+[1,2,3,4,5,6,7,8,9,10].map(n=>`<option>${n}</option>`).join('');
+  return `<label>Conversation guide <span style="font-weight:400;color:var(--ink-muted)">(all optional)</span></label>
+    <div class="card flat" id="guideBox" style="margin:0;padding:11px 11px 4px">
+      <div class="hint" style="margin:0 0 10px">Listen well! Making a connection is the main goal of this call. You may not ask every question; they may answer them all while you listen.</div>
+      ${CONVO_GUIDE.map(([k,q],i)=>ta(k,q,i+1)).join('')}
+      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">6. On a scale of 1 to 10 (10 = high), how do they rate their Growth Ring on the Symbiz core values?</label>
+        <div class="three" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${CORE_VALUES.map((v,i)=>`<label class="tiny" style="font-weight:400">${v}<select name="g_rate${i}" aria-label="${v} rating">${opts}</select></label>`).join('')}</div></div>
+      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">7. Are they good? Or would a group visit benefit them?</label>
+        <select name="g_visit"><option value="">–</option><option>They are good</option><option>A group visit would help</option></select></div>
+      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">8. Do they know anyone who might want to join?</label><input name="g_referrals" maxlength="300" placeholder="Names, businesses, how to reach them"></div>
+    </div>`;
+}
+/* The guide's answers as lines for the notes; empty when nothing was filled in */
+function guideNotes(f){
+  const clip=s=>String(s||'').trim().replace(/\s+/g,' ').slice(0,300);
+  const lines=CONVO_GUIDE.map(([k,,label])=>{ const v=clip(fv(f,'g_'+k)); return v?`${label}: ${v}`:''; });
+  const rates=CORE_VALUES.map((v,i)=>{ const n=fv(f,'g_rate'+i); return n?`${v} ${n}`:''; }).filter(Boolean);
+  if(rates.length) lines.push(`Core values (1-10): ${rates.join(', ')}`);
+  const visit=fv(f,'g_visit'); if(visit) lines.push(`Group visit: ${visit==='A group visit would help'?'would help':'not needed'}`);
+  const refs=clip(fv(f,'g_referrals')); if(refs) lines.push(`Might want to join: ${refs}`);
+  const said=lines.filter(Boolean);
+  return said.length ? 'Conversation guide.\n'+said.join('\n') : '';
+}
+function refreshPrompts(){
+  const el=document.getElementById('promptsWrap'); if(!el) return;
+  // Switching between a facilitator and a member call keeps what was typed
+  const want=String(isGuideType(logType));
+  if(el.dataset.guide!==want){ el.innerHTML=promptBlock(); el.dataset.guide=want; }
+  else if(want==='false') el.innerHTML=promptBlock();
+  showGuide();
+}
+/* Nobody to talk to, nothing to ask: the guide is hidden unless they connected */
+function showGuide(){ const el=document.getElementById('promptsWrap'); if(el) el.style.display = logOutcome==='Connected' || el.dataset.guide!=='true' ? '' : 'none'; }
 function pickOutcome(o){
   logOutcome=o;
+  showGuide();
   [...document.querySelectorAll('#outChoices .choice')].forEach(b=>b.classList.toggle('on',b.textContent===o));
   const h=document.getElementById('outHint');
   if(h) h.textContent=(o==='No answer'||o==='Left voicemail')?`We'll remind you to try again in ${S.settings.retryDays} days.`
@@ -7971,7 +8021,8 @@ async function submitLog(e,memberId,facId){
     const byMe = picked === '__me';
     const owner = byMe ? null : (picked || g.repId);
     const contact = memberId || facId || null;
-    const notes = fv(f,'notes');
+    const guide = isGuideType(type) && logOutcome==='Connected' ? guideNotes(f) : '';
+    const notes = [fv(f,'notes').trim(), guide].filter(Boolean).join('\n\n');
     const body = { ringId: g.id, type, date, outcome: logOutcome, memberId: contact || undefined,
       // Zoho keeps the person as a link to their record; anyone else is named in the notes
       notes: contact ? notes : [`With ${who}`, notes].filter(Boolean).join('. '),
@@ -7995,7 +8046,7 @@ async function submitLog(e,memberId,facId){
   S.activities.forEach(a=>{ if(a.ringId===g.id&&a.who===who&&a.type===type&&a.nextDue) a.nextDue=null; });
   const owner = fv(f,'repId') || g.repId || ui.me;
   S.activities.push({id:'a'+(S.ids.act++),ringId:g.id,repId:isOffice()?owner:ui.me,memberId:memberId||undefined,facId:facId||undefined,
-    type,who,date,nextDue,outcome:logOutcome,notes:fv(f,'notes'),enteredBy:isOffice()?ui.me:undefined});
+    type,who,date,nextDue,outcome:logOutcome,notes:[fv(f,'notes').trim(), isGuideType(type)&&logOutcome==='Connected'?guideNotes(f):''].filter(Boolean).join('\n\n'),enteredBy:isOffice()?ui.me:undefined});
   if(type==='Launch Meeting'&&!g.launchSteps.includes(4)) g.launchSteps.push(4);
   save(); queueWrite('activity');
   logAudit(isOffice()?`Logged ${type} with ${who} for ${pname(owner)}`:`Logged ${type} with ${who}`); closeModal();
