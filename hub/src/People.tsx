@@ -2,32 +2,51 @@ import { useState } from 'react';
 import { api, type PeopleResponse, type Role } from './api';
 import { Card, ErrorBox, Loading, useLoad } from './ui';
 
-/** Who is in a workspace and as what. Only its admins see this page. */
+interface InviteAnswer { existing?: boolean; name?: string; invited?: boolean; emailed?: boolean; link?: string }
+
+/** Who is in a workspace and as what. Its admins (and the owner) run this page. */
 export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
   const { data, error, busy, reload } = useLoad(() => api<PeopleResponse>(`/hub/workspaces/${wsKey}/people`), [wsKey]);
-  const [adding, setAdding] = useState('');
-  const [addRole, setAddRole] = useState<Role>('member');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<Role>('member');
+  const [pick, setPick] = useState('');
+  const [pickRole, setPickRole] = useState<Role>('member');
   const [working, setWorking] = useState('');
   const [problem, setProblem] = useState('');
+  const [done, setDone] = useState<{ text: string; link?: string } | null>(null);
 
-  async function setRole(userId: string, role: Role) {
-    setProblem(''); setWorking(userId);
-    try { await api(`/hub/workspaces/${wsKey}/people/${encodeURIComponent(userId)}`, { method: 'PUT', json: { role } }); reload(); setAdding(''); }
-    catch (e) { setProblem((e as Error).message); }
-    finally { setWorking(''); }
+  const path = (userId: string) => `/hub/workspaces/${wsKey}/people/${encodeURIComponent(userId)}`;
+  async function run(id: string, fn: () => Promise<void>) {
+    setProblem(''); setDone(null); setWorking(id);
+    try { await fn(); reload(); } catch (e) { setProblem((e as Error).message); } finally { setWorking(''); }
   }
-  async function remove(userId: string, name: string) {
-    if (!window.confirm(`Take ${name} out of this workspace? They keep their account and their other workspaces.`)) return;
-    setProblem(''); setWorking(userId);
-    try { await api(`/hub/workspaces/${wsKey}/people/${encodeURIComponent(userId)}`, { method: 'DELETE' }); reload(); }
-    catch (e) { setProblem((e as Error).message); }
-    finally { setWorking(''); }
-  }
+  const setRoleFor = (userId: string, r: Role) => run(userId, async () => { await api(path(userId), { method: 'PUT', json: { role: r } }); });
+  const remove = (userId: string, who: string) => {
+    if (!window.confirm(`Take ${who} out of this workspace? They keep their account and any other workspaces.`)) return;
+    run(userId, async () => { await api(path(userId), { method: 'DELETE' }); });
+  };
+  const invite = (e: React.FormEvent) => {
+    e.preventDefault();
+    run('invite', async () => {
+      const out = await api<InviteAnswer>(`/hub/workspaces/${wsKey}/invite`, { method: 'POST', json: { name, email, role } });
+      setDone(out.existing ? { text: `${out.name} already had an account, so they have been added.` }
+        : out.emailed ? { text: `Invitation sent to ${email}. They choose a password from the email, then sign in.` }
+          : { text: `${name}'s account is made, but email is not switched on, so send them this link yourself (it works for 7 days):`, link: out.link });
+      setName(''); setEmail('');
+    });
+  };
+  const resend = (userId: string, who: string) => run(userId, async () => {
+    const out = await api<InviteAnswer>(`${path(userId)}/resend`, { method: 'POST' });
+    setDone(out.emailed ? { text: `A new invitation is on its way to ${who}.` } : { text: `Send ${who} this link yourself:`, link: out.link });
+  });
+  const addExisting = () => run(pick, async () => { await api(path(pick), { method: 'PUT', json: { role: pickRole } }); setPick(''); });
 
   if (busy && !data) return <Loading />;
   if (error) return <ErrorBox error={error} retry={reload} />;
   if (!data) return null;
   const editable = data.workspace.editable;
+  const roleOptions = data.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>);
 
   return (
     <div className="page">
@@ -35,25 +54,35 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
         <div>
           <h1>People in {data.workspace.name}</h1>
           <p className="muted">{editable
-            ? 'Add anyone who has a Symbiz account and choose what they can do here. Their other workspaces are not affected.'
+            ? `${data.workspace.name} admins run this workspace: they invite people, choose what each can do, and take people out. Other workspaces are not affected.`
             : 'Everyone with a Rep Hub account is in Member Support, with a role that follows their Rep Hub role. Change people in Rep Hub.'}</p>
         </div>
       </div>
       {problem && <div className="alert" role="alert">{problem}</div>}
+      {done && <div className="note" role="status">{done.text}{done.link && <><br /><input className="copy" readOnly value={done.link} onFocus={e => e.target.select()} /></>}</div>}
 
       {editable && (
-        <Card title="Add someone">
-          <div className="add-row">
-            <select value={adding} onChange={e => setAdding(e.target.value)} aria-label="Person">
-              <option value="">Choose a person…</option>
-              {data.candidates.map(c => <option key={c.userId} value={c.userId}>{c.name} · {c.email}</option>)}
-            </select>
-            <select value={addRole} onChange={e => setAddRole(e.target.value as Role)} aria-label="Role">
-              {data.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
-            </select>
-            <button className="btn primary" disabled={!adding || !!working} onClick={() => setRole(adding, addRole)}>Add</button>
-          </div>
-          <p className="tiny muted">Not listed? They need an account first; for now accounts are made in Rep Hub.</p>
+        <Card title="Invite someone">
+          <form className="invite" onSubmit={invite}>
+            <label>Name<input value={name} onChange={e => setName(e.target.value)} required placeholder="Their full name" /></label>
+            <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="name@example.com" /></label>
+            <label>Role<select value={role} onChange={e => setRole(e.target.value as Role)}>{roleOptions}</select></label>
+            <button className="btn primary" disabled={working === 'invite'}>{working === 'invite' ? 'Inviting…' : 'Send invitation'}</button>
+          </form>
+          <p className="tiny muted">They get an email to choose a password. Their account opens this workspace only, unless they are added to others.</p>
+          {data.candidates.length > 0 && (
+            <details className="existing">
+              <summary>Or add someone who already has an account</summary>
+              <div className="add-row">
+                <select value={pick} onChange={e => setPick(e.target.value)} aria-label="Person">
+                  <option value="">Choose a person…</option>
+                  {data.candidates.map(c => <option key={c.userId} value={c.userId}>{c.name} · {c.email}</option>)}
+                </select>
+                <select value={pickRole} onChange={e => setPickRole(e.target.value as Role)} aria-label="Role">{roleOptions}</select>
+                <button className="btn" disabled={!pick || !!working} onClick={addExisting}>Add</button>
+              </div>
+            </details>
+          )}
         </Card>
       )}
 
@@ -64,17 +93,18 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
             <tbody>
               {data.members.map(m => (
                 <tr key={m.userId}>
-                  <td>{m.name}{m.userId === meId && <span className="muted"> (you)</span>}</td>
+                  <td>{m.name}{m.userId === meId && <span className="muted"> (you)</span>}
+                    {m.invited && m.source === 'direct' && <span className="pill quiet inline">Not signed in yet</span>}</td>
                   <td className="muted">{m.email}</td>
                   <td>
                     {editable && m.source === 'direct'
-                      ? <select value={m.role} disabled={working === m.userId} onChange={e => setRole(m.userId, e.target.value as Role)} aria-label={`Role for ${m.name}`}>
-                          {data.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
-                        </select>
+                      ? <select value={m.role} disabled={working === m.userId} onChange={e => setRoleFor(m.userId, e.target.value as Role)} aria-label={`Role for ${m.name}`}>{roleOptions}</select>
                       : <span className={`role role-${m.source}`}>{m.roleLabel}</span>}
                   </td>
-                  {editable && <td className="right">{m.source === 'direct' &&
-                    <button className="btn ghost small" disabled={working === m.userId} onClick={() => remove(m.userId, m.name)}>Remove</button>}</td>}
+                  {editable && <td className="right nowrap">{m.source === 'direct' && <>
+                    {m.invited && <button className="btn ghost small" disabled={working === m.userId} onClick={() => resend(m.userId, m.name)}>Resend invite</button>}
+                    <button className="btn ghost small" disabled={working === m.userId} onClick={() => remove(m.userId, m.name)}>Remove</button>
+                  </>}</td>}
                 </tr>
               ))}
             </tbody>
@@ -82,9 +112,10 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
         </div>
       </Card>
 
-      <Card title="What each role can do">
+      <Card title="Who controls what">
         <dl className="roles-help">
-          <dt>Workspace admin</dt><dd>Everything in the workspace, and choosing who is in it.</dd>
+          <dt>Owner</dt><dd>Everything, in every workspace. Can step into any workspace and change anything.</dd>
+          <dt>Workspace admin</dt><dd>Runs this workspace: invites people, sets their roles, takes them out.</dd>
           <dt>Manager</dt><dd>Everything in the workspace, for the whole team.</dd>
           <dt>Member</dt><dd>Their own work in the workspace.</dd>
           <dt>Viewer</dt><dd>Can look but not change anything.</dd>

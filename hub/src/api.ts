@@ -67,7 +67,7 @@ export interface SalesSummary {
   events: { id: string; title: string; type: string; date: string; time: string; city: string; state: string; format: string; registrationCount: number | null }[];
   at: string;
 }
-export interface Person { userId: string; name: string; email: string; role?: Role; roleLabel?: string; source?: 'owner' | 'rephub' | 'direct' }
+export interface Person { userId: string; name: string; email: string; role?: Role; roleLabel?: string; source?: 'owner' | 'rephub' | 'direct'; invited?: boolean }
 export interface PeopleResponse {
   workspace: { key: string; name: string; editable: boolean };
   members: Person[]; candidates: Person[]; roles: { key: Role; label: string }[];

@@ -2995,6 +2995,44 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
     assert.equal((await invoke('GET', '/hub/sales/summary', { token: owner })).statusCode, 200);
   });
 
+  test('a workspace admin invites a new sales rep: an account for Sales only', async () => {
+    const res = await invoke('POST', '/hub/workspaces/sales/invite', { token: office, body: { name: 'New Sales Rep', email: 'New.Rep@Example.test', role: 'member' } });
+    assert.equal(res.statusCode, 201, res.body);
+    const out = J(res);
+    assert.equal(out.emailed, false, 'email is off in tests');
+    assert.match(out.link, /\/hub\/\?setup=[a-f0-9]{64}$/, 'the admin gets the link to pass on');
+    const user = await db.q.userByEmail('new.rep@example.test');
+    assert.ok(user, 'account made, email kept in lower case');
+    assert.equal(user.role, 'rep'); assert.equal(user.zoho_owner_id, null, 'sees nothing in Rep Hub');
+
+    // They choose a password from the link, then sign in
+    const token = out.link.split('setup=')[1];
+    assert.equal((await invoke('POST', '/auth/set-password', { body: { token, password: 'a-good-password' } })).statusCode, 200);
+    const login = J(await invoke('POST', '/auth/login', { body: { email: 'new.rep@example.test', password: 'a-good-password' } }));
+    assert.ok(login.token, JSON.stringify(login));
+    const me = J(await invoke('GET', '/hub/me', { token: login.token }));
+    assert.equal(ws(me, 'sales').role, 'member');
+    assert.equal(ws(me, 'member-support').role, null, 'a Sales account is not in Member Support');
+    assert.equal((await invoke('GET', '/hub/sales/leads', { token: login.token })).statusCode, 200);
+
+    const people = J(await invoke('GET', '/hub/workspaces/sales/people', { token: office }));
+    assert.ok(people.members.some(m => m.userId === user.id && m.role === 'member'));
+    const ms = J(await invoke('GET', '/hub/workspaces/member-support/people', { token: owner }));
+    assert.ok(!ms.members.some(m => m.userId === user.id), 'not listed in Member Support');
+  });
+
+  test('inviting an email that has an account adds that account; members cannot invite', async () => {
+    const res = J(await invoke('POST', '/hub/workspaces/sales/invite', { token: office, body: { name: 'x', email: 'rep@test.org', role: 'viewer' } }));
+    assert.equal(res.existing, true);
+    assert.equal(ws(J(await invoke('GET', '/hub/me', { token: rep })), 'sales').role, 'viewer');
+    const denied = await invoke('POST', '/hub/workspaces/sales/invite', { token: rep, body: { name: 'y', email: 'y@example.test', role: 'admin' } });
+    assert.equal(denied.statusCode, 403);
+    assert.match(J(denied).error, /Only Sales admins/);
+    assert.equal((await invoke('POST', '/hub/workspaces/sales/invite', { token: office, body: { name: 'z', email: 'not-an-email', role: 'member' } })).statusCode, 400);
+    // The last admin cannot demote themselves either
+    assert.equal((await invoke('PUT', '/hub/workspaces/sales/people/off1', { token: office, body: { role: 'member' } })).statusCode, 400);
+  });
+
   test('the hub has its own page fallback, declared before Rep Hub\'s', () => {
     const toml = require('fs').readFileSync(`${__dirname}/../netlify.toml`, 'utf8');
     assert.ok(toml.indexOf('from = "/hub/*"') > 0 && toml.indexOf('from = "/hub/*"') < toml.indexOf('from = "/*"'));

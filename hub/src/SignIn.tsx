@@ -7,7 +7,10 @@ interface LoginAnswer { token?: string; device?: string; twoStep?: boolean; chal
 
 /** One sign-in for every workspace: the same account and password as Rep Hub. */
 export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
-  const [step, setStep] = useState<'password' | 'code'>('password');
+  const setupToken = new URLSearchParams(window.location.search).get('setup') || '';
+  const [step, setStep] = useState<'password' | 'code' | 'setup'>(setupToken ? 'setup' : 'password');
+  const [setupName, setSetupName] = useState('');
+  const [password2, setPassword2] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -22,6 +25,26 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const box = useRef<{ token(): string; reset(): void } | null>(null);
 
   useEffect(() => { captchaConfig().then(setCaptcha); }, []);
+  useEffect(() => {
+    if (!setupToken) return;
+    api<{ name: string; email: string }>('/auth/check-setup', { method: 'POST', json: { token: setupToken } })
+      .then(v => { setSetupName(v.name); setEmail(v.email); })
+      .catch(e => setError((e as Error).message));
+  }, [setupToken]);
+
+  async function submitSetup(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (password.length < 8) return setError('Use at least 8 characters');
+    if (password !== password2) return setError('The two passwords are not the same');
+    setBusy(true);
+    try {
+      await api('/auth/set-password', { method: 'POST', json: { token: setupToken, password } });
+      window.history.replaceState(null, '', '/hub/');
+      setPassword(''); setPassword2(''); setStep('password');
+      setNote('Your password is set. Sign in with it now.');
+    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
   useEffect(() => {
     if (captcha.siteKey && captcha.type === 'v2' && boxEl.current && !box.current) {
       renderBox(boxEl.current, captcha.siteKey).then(b => { box.current = b; }).catch(() => {});
@@ -73,14 +96,25 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
     <div className="signin">
       <div className="signin-card">
         <Logo />
-        {step === 'password' ? (
+        {step === 'setup' ? (
+          <form onSubmit={submitSetup}>
+            <h1>{setupName ? `Welcome, ${setupName.split(' ')[0]}` : 'Choose your password'}</h1>
+            <p className="muted">Choose a password for Symbiz Hub{email && <>. You will sign in as <strong>{email}</strong></>}.</p>
+            <label>Password<input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8} autoFocus /></label>
+            <label>Type it again<input type="password" autoComplete="new-password" value={password2} onChange={e => setPassword2(e.target.value)} required /></label>
+            {error && <div className="alert" role="alert">{error}</div>}
+            <button className="btn primary wide" disabled={busy}>{busy ? 'Saving…' : 'Set my password'}</button>
+            <p className="tiny muted">At least 8 characters.</p>
+          </form>
+        ) : step === 'password' ? (
           <form onSubmit={submitPassword}>
             <h1>Sign in</h1>
-            <p className="muted">One account for every Symbiz workspace. Use the email and password you use for Rep Hub.</p>
+            <p className="muted">One account for every Symbiz workspace. If you use Rep Hub, it is the same email and password.</p>
             <label>Email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required autoFocus /></label>
             <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
             {captcha.siteKey && captcha.type === 'v2' && <div ref={boxEl} className="captcha" />}
             {error && <div className="alert" role="alert">{error}</div>}
+            {note && <div className="note">{note}</div>}
             <button className="btn primary wide" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
             <p className="small"><a href="/">Forgotten your password?</a> Reset it in Rep Hub, then come back here.</p>
             {captcha.siteKey && captcha.type === 'v3' && <p className="tiny muted">Protected by Google reCAPTCHA.</p>}
