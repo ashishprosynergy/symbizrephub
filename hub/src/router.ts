@@ -11,11 +11,13 @@ export function currentPath() {
 
 export const hubHref = (path: string) => BASE + (path === '/' ? '/' : path);
 
-export function go(path: string) {
+/** Move to a page. replace: the address catches up with what is already on
+    screen (no new history entry, no scroll). */
+export function go(path: string, opts: { replace?: boolean } = {}) {
   const full = hubHref(path);
-  if (full !== window.location.pathname) window.history.pushState(null, '', full);
+  if (full !== window.location.pathname) window.history[opts.replace ? 'replaceState' : 'pushState'](null, '', full);
   window.dispatchEvent(new Event('hub:navigate'));
-  window.scrollTo(0, 0);
+  if (!opts.replace) window.scrollTo(0, 0);
 }
 
 export function usePath() {

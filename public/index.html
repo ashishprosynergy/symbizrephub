@@ -1349,6 +1349,12 @@
   table.rep th{text-align:left;font-weight:700;color:var(--ink-muted);font-size:11.5px;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap;}
   table.rep td{padding:8px;border-bottom:1px solid var(--line-soft);}
   .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);}
+  /* Inside Symbiz Hub (/?embed=1 in the hub's frame): the hub's own menu
+     drives the screens, so Rep Hub's menu, tab bar and footer stay hidden */
+  html.embed .rail, html.embed .tabbar, html.embed .mobile-help{display:none !important;}
+  html.embed .shell{max-width:none;}
+  html.embed .content{padding-bottom:40px;max-width:1120px;}
+  @media (max-width:860px){ html.embed .content{padding-bottom:24px;} }
 </style>
 </head>
 <body>
@@ -10118,7 +10124,7 @@ function tabbarHTML(){
 function render(){
   const app=document.getElementById('app');
   if(setupToken){ shellFor=null; app.innerHTML=setupScreen(); return; }
-  if(!ui.me){ shellFor=null; app.innerHTML=loginScreen(); checkSetup(); mountCaptcha(); drawQRs(app); return; }
+  if(!ui.me){ shellFor=null; app.innerHTML=loginScreen(); checkSetup(); mountCaptcha(); drawQRs(app); postNavToHub(); return; }
   // Remember the screen, so a refresh comes back to it
   try{ sessionStorage.setItem('rephub_screen', JSON.stringify({view:ui.view, ringId:ui.ringId, memberId:ui.memberId, facId:ui.facId, eventId:ui.eventId, docId:ui.docId})); }catch(e){}
 
@@ -10179,7 +10185,36 @@ function fillShell(){
   const self = myRepSelf();
   setPart('myRepLink', self && !previewRepId ? `<button class="rail-link" onclick="openMyRepView()"><span class="rl-l">${icon('user',17)}<span>My rep view</span></span></button>` : '');
   setPart('tabbar', tabbarHTML());
+  postNavToHub();
 }
+
+/* Inside Symbiz Hub. The hub shows Rep Hub in a frame at /?embed=1 and draws
+   the menu itself, so Rep Hub tells it which screens this person has (and the
+   counts on them) and opens the one picked there. Same site only, and only
+   when actually in a frame: on its own Rep Hub looks as it always has. */
+var EMBED = (function(){
+  try{ return window.self !== window.top && new URLSearchParams(location.search).get('embed') === '1'; }catch(e){ return false; }
+})();
+if(EMBED){ document.documentElement.classList.add('embed'); document.documentElement.dataset.theme = 'light'; }
+var lastNavPost = '';
+function postNavToHub(){
+  if(!EMBED) return;
+  const signedIn = !!ui.me;
+  const groups = signedIn ? navGroups().map(([g, items]) => ({ group: g, items: items.map(([id, label]) => ({ id, label, badge: badgeFor(id) || 0 })) })) : [];
+  const msg = { type: 'rephub:nav', signedIn, groups, view: signedIn ? ui.view : null };
+  const key = JSON.stringify(msg);
+  if(key === lastNavPost) return;
+  lastNavPost = key;
+  try{ window.parent.postMessage(msg, location.origin); }catch(e){}
+}
+if(EMBED) window.addEventListener('message', e => {
+  if(e.source !== window.parent || e.origin !== location.origin) return;
+  const d = e.data || {};
+  if(d.type !== 'rephub:go' || typeof d.view !== 'string' || !ui.me) return;
+  // The screen it is already on: leave it, so an open member or ring stays open
+  if(d.view === ui.view) return;
+  if(navGroups().some(([, items]) => items.some(([id]) => id === d.view))) setView(d.view);
+});
 
 /* Links in emails open a screen: /?view=approvals, /?summit=<id>. Kept until
    the person is signed in, then followed once. */

@@ -16,7 +16,7 @@ import { L10 } from './tools/L10';
 import { Meetings, WsCalendar } from './tools/Meetings';
 import { Chat } from './tools/Chat';
 import { Directory } from './tools/Directory';
-import { RepHubFrame } from './tools/RepHubFrame';
+import { RepHubFrame, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
 import { Access, AuditLog, LeadershipOverview } from './leadership/Leadership';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
@@ -27,6 +27,7 @@ export function App() {
   const [signedIn, setSignedIn] = useState(!!session.token);
   const [error, setError] = useState('');
   const path = usePath();
+  const repNav = useRepNav();
 
   const loadMe = useCallback(() => {
     setError('');
@@ -49,7 +50,7 @@ export function App() {
   const tools = (key: string): NavItem[] => [
     { path: `/${key}/l10`, label: 'L10', icon: 'target', group: 'Team' },
     { path: `/${key}/meetings`, label: 'Meetings', icon: 'video', group: 'Team' },
-    ...(key === 'sales' ? [] : [{ path: `/${key}/calendar`, label: 'Calendar', icon: 'calendar', group: 'Team' }]),
+    ...(key === 'sales' ? [] : [{ path: `/${key}/calendar`, label: key === 'member-support' ? 'Team calendar' : 'Calendar', icon: 'calendar', group: 'Team' }]),
     { path: `/${key}/chat`, label: 'Chat', icon: 'chat', group: 'Team' },
   ];
   // Sales tabs, as Mel listed them on 1 Dec, grouped the same way
@@ -71,10 +72,8 @@ export function App() {
     { path: '/sales/team', label: 'Team & areas', icon: 'grid', group: 'Setup' },
     ...(ws.canManage ? [{ path: '/sales/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
     { path: '/sales/settings', label: 'Settings', icon: 'gear', group: 'Setup' },
-  ] : ws?.key === 'member-support' && ws.role ? [
-    { path: '/member-support', label: 'Rep Hub', icon: 'home', group: 'Member Support' },
-    ...tools('member-support'),
-  ] : ws?.key === 'leadership' && ws.role ? [
+  ] : ws?.key === 'member-support' && ws.role ? memberSupportNav(repNav, [...tools('member-support'),
+    ...(ws.canManage ? [{ path: '/member-support/people', label: 'People', icon: 'people', group: 'Setup' }] : [])]) : ws?.key === 'leadership' && ws.role ? [
     { path: '/leadership', label: 'Overview', icon: 'chart', group: 'Leadership' },
     ...tools('leadership'),
     ...(ws.role === 'admin' ? [
@@ -95,7 +94,6 @@ export function App() {
   else if (tool === 'meetings') page = <Meetings ws={ws.key} wsName={ws.name} />;
   else if (tool === 'chat') page = <Chat ws={ws.key} wsName={ws.name} />;
   else if (tool === 'calendar' && ws.key !== 'sales') page = <WsCalendar ws={ws.key} wsName={ws.name} />;
-  else if (path === '/member-support') page = <RepHubFrame />;
   else if (ws.key === 'leadership') {
     page = path === '/leadership' ? <LeadershipOverview />
       : path === '/leadership/access' && ws.role === 'admin' ? <Access />
@@ -110,6 +108,14 @@ export function App() {
     };
     page = SALES[path] ? SALES[path]() : <NotFound />;
   } else page = <NotFound />;
+
+  // Member Support: Rep Hub's screens in one frame that stays loaded, with the
+  // hub's own pages (L10, Meetings, Chat) shown in its place when picked
+  if (ws?.key === 'member-support' && ws.role) {
+    const repView = repViewOf(tool, homeOf(repNav));
+    const onRep = repView !== null || tool === '';
+    page = <>{<RepHubFrame key="rephub" view={repView} hidden={!onRep} />}{onRep ? null : page}</>;
+  }
 
   return <Shell me={me} current={ws} nav={nav} path={path} onSignOut={signOut}>{page}</Shell>;
 }
@@ -132,4 +138,24 @@ function NotFound() {
       <a className="btn" {...linkProps('/')}>All workspaces</a>
     </div>
   );
+}
+
+/* Member Support's menu is Rep Hub's own, sent up from the frame, in the hub's
+   style: same groups, same counts, only the screens this person may open. */
+const REP_ICONS: Record<string, string> = {
+  dash: 'chart', today: 'home', manager: 'people', approvals: 'check', calendar: 'calendar', summits: 'star', events: 'star',
+  members: 'people', people: 'people', ar: 'list', map: 'map', allrings: 'grid', rings: 'grid', visits: 'phone', callsheet: 'phone',
+  unaffiliated: 'people', onboarding: 'handoff', devel: 'handoff', candidates: 'people', reports: 'trend', coverage: 'map',
+  insights: 'trend', timesheet: 'list', resources: 'list', team: 'people', reminders: 'bell', settings: 'gear', checks: 'check', access: 'shield',
+};
+function memberSupportNav(rn: ReturnType<typeof useRepNav>, team: NavItem[]): NavItem[] {
+  if (!rn || !rn.signedIn || !rn.groups.length) return [{ path: '/member-support', label: 'Rep Hub', icon: 'home', group: 'Member Support' }, ...team];
+  const home = homeOf(rn);
+  const groups = rn.groups.map(g => ({ name: g.group || 'Member Support', items: g.items.map(i => ({
+    path: repPath(i.id, home), label: i.label, icon: REP_ICONS[i.id] || 'list', group: g.group || 'Member Support', badge: i.badge || undefined,
+  })) }));
+  // The team's own tools sit before Setup, which stays last
+  const setup = groups.findIndex(g => g.name === 'Setup');
+  const before = setup < 0 ? groups : groups.slice(0, setup), after = setup < 0 ? [] : groups.slice(setup);
+  return [...before.flatMap(g => g.items), ...team, ...after.flatMap(g => g.items)];
 }
