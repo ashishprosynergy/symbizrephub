@@ -1,7 +1,7 @@
 /* L10 / EOS, one set per workspace (replacing Ninety): the weekly meeting,
    the scorecard, rocks, to-dos, issues and headlines. */
-import { useEffect, useMemo, useState } from 'react';
-import { api, type Item, type ItemKind, type L10Data, type Meeting, type WsTeam } from '../api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, type Item, type ItemKind, type L10Data, type L10Recap, type L10Schedule, type Meeting, type WsTeam } from '../api';
 import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
 import { addDaysIso, firstName, nameOf, possessive, todayIso, useWsTeam } from './common';
 
@@ -20,6 +20,22 @@ export function L10({ ws, wsName }: { ws: string; wsName: string }) {
   const act = async (fn: () => Promise<unknown>) => { setProblem(''); try { await fn(); data.reload(); } catch (e) { setProblem((e as Error).message); } };
   const d = data.data;
   const open = (k: ItemKind) => (d?.items || []).filter(i => i.kind === k && !i.done);
+  // Everyone's page stays in step: every few seconds during a meeting (less often otherwise)
+  // a small check says whether the meeting or any list changed, and only then is the page reloaded
+  const shown = useRef('');
+  shown.current = d ? sigOf(d.live, d.stamp) : '';
+  const isLive = !!d?.live;
+  useEffect(() => {
+    const t = setInterval(async () => {
+      if (document.hidden || !shown.current) return;
+      try {
+        const p = await api<{ live: Meeting | null; stamp: string }>(`/hub/ws/${ws}/l10/pulse`);
+        if (sigOf(p.live, p.stamp) !== shown.current) data.reload();
+      } catch { /* the next check tries again */ }
+    }, isLive ? 4000 : 20000);
+    return () => clearInterval(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ws, isLive]);
   return (
     <div className="page">
       <div className="page-head">
@@ -34,6 +50,10 @@ export function L10({ ws, wsName }: { ws: string; wsName: string }) {
         ))}
       </div>
       {(data.error || problem) && <ErrorBox error={data.error || problem} />}
+      {d?.live && tab !== 'meeting' && (
+        <div className="l10-live-note"><span className="live-dot" /> The L10 meeting is on now.
+          <button className="btn primary small" onClick={() => setTab('meeting')}>Go to the meeting</button></div>
+      )}
       {!d || !team ? <Loading /> : tab === 'meeting' ? <MeetingRunner ws={ws} d={d} team={team} act={act} />
         : tab === 'scorecard' ? <Scorecard ws={ws} d={d} team={team} act={act} />
           : <Items ws={ws} kind={tab} d={d} team={team} act={act} />}
@@ -42,6 +62,9 @@ export function L10({ ws, wsName }: { ws: string; wsName: string }) {
 }
 
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
+/** What the meeting page is showing, to compare with the server's latest */
+const sigOf = (m: Meeting | null, stamp: string) =>
+  JSON.stringify(m ? [m.id, m.step, m.attendees, m.ratings, m.notes, m.endedAt, m.link] : null) + '|' + stamp;
 
 /* ── rocks, to-dos, issues, headlines ── */
 function Items({ ws, kind, d, team, act, compact }: { ws: string; kind: ItemKind; d: L10Data; team: WsTeam; act: Act; compact?: boolean }) {
@@ -77,8 +100,8 @@ function Items({ ws, kind, d, team, act, compact }: { ws: string; kind: ItemKind
               <ItemRow key={i.id} i={i} kind={kind} team={team} today={today} may={mayChange(i)} canManage={d.canManage}
                 onPut={json => put(i, json)}
                 onDelete={() => act(() => api(`/hub/ws/${ws}/items/${i.id}`, { method: 'DELETE' }))}
-                onSolve={() => act(async () => {
-                  await api(`/hub/ws/${ws}/items`, { method: 'POST', json: { kind: 'todo', title: i.title, ownerId: i.ownerId, notes: `From the issue: ${i.title}` } });
+                onSolve={todo => act(async () => {
+                  await api(`/hub/ws/${ws}/items`, { method: 'POST', json: { kind: 'todo', ...todo, notes: `From the issue: ${i.title}` } });
                   await api(`/hub/ws/${ws}/items/${i.id}`, { method: 'PUT', json: { done: true } });
                 })} />
             ))}
@@ -91,9 +114,11 @@ function Items({ ws, kind, d, team, act, compact }: { ws: string; kind: ItemKind
 
 function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolve }: {
   i: Item; kind: ItemKind; team: WsTeam; today: string; may: boolean; canManage: boolean;
-  onPut: (json: Record<string, unknown>) => void; onDelete: () => void; onSolve: () => void;
+  onPut: (json: Record<string, unknown>) => void; onDelete: () => void; onSolve: (todo: { title: string; ownerId: string; due: string }) => void;
 }) {
   const [edit, setEdit] = useState(false);
+  const [solving, setSolving] = useState(false);
+  const [todo, setTodo] = useState({ title: '', ownerId: i.ownerId || team.myId, due: addDaysIso(todayIso(), 7) });
   const [title, setTitle] = useState(i.title);
   const [notes, setNotes] = useState(i.notes);
   const late = !i.done && i.due && i.due < today;
@@ -116,6 +141,15 @@ function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolv
           <span className="item-title">{i.title}</span>
           {i.notes && <div className="small muted pre">{i.notes}</div>}
         </>}
+        {solving && (
+          <form className="add-row solve-form" onSubmit={e => { e.preventDefault(); if (todo.title.trim()) { onSolve(todo); setSolving(false); } }}>
+            <input value={todo.title} onChange={e => setTodo({ ...todo, title: e.target.value })} placeholder="The to-do that solves it" aria-label="To-do" autoFocus />
+            <select value={todo.ownerId} onChange={e => setTodo({ ...todo, ownerId: e.target.value })} aria-label="Who">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>
+            <input type="date" value={todo.due} onChange={e => setTodo({ ...todo, due: e.target.value })} aria-label="Due" />
+            <button className="btn primary small" disabled={!todo.title.trim()}>Add the to-do and close the issue</button>
+            <button type="button" className="btn ghost small" onClick={() => setSolving(false)}>Cancel</button>
+          </form>
+        )}
         <div className="item-meta tiny">
           {may || canManage
             ? <select value={i.ownerId || ''} onChange={e => onPut({ ownerId: e.target.value })} aria-label="Owner">
@@ -128,7 +162,7 @@ function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolv
         </div>
       </div>
       <span className="item-actions nowrap">
-        {kind === 'issue' && !i.done && may && <button className="btn ghost small" onClick={onSolve} title="Solved: make a to-do from it and close the issue">Solve → to-do</button>}
+        {kind === 'issue' && !i.done && may && !solving && <button className="btn ghost small" onClick={() => setSolving(true)} title="Solved: write the to-do that fixes it, then the issue closes">Solve</button>}
         {kind === 'issue' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ done: true })}>Close</button>}
         {kind === 'headline' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ kind: 'issue' })} title="Needs discussing: move it to the issues list">To issues</button>}
         {kind === 'headline' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ done: true })}>Done</button>}
@@ -169,30 +203,37 @@ function quarterEnd() {
 function Scorecard({ ws, d, team, act }: { ws: string; d: L10Data; team: WsTeam; act: Act }) {
   const weeks = d.weeks;   // newest first, so this week is always in view
   const val = useMemo(() => new Map(d.values.map(v => [`${v.measureId}|${v.week}`, v.value])), [d.values]);
-  const [add, setAdd] = useState({ name: '', ownerId: team.myId, goal: '', dir: 'min' });
+  const [add, setAdd] = useState({ name: '', ownerId: team.myId, goal: '', dir: 'min', source: '' });
   const hit = (m: { goal: number | null; dir: string }, v: number | null | undefined) =>
     v == null || m.goal == null ? null : m.dir === 'max' ? v <= m.goal : v >= m.goal;
+  const pct = (source: string | null) => source === 'todos.done' ? '%' : '';
+  const average = (id: number) => {
+    const xs = weeks.map(w => val.get(`${id}|${w}`)).filter((v): v is number => v != null);
+    return xs.length ? Math.round((10 * xs.reduce((s, x) => s + x, 0)) / xs.length) / 10 : null;
+  };
   return (
-    <Card title="Scorecard" action={<span className="small muted">Weeks start on Monday. Owners enter their own numbers.</span>}>
+    <Card title="Scorecard" action={<span className="small muted">Weeks start on Monday. Owners enter their own numbers; the ones marked auto fill themselves in.</span>}>
       {!d.measures.length ? <p className="muted">No measurables yet.{d.canManage ? ' Add the five to fifteen numbers this team looks at every week.' : ''}</p> : (
         <div className="table-wrap">
           <table className="table scorecard">
-            <thead><tr><th>Measurable</th><th>Who</th><th className="right">Goal</th>
+            <thead><tr><th>Measurable</th><th>Who</th><th className="right">Goal</th><th className="right" title={`Average over the ${weeks.length} weeks shown`}>Avg</th>
               {weeks.map(w => <th key={w} className={`right${w === d.thisWeek ? ' now' : ''}`}>{new Date(w + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</th>)}
               {d.canManage && <th aria-label="Actions" />}</tr></thead>
             <tbody>{d.measures.map(m => {
-              const may = d.canManage || m.ownerId === team.myId;
+              const may = !m.source && (d.canManage || m.ownerId === team.myId);
+              const avg = average(m.id);
               return (
                 <tr key={m.id}>
-                  <td><strong>{m.name}</strong></td>
+                  <td><strong>{m.name}</strong>{m.source && <> <span className="tag auto-tag" title={`Fills itself in: ${d.sources[m.source] || m.source}`}>auto</span></>}</td>
                   <td className="nowrap">{firstName(nameOf(team, m.ownerId) || '–')}</td>
-                  <td className="right nowrap">{m.goal == null ? '–' : `${m.dir === 'max' ? '≤' : '≥'} ${m.goal}`}</td>
+                  <td className="right nowrap">{m.goal == null ? '–' : `${m.dir === 'max' ? '≤' : '≥'} ${m.goal}${pct(m.source)}`}</td>
+                  <td className={`right nowrap sc-avg${hit(m, avg) === false ? ' miss' : hit(m, avg) ? ' hit' : ''}`}>{avg == null ? '–' : `${avg}${pct(m.source)}`}</td>
                   {weeks.map(w => {
                     const v = val.get(`${m.id}|${w}`); const h = hit(m, v);
                     return (
-                      <td key={w} className={`right sc-cell${h === false ? ' miss' : h ? ' hit' : ''}`} title={h === false ? 'Missed the goal' : h ? 'Met the goal' : ''}>
+                      <td key={w} className={`right sc-cell${h === false ? ' miss' : h ? ' hit' : ''}${m.source ? ' auto' : ''}`} title={h === false ? 'Missed the goal' : h ? 'Met the goal' : ''}>
                         {may ? <ScoreInput value={v ?? null} onSave={value => act(() => api(`/hub/ws/${ws}/measures/${m.id}/values`, { method: 'PUT', json: { week: w, value } }))} />
-                          : v ?? <span className="muted">–</span>}
+                          : v != null ? `${v}${pct(m.source)}` : <span className="muted">–</span>}
                       </td>
                     );
                   })}
@@ -207,9 +248,13 @@ function Scorecard({ ws, d, team, act }: { ws: string; d: L10Data; team: WsTeam;
       )}
       {d.canManage && (
         <form className="add-row" onSubmit={e => { e.preventDefault(); if (add.name.trim()) act(async () => {
-          await api(`/hub/ws/${ws}/measures`, { method: 'POST', json: add }); setAdd({ ...add, name: '', goal: '' }); }); }}>
+          await api(`/hub/ws/${ws}/measures`, { method: 'POST', json: { ...add, source: add.source || null } }); setAdd({ ...add, name: '', goal: '', source: '' }); }); }}>
           <input value={add.name} onChange={e => setAdd({ ...add, name: e.target.value })} placeholder="Add a measurable, e.g. Calls made" aria-label="Measurable" />
           <select value={add.ownerId} onChange={e => setAdd({ ...add, ownerId: e.target.value })} aria-label="Owner">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>
+          <select value={add.source} onChange={e => setAdd({ ...add, source: e.target.value })} aria-label="Where the number comes from">
+            <option value="">Typed in each week</option>
+            {Object.entries(d.sources).map(([k, label]) => <option key={k} value={k}>Auto: {label}</option>)}
+          </select>
           <select value={add.dir} onChange={e => setAdd({ ...add, dir: e.target.value })} aria-label="Goal is"><option value="min">At least</option><option value="max">At most</option></select>
           <input type="number" value={add.goal} onChange={e => setAdd({ ...add, goal: e.target.value })} placeholder="Goal" aria-label="Goal" style={{ width: 90 }} />
           <button className="btn primary" disabled={!add.name.trim()}>Add</button>
@@ -233,60 +278,108 @@ const AGENDA: { key: string; label: string; minutes: number; hint: string }[] = 
   { key: 'segue', label: 'Segue', minutes: 5, hint: 'Each person: one good thing, personal and professional.' },
   { key: 'scorecard', label: 'Scorecard', minutes: 5, hint: 'Each number: on or off. Anything off goes to the issues list.' },
   { key: 'rocks', label: 'Rock review', minutes: 5, hint: 'Each rock: on track or off track. Off track goes to issues.' },
-  { key: 'headlines', label: 'Headlines', minutes: 5, hint: 'Good and bad news about customers and people, in a sentence.' },
-  { key: 'todos', label: 'To-do list', minutes: 5, hint: 'Each to-do from last week: done or not done.' },
-  { key: 'ids', label: 'IDS', minutes: 60, hint: 'Identify, discuss, solve: take the issues in priority order.' },
-  { key: 'conclude', label: 'Conclude', minutes: 5, hint: 'Recap the new to-dos, any messages to pass on, then everyone rates the meeting from 1 to 10.' },
+  { key: 'headlines', label: 'Headlines', minutes: 5, hint: 'Good and bad news about customers and people, in a sentence. Anything that needs talking about goes to issues.' },
+  { key: 'todos', label: 'To-do list', minutes: 5, hint: 'Each to-do from last week: done or not done. Aim for nine in ten done.' },
+  { key: 'ids', label: 'IDS', minutes: 60, hint: 'Identify, discuss, solve. Take the issues in priority order; each one is solved by a to-do.' },
+  { key: 'conclude', label: 'Conclude', minutes: 5, hint: 'Recap the new to-dos, agree any messages to pass on, then everyone rates the meeting from 1 to 10.' },
 ];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const clockOf = (time: string) => { const [h, m] = time.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+function nextL10(s: L10Schedule) {
+  const now = new Date(); const [h, m] = s.time.split(':').map(Number);
+  for (let i = 0; i < 8; i++) { const x = new Date(now); x.setDate(now.getDate() + i); x.setHours(h, m, 0, 0); if (x.getDay() === s.day && +x + s.minutes * 60000 > +now) return x; }
+  return null;
+}
+const ratingOf = (m: Meeting) => { const r = Object.values(m.ratings); return r.length ? (r.reduce((s, x) => s + x, 0) / r.length).toFixed(1) : '–'; };
+const ratePct = (r: { done: number; total: number }) => (r.total ? Math.round((100 * r.done) / r.total) : null);
 
 function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsTeam; act: Act }) {
   const live = d.live;
-  const [step, setStep] = useState(0);
+  const me = team.myId;
   const [now, setNow] = useState(Date.now());
   const [rating, setRating] = useState('');
+  const [messages, setMessages] = useState(live?.notes || '');
+  const typing = useRef(false);
+  const [emailRecap, setEmailRecap] = useState(true);
+  const [editSchedule, setEditSchedule] = useState(false);
   useEffect(() => { if (!live) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [live]);
-  const past = d.meetings.filter(m => m.endedAt);
-  const avg = (m: Meeting) => { const r = Object.values(m.ratings); return r.length ? (r.reduce((s, x) => s + x, 0) / r.length).toFixed(1) : '–'; };
-  const start = () => act(async () => {
-    const m = await api<Meeting>(`/hub/ws/${ws}/meetings`, { method: 'POST', json: { kind: 'l10', title: 'L10 meeting', startsAt: new Date().toISOString(), minutes: 90, invite: false } });
-    await api(`/hub/ws/${ws}/meetings/${m.id}`, { method: 'PUT', json: { start: true } });
-    setStep(0);
-  });
+  useEffect(() => { if (!typing.current) setMessages(live?.notes || ''); }, [live?.id, live?.notes]);
+  const s = d.schedule;
+  const rate = ratePct(d.todoRate);
+
   if (!live) {
+    const next = nextL10(s);
+    const past = d.meetings.filter(m => m.endedAt);
     return (
       <>
-        <Card title="The weekly L10 meeting">
-          <p>Ninety minutes, same day and time each week. The hub walks the team through the agenda, with the scorecard, rocks, to-dos and issues on screen.</p>
+        <Card title="The weekly L10 meeting" action={d.canManage && !editSchedule ? <button className="btn ghost small" onClick={() => setEditSchedule(true)}><Icon name="gear" size={14} /> Day, time and link</button> : undefined}>
+          {editSchedule ? <ScheduleForm s={s} onCancel={() => setEditSchedule(false)}
+            onSave={json => act(async () => { await api(`/hub/ws/${ws}/l10/schedule`, { method: 'PUT', json }); setEditSchedule(false); })} /> : (
+            <div className="l10-when">
+              <div>
+                <div className="l10-when-big">Every {DAYS[s.day]} at {clockOf(s.time)}</div>
+                <div className="muted small">{s.minutes} minutes{next ? ` · next on ${next.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}</div>
+              </div>
+              <div className="nowrap">
+                {s.link && <a className="btn" href={s.link} target="_blank" rel="noreferrer"><Icon name="video" size={16} /> Join the video call</a>}{' '}
+                {d.canEdit ? <button className="btn primary" onClick={() => act(() => api(`/hub/ws/${ws}/l10/start`, { method: 'POST' }))}>Start the L10 meeting</button>
+                  : <span className="muted small">Members of this workspace start the meeting.</span>}
+              </div>
+            </div>
+          )}
+          {!s.link && !editSchedule && <p className="small muted">{d.canManage ? 'Add the Google Meet link under "Day, time and link" so everyone joins from here.' : 'No video link yet: a manager adds it.'}</p>}
+          <p className="small muted">Starting the meeting tells everyone in the workspace. Whoever starts it moves the agenda, and everyone's screen follows.</p>
+        </Card>
+        <div className="stats">
+          <Stat label="Last week's to-dos done" value={rate == null ? '–' : `${rate}%`} hint={d.todoRate.total ? `${d.todoRate.done} of ${d.todoRate.total}` : 'none were due'} tone={rate != null && rate < 90 ? 'warn' : undefined} />
+          <Stat label="Open issues" value={d.items.filter(i => i.kind === 'issue' && !i.done).length} />
+          <Stat label="Rocks off track" value={d.items.filter(i => i.kind === 'rock' && i.status === 'off').length} tone={d.items.some(i => i.kind === 'rock' && i.status === 'off') ? 'warn' : undefined} />
+          <Stat label="Last meeting's rating" value={past[0] ? ratingOf(past[0]) : '–'} />
+        </div>
+        <Card title="The agenda">
           <ol className="agenda-list">{AGENDA.map(a => <li key={a.key}><strong>{a.label}</strong> <span className="muted">{a.minutes} min · {a.hint}</span></li>)}</ol>
-          {d.canEdit ? <button className="btn primary" onClick={start}>Start the L10 meeting</button> : <p className="muted small">Members of this workspace start the meeting.</p>}
         </Card>
         <Card title="Past meetings">
-          {!past.length ? <p className="muted">None yet.</p> : (
-            <table className="table"><thead><tr><th>Date</th><th className="right">Length</th><th className="right">Rating</th></tr></thead>
-              <tbody>{past.map(m => <tr key={m.id}><td>{fmtDate(m.startedAt)}</td>
-                <td className="right">{Math.round((+new Date(m.endedAt!) - +new Date(m.startedAt!)) / 60000)} min</td>
-                <td className="right">{avg(m)} <span className="tiny muted">({Object.keys(m.ratings).length})</span></td></tr>)}</tbody></table>
-          )}
+          {!past.length ? <p className="muted">None yet. Each meeting's recap is kept here when it ends.</p> : <ul className="past-meetings">{past.map(m => <PastMeeting key={m.id} m={m} team={team} />)}</ul>}
         </Card>
       </>
     );
   }
+
+  const step = Math.min(Math.max(live.step || 0, 0), AGENDA.length - 1);
   const a = AGENDA[step];
-  const mins = Math.floor((now - +new Date(live.startedAt!)) / 60000);
-  const planned = AGENDA.slice(0, step + 1).reduce((s, x) => s + x.minutes, 0);
+  const runner = live.createdBy === me || d.canManage;
+  const there = live.attendees.includes(me);
+  const mins = Math.max(0, Math.floor((now - +new Date(live.startedAt!)) / 60000));
+  const planned = AGENDA.slice(0, step + 1).reduce((t, x) => t + x.minutes, 0);
+  const go = (i: number) => act(() => api(`/hub/ws/${ws}/meetings/${live.id}`, { method: 'PUT', json: { step: i } }));
+  const since = +new Date(live.startedAt!);
+  const newTodos = d.items.filter(i => i.kind === 'todo' && +new Date(i.createdAt) >= since);
+  const solved = d.items.filter(i => i.kind === 'issue' && i.done && i.doneAt && +new Date(i.doneAt) >= since);
+  const saveMessages = () => { typing.current = false; if (messages !== (live.notes || '')) act(() => api(`/hub/ws/${ws}/meetings/${live.id}`, { method: 'PUT', json: { notes: messages } })); };
   return (
     <>
       <div className="l10-bar">
         <div className="l10-steps" role="tablist">
-          {AGENDA.map((x, i) => <button key={x.key} role="tab" aria-selected={i === step} className={i === step ? 'on' : i < step ? 'past' : ''} onClick={() => setStep(i)}>{x.label}<small>{x.minutes}m</small></button>)}
+          {AGENDA.map((x, i) => <button key={x.key} role="tab" aria-selected={i === step} className={i === step ? 'on' : i < step ? 'past' : ''}
+            disabled={!runner} onClick={() => runner && go(i)}>{x.label}<small>{x.minutes}m</small></button>)}
         </div>
-        <span className={`l10-clock${mins > planned ? ' over' : ''}`} title="Minutes since the meeting started">{mins} of 90 min</span>
+        <span className={`l10-clock${mins > planned ? ' over' : ''}`} title="Minutes since the meeting started">{mins} of {live.minutes} min</span>
       </div>
-      <Card title={a.label} action={<span className="nowrap">
-        {step > 0 && <button className="btn ghost small" onClick={() => setStep(step - 1)}>Back</button>}{' '}
-        {step < AGENDA.length - 1 && <button className="btn primary small" onClick={() => setStep(step + 1)}>Next: {AGENDA[step + 1].label}</button>}</span>}>
+      <div className="l10-people">
+        <span className="live-dot" title="Live" />
+        <span className="small"><strong>There:</strong> {live.attendees.length ? live.attendees.map(id => firstName(nameOf(team, id) || 'Someone')).join(', ') : 'nobody yet'}</span>
+        <span className="spacer" />
+        {!there && <button className="btn primary small" onClick={() => act(() => api(`/hub/ws/${ws}/meetings/${live.id}/here`, { method: 'POST', json: {} }))}>I'm here</button>}
+        {live.link && <a className="btn small" href={live.link} target="_blank" rel="noreferrer"><Icon name="video" size={14} /> Join the video call</a>}
+        <span className="tiny muted">{runner ? 'You move the agenda; everyone follows.' : `${firstName(nameOf(team, live.createdBy) || 'The facilitator')} moves the agenda; your screen follows.`}</span>
+      </div>
+      <Card title={`${step + 1}. ${a.label}`} action={runner ? <span className="nowrap">
+        {step > 0 && <button className="btn ghost small" onClick={() => go(step - 1)}>Back</button>}{' '}
+        {step < AGENDA.length - 1 && <button className="btn primary small" onClick={() => go(step + 1)}>Next: {AGENDA[step + 1].label}</button>}</span> : undefined}>
         <p className="muted">{a.hint}</p>
-        {a.key === 'segue' && <ul className="people-list">{team.people.map(p => <li key={p.userId}>{p.name}</li>)}</ul>}
+        {a.key === 'segue' && <ul className="people-list">{(live.attendees.length ? live.attendees : team.people.map(p => p.userId)).map(id => <li key={id}>{nameOf(team, id) || 'Someone'}</li>)}</ul>}
+        {a.key === 'todos' && <p><strong>{rate == null ? 'No to-dos were due last week.' : `${rate}% done`}</strong>{d.todoRate.total ? <span className="muted"> ({d.todoRate.done} of {d.todoRate.total} due in the last seven days)</span> : null}</p>}
       </Card>
       {a.key === 'scorecard' && <Scorecard ws={ws} d={d} team={team} act={act} />}
       {a.key === 'rocks' && <Items ws={ws} kind="rock" d={d} team={team} act={act} compact />}
@@ -294,19 +387,79 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
       {a.key === 'todos' && <Items ws={ws} kind="todo" d={d} team={team} act={act} compact />}
       {a.key === 'ids' && <Items ws={ws} kind="issue" d={d} team={team} act={act} compact />}
       {a.key === 'conclude' && (
-        <Card title="Rate the meeting">
-          <form className="add-row" onSubmit={e => { e.preventDefault(); act(() => api(`/hub/ws/${ws}/meetings/${live.id}`, { method: 'PUT', json: { rating: Number(rating) } })); }}>
-            <label className="small">Your rating, 1 to 10 <input type="number" min={1} max={10} value={rating} onChange={e => setRating(e.target.value)} style={{ width: 70 }} /></label>
-            <button className="btn" disabled={!rating}>Save my rating</button>
-          </form>
-          <p className="small">{Object.keys(live.ratings).length
-            ? <>Ratings so far: {Object.entries(live.ratings).map(([id, r]) => `${firstName(nameOf(team, id) || 'Someone')} ${r}`).join(', ')}. Average {avg(live)}.</>
-            : 'No ratings yet.'}</p>
-          <p className="small muted">New to-dos this week: {d.items.filter(i => i.kind === 'todo' && !i.done && +new Date(i.createdAt) >= +new Date(live.startedAt!)).length}.
-            Anything under 8 is worth asking about.</p>
-          {d.canEdit && <button className="btn primary" onClick={() => act(() => api(`/hub/ws/${ws}/meetings/${live.id}`, { method: 'PUT', json: { end: true } }))}>End the meeting</button>}
-        </Card>
+        <>
+          <Card title="What this meeting decided">
+            <h4 className="sub">New to-dos ({newTodos.length})</h4>
+            {newTodos.length ? <ul className="plain">{newTodos.map(t => <li key={t.id}>{t.title} <span className="muted small">· {nameOf(team, t.ownerId) || 'nobody'}{t.due ? `, due ${fmtDate(t.due)}` : ''}</span></li>)}</ul> : <p className="muted small">None.</p>}
+            <h4 className="sub">Issues solved ({solved.length})</h4>
+            {solved.length ? <ul className="plain">{solved.map(t => <li key={t.id}>{t.title}</li>)}</ul> : <p className="muted small">None.</p>}
+            <h4 className="sub">Messages to pass on</h4>
+            {runner ? <textarea rows={3} value={messages} placeholder="Anything other people need to hear from this meeting" aria-label="Messages to pass on"
+              onFocus={() => { typing.current = true; }} onChange={e => setMessages(e.target.value)} onBlur={saveMessages} />
+              : <p className="small pre">{live.notes || <span className="muted">None yet.</span>}</p>}
+          </Card>
+          <Card title="Rate the meeting">
+            <div className="rate-row" role="group" aria-label="Your rating">
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
+                <button key={n} className={`btn small${String(live.ratings[me]) === String(n) || rating === String(n) ? ' primary' : ''}`}
+                  onClick={() => { setRating(String(n)); act(() => api(`/hub/ws/${ws}/meetings/${live.id}`, { method: 'PUT', json: { rating: n } })); }}>{n}</button>
+              ))}
+            </div>
+            <p className="small">{Object.keys(live.ratings).length
+              ? <>Ratings so far: {Object.entries(live.ratings).map(([id, r]) => `${firstName(nameOf(team, id) || 'Someone')} ${r}`).join(', ')}. Average {ratingOf(live)}.</>
+              : 'No ratings yet.'} <span className="muted">Anything under 8 is worth asking about.</span></p>
+            {runner && (
+              <div className="end-row">
+                <label className="small check"><input type="checkbox" checked={emailRecap} onChange={e => setEmailRecap(e.target.checked)} /> Email the recap to everyone who was there</label>
+                <button className="btn primary" onClick={() => {
+                  if (confirm('End the meeting and send the recap?')) act(() => api(`/hub/ws/${ws}/meetings/${live.id}`, { method: 'PUT', json: { end: true, email: emailRecap } }));
+                }}>End the meeting</button>
+              </div>
+            )}
+          </Card>
+        </>
       )}
     </>
+  );
+}
+
+function ScheduleForm({ s, onSave, onCancel }: { s: L10Schedule; onSave: (s: L10Schedule) => void; onCancel: () => void }) {
+  const [f, setF] = useState(s);
+  return (
+    <form className="form-grid" onSubmit={e => { e.preventDefault(); onSave(f); }}>
+      <label>Day<select value={f.day} onChange={e => setF({ ...f, day: Number(e.target.value) })}>{DAYS.map((x, i) => <option key={x} value={i}>{x}</option>)}</select></label>
+      <label>Time<input type="time" value={f.time} onChange={e => setF({ ...f, time: e.target.value })} /></label>
+      <label>Minutes<input type="number" min={30} max={180} value={f.minutes} onChange={e => setF({ ...f, minutes: Number(e.target.value) })} /></label>
+      <label className="wide">Video link (Google Meet)
+        <span className="row-inline"><input value={f.link} onChange={e => setF({ ...f, link: e.target.value.trim() })} placeholder="https://meet.google.com/…" />
+          <a className="btn ghost small" href="https://meet.google.com/new" target="_blank" rel="noreferrer">Make a Google Meet</a></span>
+        <span className="tiny muted">Make one Meet, copy its link here, and the team uses the same link every week.</span>
+      </label>
+      <div className="wide"><button className="btn primary">Save</button> <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button></div>
+    </form>
+  );
+}
+
+function PastMeeting({ m, team }: { m: Meeting; team: WsTeam }) {
+  const [open, setOpen] = useState(false);
+  const s: L10Recap | null = m.summary;
+  const len = Math.round((+new Date(m.endedAt!) - +new Date(m.startedAt!)) / 60000);
+  const r = s ? ratePct(s.todoRate) : null;
+  return (
+    <li>
+      <button className="past-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span><strong>{fmtDate(m.startedAt)}</strong> <span className="muted small">· {Math.max(1, len)} min · {(s?.attendees || m.attendees).length} there</span></span>
+        <span className="nowrap small">{s ? `${s.todos.length} to-do${s.todos.length === 1 ? '' : 's'} · ${s.solved.length} solved · ` : ''}rated {ratingOf(m)} <Icon name="chevron" size={14} /></span>
+      </button>
+      {open && (s ? (
+        <div className="recap">
+          <p className="small muted">There: {s.attendees.map(id => nameOf(team, id) || 'Someone').join(', ') || 'nobody marked'}{r != null ? ` · to-dos from the week before ${r}% done` : ''}</p>
+          {s.todos.length > 0 && <><h4 className="sub">New to-dos</h4><ul className="plain">{s.todos.map((t, i) => <li key={i}>{t.title} <span className="muted small">· {nameOf(team, t.ownerId) || 'nobody'}{t.due ? `, due ${fmtDate(t.due)}` : ''}</span></li>)}</ul></>}
+          {s.solved.length > 0 && <><h4 className="sub">Issues solved</h4><ul className="plain">{s.solved.map((t, i) => <li key={i}>{t.title}</li>)}</ul></>}
+          {s.headlines.length > 0 && <><h4 className="sub">Headlines</h4><ul className="plain">{s.headlines.map((t, i) => <li key={i}>{t.title}</li>)}</ul></>}
+          {s.messages && <><h4 className="sub">Messages to pass on</h4><p className="small pre">{s.messages}</p></>}
+        </div>
+      ) : <p className="small muted recap">This meeting ended before recaps were kept.</p>)}
+    </li>
   );
 }

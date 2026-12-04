@@ -58,12 +58,124 @@ const itemOut = i => ({
   status: i.status || null, priority: i.priority == null ? null : Number(i.priority), done: !!i.done_at,
   doneAt: i.done_at || null, createdBy: i.created_by || null, createdAt: i.created_at, updatedAt: i.updated_at,
 });
+const measureOut = m => ({ id: m.id, name: m.name, ownerId: m.owner_id || null, goal: num(m.goal), dir: m.dir, sort: m.sort, source: m.source || null });
 const meetingOut = m => ({
   id: m.id, ws: m.ws, kind: m.kind, title: m.title, startsAt: m.starts_at, minutes: Number(m.minutes), link: m.link || '',
   notes: m.notes || '', startedAt: m.started_at || null, endedAt: m.ended_at || null,
   ratings: m.ratings ? JSON.parse(m.ratings) : {}, createdBy: m.created_by || null,
+  step: Number(m.step) || 0, attendees: safeList(m.attendees), summary: m.summary ? safeJson(m.summary) : null,
 });
 const num = v => (v == null || v === '' ? null : Number(v));
+const safeList = s => { try { const v = s ? JSON.parse(s) : []; return Array.isArray(v) ? v : []; } catch { return []; } };
+const AGENDA_STEPS = 7;   // segue, scorecard, rocks, headlines, to-dos, IDS, conclude
+
+/** Measurables that fill themselves in from what the hub already knows */
+const SOURCES = {
+  'calls': 'Calls logged by its owner',
+  'calls.team': 'Calls logged by everyone',
+  'handoffs': 'New members handed to Member Support',
+  'todos.done': 'To-dos due that week and done (%)',
+  'issues.solved': 'Issues solved',
+};
+
+/** The weekly L10 time a workspace keeps: day 0 to 6 (Sunday first), "HH:MM" Eastern, minutes, video link */
+const L10_DEFAULT = { day: 2, time: '09:00', minutes: 90, link: '' };
+async function scheduleOf(key) {
+  const raw = await require('../db').setting(`l10:${key}`, '');
+  try { return { ...L10_DEFAULT, ...(raw ? JSON.parse(raw) : {}) }; } catch { return { ...L10_DEFAULT }; }
+}
+
+/** To-dos due over the last seven days, and how many of them are done: the L10's "90 percent" number */
+async function todoRate(key) {
+  const rows = await query(`SELECT due, done_at FROM hub_items WHERE org_id = $1 AND ws = $2 AND kind = 'todo' AND due IS NOT NULL`, [ORG, key]);
+  const from = addDays(-7), to = addDays(0);
+  const due = rows.filter(r => { const d = dayOf(r.due); return d >= from && d <= to; });
+  return { done: due.filter(r => r.done_at).length, total: due.length };
+}
+
+/** Each automatic measurable's number for each week shown */
+async function autoValues(key, measures, weeks) {
+  const auto = measures.filter(m => m.source && SOURCES[m.source]);
+  if (!auto.length) return [];
+  const oldest = weeks[weeks.length - 1];
+  const need = new Set(auto.map(m => m.source));
+  const [calls, handoffs, items] = await Promise.all([
+    need.has('calls') || need.has('calls.team')
+      ? query('SELECT user_id, called_at FROM sales_calls WHERE org_id = $1 AND called_at >= $2', [ORG, oldest + 'T00:00:00Z']) : [],
+    need.has('handoffs') ? query('SELECT created_at FROM sales_handoffs WHERE org_id = $1 AND created_at >= $2', [ORG, oldest + 'T00:00:00Z']) : [],
+    need.has('todos.done') || need.has('issues.solved')
+      ? query(`SELECT kind, due, done_at FROM hub_items WHERE org_id = $1 AND ws = $2 AND kind IN ('todo','issue')`, [ORG, key]) : [],
+  ]);
+  const shown = new Set(weeks);
+  const count = (rows, at, keep = () => true) => {
+    const by = new Map();
+    for (const r of rows) { if (!r[at] || !keep(r)) continue; const w = mondayOf(r[at]); if (shown.has(w)) by.set(w, (by.get(w) || 0) + 1); }
+    return by;
+  };
+  // Weeks before the hub had anything to count show nothing, not a row of zeros
+  const firstWeek = rows => rows.reduce((w, r) => { const at = r.called_at || r.created_at; const x = at ? mondayOf(at) : null; return x && (!w || x < w) ? x : w; }, null);
+  const since = { 'calls': firstWeek(calls), 'calls.team': firstWeek(calls), 'handoffs': firstWeek(handoffs), 'issues.solved': firstWeek(items.map(i => ({ created_at: i.done_at }))) };
+  const out = [];
+  for (const m of auto) {
+    const start = [since[m.source], mondayOf(m.created_at || new Date())].filter(Boolean).sort()[0];
+    let by = new Map();
+    if (m.source === 'calls') by = count(calls, 'called_at', r => !m.owner_id || r.user_id === m.owner_id);
+    if (m.source === 'calls.team') by = count(calls, 'called_at');
+    if (m.source === 'handoffs') by = count(handoffs, 'created_at');
+    if (m.source === 'issues.solved') by = count(items, 'done_at', r => r.kind === 'issue');
+    if (m.source === 'todos.done') {
+      const tally = new Map();
+      for (const r of items) {
+        if (r.kind !== 'todo' || !r.due) continue;
+        const w = mondayOf(new Date(dayOf(r.due) + 'T12:00:00Z'));
+        if (!shown.has(w)) continue;
+        const t = tally.get(w) || { done: 0, all: 0 }; t.all++; if (r.done_at) t.done++; tally.set(w, t);
+      }
+      for (const [w, t] of tally) by.set(w, Math.round((100 * t.done) / t.all));
+    }
+    for (const w of weeks) {
+      // A week that has not started has no number yet; a past week with nothing in it is a zero
+      if (w > mondayOf() || w < start) continue;
+      const v = by.has(w) ? by.get(w) : (m.source === 'todos.done' ? null : 0);
+      if (v != null) out.push({ measureId: m.id, week: w, value: v, auto: true });
+    }
+  }
+  return out;
+}
+
+/** What happened in an L10, kept with it when it ends */
+async function recapOf(m, key) {
+  const started = new Date(m.started_at);
+  const items = await query(`SELECT kind, title, owner_id, due, done_at, created_at FROM hub_items WHERE org_id = $1 AND ws = $2
+    AND (created_at >= $3 OR done_at >= $3)`, [ORG, key, started.toISOString()]);
+  const ratings = m.ratings ? JSON.parse(m.ratings) : {};
+  const r = Object.values(ratings);
+  return {
+    minutes: Math.max(1, Math.round((Date.now() - +started) / 60000)),
+    attendees: safeList(m.attendees),
+    rating: r.length ? Math.round((10 * r.reduce((s, x) => s + x, 0)) / r.length) / 10 : null,
+    ratings,
+    todos: items.filter(i => i.kind === 'todo' && new Date(i.created_at) >= started).map(i => ({ title: i.title, ownerId: i.owner_id, due: dayOf(i.due) })),
+    solved: items.filter(i => i.kind === 'issue' && i.done_at && new Date(i.done_at) >= started).map(i => ({ title: i.title })),
+    headlines: items.filter(i => i.kind === 'headline' && new Date(i.created_at) >= started).map(i => ({ title: i.title, ownerId: i.owner_id })),
+    messages: m.notes || '',
+    todoRate: await todoRate(key),
+  };
+}
+
+function recapEmail(wsName, s, nameOf, link) {
+  const e = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const list = (title, rows) => rows.length ? `<h3 style="margin:18px 0 6px;font-size:15px;">${title}</h3><ul style="margin:0;padding-left:20px;">${rows.join('')}</ul>` : '';
+  const pct = s.todoRate.total ? Math.round((100 * s.todoRate.done) / s.todoRate.total) : null;
+  return `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#1f2a22;"><div style="max-width:600px;margin:0 auto;padding:20px;">
+    <h2 style="margin:0 0 4px;color:#2E5132;">${e(wsName)} L10 recap</h2>
+    <p style="margin:0;color:#5b665e;">${s.minutes} minutes · ${s.attendees.length} there${s.rating != null ? ` · rated ${s.rating} of 10` : ''}${pct != null ? ` · last week's to-dos ${pct}% done` : ''}</p>
+    ${list('New to-dos', s.todos.map(t => `<li>${e(t.title)} <span style="color:#5b665e;">(${e(nameOf(t.ownerId) || 'nobody')}${t.due ? `, due ${e(t.due)}` : ''})</span></li>`))}
+    ${list('Issues solved', s.solved.map(t => `<li>${e(t.title)}</li>`))}
+    ${s.messages ? `<h3 style="margin:18px 0 6px;font-size:15px;">Messages to pass on</h3><p style="white-space:pre-wrap;margin:0;">${e(s.messages)}</p>` : ''}
+    ${link ? `<p style="margin-top:20px;"><a href="${e(link)}" style="color:#2E5132;font-weight:600;">Open the L10</a></p>` : ''}
+  </div></body></html>`;
+}
 
 function mount(r, deps) {
   const { wrap, requireWorkspaceParam, requireWorkspace, peopleIn, isOrgOwner, byKey, CATALOGUE, wsId, ROLES, ROLE_LABEL, storedRole, seed } = deps;
@@ -94,16 +206,86 @@ function mount(r, deps) {
         ORDER BY started_at DESC LIMIT 12`, [ORG, key]),
     ]);
     const ids = measures.map(m => m.id);
-    const values = ids.length ? await query(`SELECT measure_id, week, value FROM hub_measure_values WHERE week >= $1 AND measure_id IN (${placeholders(ids.length, 2)})`, [weeks[weeks.length - 1], ...ids]) : [];
+    const manual = measures.filter(m => !m.source).map(m => m.id);
+    const [values, auto, schedule, rate, pulse] = await Promise.all([
+      manual.length ? query(`SELECT measure_id, week, value FROM hub_measure_values WHERE week >= $1 AND measure_id IN (${placeholders(manual.length, 2)})`, [weeks[weeks.length - 1], ...manual]) : [],
+      autoValues(key, measures, weeks), scheduleOf(key), todoRate(key), pulseOf(key),
+    ]);
+    const live = meetings.find(m => !m.ended_at);
     res.json({
       weeks, thisWeek: weeks[0],
       items: items.map(itemOut),
-      measures: measures.map(m => ({ id: m.id, name: m.name, ownerId: m.owner_id || null, goal: num(m.goal), dir: m.dir, sort: m.sort })),
-      values: values.map(v => ({ measureId: v.measure_id, week: dayOf(v.week), value: num(v.value) })),
+      measures: measures.map(measureOut),
+      values: [...values.map(v => ({ measureId: v.measure_id, week: dayOf(v.week), value: num(v.value) })), ...auto],
       meetings: meetings.map(meetingOut),
-      live: meetings.map(meetingOut).find(m => !m.endedAt) || null,
+      live: live ? meetingOut(live) : null,
+      schedule, todoRate: rate, sources: SOURCES, stamp: pulse.stamp,
       canManage: atLeast(req, 'manager'), canEdit: atLeast(req, 'member'),
     });
+  }));
+
+  /** A cheap check the meeting page makes every few seconds, so everyone stays on the same step and sees the same lists */
+  r.get('/hub/ws/:key/l10/pulse', ...tool('viewer'), wrap(async (req, res) => { res.json(await pulseOf(req.params.key)); }));
+  async function pulseOf(key) {
+    const [live, it, vals] = await Promise.all([
+      one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL
+        ORDER BY started_at DESC LIMIT 1`, [ORG, key]),
+      one('SELECT COUNT(*)::int AS c, MAX(updated_at) AS t FROM hub_items WHERE org_id = $1 AND ws = $2', [ORG, key]),
+      one(`SELECT COUNT(*)::int AS c, COALESCE(SUM(v.value), 0) AS s FROM hub_measure_values v JOIN hub_measures m ON m.id = v.measure_id
+        WHERE m.org_id = $1 AND m.ws = $2`, [ORG, key]),
+    ]);
+    const t = it && it.t ? new Date(it.t).toISOString() : '';
+    return { live: live ? meetingOut(live) : null, stamp: `${it ? it.c : 0}|${t}|${vals ? vals.c : 0}|${vals ? Number(vals.s) : 0}` };
+  }
+
+  /** The weekly time and video link: a manager sets it */
+  r.put('/hub/ws/:key/l10/schedule', ...tool('manager'), wrap(async (req, res) => {
+    const b = req.body || {};
+    const day = Number(b.day);
+    if (!(Number.isInteger(day) && day >= 0 && day <= 6)) return res.status(400).json({ error: 'Choose a day' });
+    const time = String(b.time || '');
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return res.status(400).json({ error: 'Choose a time' });
+    const link = clean(b.link, 500);
+    if (link && !/^https:\/\/\S+$/.test(link)) return res.status(400).json({ error: 'The video link should start with https://' });
+    const schedule = { day, time, minutes: Math.max(30, Math.min(180, Number(b.minutes) || 90)), link };
+    await require('../db').q.setSetting(`l10:${req.params.key}`, JSON.stringify(schedule));
+    await audit(req.user.id, 'hub.l10.schedule', { ws: req.params.key, ...schedule }, req.ip);
+    res.json(schedule);
+  }));
+
+  /** Start this week's L10. If someone already started it, you join that one instead of starting a second. */
+  r.post('/hub/ws/:key/l10/start', ...tool('member'), wrap(async (req, res) => {
+    const key = req.params.key;
+    const running = await one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL
+      ORDER BY started_at DESC LIMIT 1`, [ORG, key]);
+    if (running) {
+      const there = safeList(running.attendees);
+      if (!there.includes(req.user.id)) { there.push(req.user.id); await query('UPDATE hub_meetings SET attendees = $2 WHERE id = $1', [running.id, JSON.stringify(there)]); }
+      return res.json(meetingOut({ ...running, attendees: JSON.stringify(there) }));
+    }
+    const s = await scheduleOf(key);
+    const now = new Date().toISOString();
+    const [row] = await query(`INSERT INTO hub_meetings (org_id, ws, kind, title, starts_at, minutes, link, started_at, step, attendees, created_by)
+      VALUES ($1,$2,'l10','L10 meeting',$3,$4,$5,$3,0,$6,$7) RETURNING *`, [ORG, key, now, s.minutes, s.link || null, JSON.stringify([req.user.id]), req.user.id]);
+    const people = await peopleIn(key);
+    if (people.length <= 40) {
+      await notify(people.map(p => p.userId), { ws: key, by: req.user.id, link: linkFor(key, 'l10'),
+        text: `${req.user.name} started the ${byKey[key].name} L10. Join now.` });
+    }
+    await audit(req.user.id, 'hub.l10.start', { ws: key, id: row.id }, req.ip);
+    res.status(201).json(meetingOut(row));
+  }));
+
+  /** "I'm here": anyone in the workspace marks themselves present */
+  r.post('/hub/ws/:key/meetings/:id/here', ...tool('viewer'), wrap(async (req, res) => {
+    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, req.params.key]);
+    if (!m) return res.status(404).json({ error: 'Not found' });
+    if (m.ended_at) return res.status(400).json({ error: 'That meeting has ended' });
+    const there = safeList(m.attendees);
+    if (req.body && req.body.away) { const i = there.indexOf(req.user.id); if (i >= 0) there.splice(i, 1); }
+    else if (!there.includes(req.user.id)) there.push(req.user.id);
+    const [row] = await query('UPDATE hub_meetings SET attendees = $2 WHERE id = $1 RETURNING *', [m.id, JSON.stringify(there)]);
+    res.json(meetingOut(row));
   }));
 
   r.post('/hub/ws/:key/items', ...tool('member'), wrap(async (req, res) => {
@@ -173,9 +355,10 @@ function mount(r, deps) {
     if (!name) return res.status(400).json({ error: 'Name the measurable' });
     if (!(await inWs(key, b.ownerId))) return res.status(400).json({ error: 'That person is not in this workspace' });
     const max = await one('SELECT COALESCE(MAX(sort), 0) AS s FROM hub_measures WHERE ws = $1', [key]);
-    const [row] = await query(`INSERT INTO hub_measures (org_id, ws, name, owner_id, goal, dir, sort) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [ORG, key, name, b.ownerId || null, b.goal === '' || b.goal == null ? null : Number(b.goal), b.dir === 'max' ? 'max' : 'min', Number(max.s) + 1]);
-    res.status(201).json({ id: row.id, name: row.name, ownerId: row.owner_id, goal: num(row.goal), dir: row.dir, sort: row.sort });
+    if (b.source && !SOURCES[b.source]) return res.status(400).json({ error: 'Choose where the number comes from' });
+    const [row] = await query(`INSERT INTO hub_measures (org_id, ws, name, owner_id, goal, dir, sort, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [ORG, key, name, b.ownerId || null, b.goal === '' || b.goal == null ? null : Number(b.goal), b.dir === 'max' ? 'max' : 'min', Number(max.s) + 1, b.source || null]);
+    res.status(201).json(measureOut(row));
   }));
 
   r.put('/hub/ws/:key/measures/:id', ...tool('manager'), wrap(async (req, res) => {
@@ -185,12 +368,14 @@ function mount(r, deps) {
     if (b.ownerId !== undefined && !(await inWs(key, b.ownerId))) return res.status(400).json({ error: 'That person is not in this workspace' });
     const name = b.name !== undefined ? clean(b.name, 120) : m.name;
     if (!name) return res.status(400).json({ error: 'Name the measurable' });
-    await query('UPDATE hub_measures SET name=$2, owner_id=$3, goal=$4, dir=$5, active=$6, sort=$7 WHERE id=$1', [m.id, name,
+    if (b.source && !SOURCES[b.source]) return res.status(400).json({ error: 'Choose where the number comes from' });
+    await query('UPDATE hub_measures SET name=$2, owner_id=$3, goal=$4, dir=$5, active=$6, sort=$7, source=$8 WHERE id=$1', [m.id, name,
       b.ownerId !== undefined ? (b.ownerId || null) : m.owner_id,
       b.goal !== undefined ? (b.goal === '' || b.goal == null ? null : Number(b.goal)) : m.goal,
       b.dir !== undefined ? (b.dir === 'max' ? 'max' : 'min') : m.dir,
       b.active !== undefined ? !!b.active : m.active,
-      b.sort !== undefined ? Number(b.sort) || 0 : m.sort]);
+      b.sort !== undefined ? Number(b.sort) || 0 : m.sort,
+      b.source !== undefined ? (b.source || null) : m.source]);
     res.json({ ok: true });
   }));
 
@@ -199,6 +384,7 @@ function mount(r, deps) {
     const key = req.params.key, b = req.body || {};
     const m = await one('SELECT * FROM hub_measures WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, key]);
     if (!m) return res.status(404).json({ error: 'Not found' });
+    if (m.source) return res.status(400).json({ error: 'This number fills itself in from the hub' });
     if (!atLeast(req, 'manager') && m.owner_id !== req.user.id) return res.status(403).json({ error: 'Only its owner or a manager enters this number' });
     const week = isoDay(b.week);
     if (!week || week !== mondayOf(new Date(week + 'T12:00:00Z'))) return res.status(400).json({ error: 'Choose a week' });
@@ -247,6 +433,7 @@ function mount(r, deps) {
     const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, key]);
     if (!m) return res.status(404).json({ error: 'Not found' });
     const onlyRating = m.kind === 'l10' && Object.keys(b).length > 0 && Object.keys(b).every(k => k === 'rating');
+    if (m.ended_at && (b.step !== undefined || b.end || b.rating !== undefined)) return res.status(400).json({ error: 'That meeting has ended' });
     if (!atLeast(req, 'manager') && m.created_by !== req.user.id && !onlyRating) {
       return res.status(403).json({ error: 'Only whoever set it up or a manager can change it' });
     }
@@ -260,7 +447,13 @@ function mount(r, deps) {
       if (link && !/^https:\/\/\S+$/.test(link)) return res.status(400).json({ error: 'The meeting link should start with https://' });
       set.link = link || null;
     }
-    if (b.notes !== undefined) set.notes = clean(b.notes, 8000) || null;
+    if (b.notes !== undefined) set.notes = String(b.notes == null ? '' : b.notes).trim().slice(0, 8000) || null;
+    let step = Number(m.step) || 0;
+    if (b.step !== undefined) {
+      const n = Number(b.step);
+      if (!(Number.isInteger(n) && n >= 0 && n < AGENDA_STEPS)) return res.status(400).json({ error: 'No such step' });
+      step = n;
+    }
     if (b.start) set.started_at = m.started_at || new Date().toISOString();
     if (b.end) { if (!set.started_at) return res.status(400).json({ error: 'Start the meeting first' }); set.ended_at = new Date().toISOString(); }
     if (b.rating !== undefined) {
@@ -268,9 +461,35 @@ function mount(r, deps) {
       if (!(n >= 1 && n <= 10)) return res.status(400).json({ error: 'Rate it from 1 to 10' });
       set.ratings[req.user.id] = Math.round(n);
     }
-    const [row] = await query(`UPDATE hub_meetings SET title=$2, starts_at=$3, minutes=$4, link=$5, notes=$6, started_at=$7, ended_at=$8, ratings=$9
-      WHERE id = $1 RETURNING *`, [m.id, set.title, set.starts_at, set.minutes, set.link, set.notes, set.started_at, set.ended_at, JSON.stringify(set.ratings)]);
-    res.json(meetingOut(row));
+    const ending = b.end && !m.ended_at && m.kind === 'l10';
+    let [row] = await query(`UPDATE hub_meetings SET title=$2, starts_at=$3, minutes=$4, link=$5, notes=$6, started_at=$7, ended_at=$8, ratings=$9, step=$10
+      WHERE id = $1 RETURNING *`, [m.id, set.title, set.starts_at, set.minutes, set.link, set.notes, set.started_at, set.ended_at, JSON.stringify(set.ratings), step]);
+    let emailed = 0;
+    if (ending) {
+      // Keep what happened with the meeting, tell the team, and email it to whoever was there when asked
+      const summary = await recapOf(row, key);
+      [row] = await query('UPDATE hub_meetings SET summary = $2 WHERE id = $1 RETURNING *', [m.id, JSON.stringify(summary)]);
+      const people = await peopleIn(key);
+      const nameOf = id => (people.find(p => p.userId === id) || {}).name || '';
+      const bits = [`${summary.todos.length} new to-do${summary.todos.length === 1 ? '' : 's'}`, `${summary.solved.length} issue${summary.solved.length === 1 ? '' : 's'} solved`];
+      if (summary.rating != null) bits.push(`rated ${summary.rating}`);
+      if (people.length <= 40) {
+        await notify(people.map(p => p.userId), { ws: key, by: req.user.id, link: linkFor(key, 'l10'),
+          text: `${byKey[key].name} L10 recap: ${bits.join(', ')}` });
+      }
+      if (b.email && summary.attendees.length) {
+        const users = await query(`SELECT id, email FROM users WHERE id IN (${placeholders(summary.attendees.length, 1)})`, summary.attendees);
+        const site = require('../config').appUrl || '';
+        const html = recapEmail(byKey[key].name, summary, nameOf, site ? `${site}/hub/${key}/l10` : '');
+        for (const u of users) {
+          if (!u.email) continue;
+          const r2 = await require('../reminders').queueEmail(u.email, `${byKey[key].name} L10 recap`, html, { userId: u.id, kind: 'l10-recap' }).catch(() => null);
+          if (r2 && r2.ok) emailed++;
+        }
+      }
+      await audit(req.user.id, 'hub.l10.end', { ws: key, id: m.id, rating: summary.rating, emailed }, req.ip);
+    }
+    res.json({ ...meetingOut(row), emailed });
   }));
 
   r.delete('/hub/ws/:key/meetings/:id', ...tool('member'), wrap(async (req, res) => {

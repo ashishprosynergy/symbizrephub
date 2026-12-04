@@ -591,6 +591,12 @@ CREATE TABLE IF NOT EXISTS hub_meetings (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_hub_meetings_ws ON hub_meetings (ws, starts_at);
+-- A live L10: the agenda step everyone is on, who is there, and the recap kept when it ends
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS step INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS attendees TEXT;
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS summary TEXT;
+-- A measurable that fills itself in from the hub (calls logged, to-dos done and so on)
+ALTER TABLE hub_measures ADD COLUMN IF NOT EXISTS source TEXT;
 -- Team chat, kept with the workspace
 CREATE TABLE IF NOT EXISTS hub_chat (
   id          SERIAL PRIMARY KEY,

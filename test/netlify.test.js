@@ -3494,3 +3494,105 @@ describe('Shared tools (L10, meetings, chat, bell, directory) and Leadership', (
     }
   });
 });
+
+describe('The L10 as a working meeting: schedule, shared steps, attendance, recap, automatic numbers', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const { mondayOf } = require('../src/hub/tools');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
+    rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+  const rep = auth.issue({ id: 'rep1', role: 'rep', name: 'Test Rep' });
+  const office = auth.issue({ id: 'off1', role: 'staff', name: 'Test Office' });
+  const MS = '/hub/ws/member-support';
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  before(async () => { await db.q.setSetting('owner_user_id', 'adm1'); access.clear(); });
+  after(async () => {
+    for (const t of ['hub_items', 'hub_measures', 'hub_measure_values', 'hub_meetings', 'hub_notifications', 'sales_calls']) await db.query(`DELETE FROM ${t}`);
+    await db.q.setSetting('owner_user_id', ''); await db.q.setSetting('l10:member-support', ''); access.clear();
+  });
+
+  test('a manager sets the weekly day, time and video link', async () => {
+    assert.deepEqual(J(await invoke('GET', `${MS}/l10`, { token: rep })).schedule, { day: 2, time: '09:00', minutes: 90, link: '' });
+    const body = { day: 4, time: '10:30', minutes: 90, link: 'https://meet.google.com/abc-defg-hij' };
+    assert.equal((await invoke('PUT', `${MS}/l10/schedule`, { token: rep, body })).statusCode, 403);
+    assert.equal((await invoke('PUT', `${MS}/l10/schedule`, { token: owner, body: { ...body, time: '25:00' } })).statusCode, 400);
+    assert.equal((await invoke('PUT', `${MS}/l10/schedule`, { token: owner, body: { ...body, link: 'http://x' } })).statusCode, 400);
+    assert.equal((await invoke('PUT', `${MS}/l10/schedule`, { token: owner, body })).statusCode, 200);
+    assert.deepEqual(J(await invoke('GET', `${MS}/l10`, { token: rep })).schedule, body);
+  });
+
+  test('one live meeting at a time: everyone follows the same step, marks themselves there, and gets the recap', async () => {
+    const started = await invoke('POST', `${MS}/l10/start`, { token: owner });
+    assert.equal(started.statusCode, 201);
+    const m = J(started);
+    assert.deepEqual([m.attendees, m.step, m.link], [['adm1'], 0, 'https://meet.google.com/abc-defg-hij']);
+    assert.ok(J(await invoke('GET', '/hub/notifications', { token: rep })).notifications.some(n => /started the Member Support L10/.test(n.text)));
+    const again = J(await invoke('POST', `${MS}/l10/start`, { token: office }));
+    assert.equal(again.id, m.id, 'a second Start joins the running meeting');
+    assert.deepEqual(again.attendees, ['adm1', 'off1']);
+    assert.deepEqual(J(await invoke('POST', `${MS}/meetings/${m.id}/here`, { token: rep })).attendees, ['adm1', 'off1', 'rep1']);
+
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { step: 3 } })).statusCode, 403, 'only the facilitator or a manager moves the agenda');
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: office, body: { step: 9 } })).statusCode, 400);
+    assert.equal(J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: office, body: { step: 5 } })).step, 5);
+    const pulse = J(await invoke('GET', `${MS}/l10/pulse`, { token: rep }));
+    assert.deepEqual([pulse.live.id, pulse.live.step], [m.id, 5]);
+
+    // IDS: an issue solved by a to-do
+    const before = J(await invoke('GET', `${MS}/l10/pulse`, { token: rep })).stamp;
+    const issue = J(await invoke('POST', `${MS}/items`, { token: rep, body: { kind: 'issue', title: 'Sample ring is short of people' } }));
+    assert.notEqual(J(await invoke('GET', `${MS}/l10/pulse`, { token: rep })).stamp, before, 'the pulse shows lists changed');
+    await invoke('POST', `${MS}/items`, { token: rep, body: { kind: 'todo', title: 'Invite two sample guests', ownerId: 'rep1' } });
+    await invoke('PUT', `${MS}/items/${issue.id}`, { token: rep, body: { done: true } });
+    await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { step: 6, notes: 'Tell the sample team the date moved' } });
+    await invoke('PUT', `${MS}/meetings/${m.id}`, { token: rep, body: { rating: 9 } });
+    await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { rating: 8 } });
+
+    const ended = J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { end: true, email: true } }));
+    const s = ended.summary;
+    assert.deepEqual(s.attendees, ['adm1', 'off1', 'rep1']);
+    assert.equal(s.rating, 8.5);
+    assert.deepEqual(s.todos.map(t => [t.title, t.ownerId]), [['Invite two sample guests', 'rep1']]);
+    assert.deepEqual(s.solved.map(t => t.title), ['Sample ring is short of people']);
+    assert.equal(s.messages, 'Tell the sample team the date moved');
+    assert.equal(typeof ended.emailed, 'number');
+    assert.ok(J(await invoke('GET', '/hub/notifications', { token: rep })).notifications.some(n => /L10 recap: 1 new to-do, 1 issue solved, rated 8.5/.test(n.text)));
+    assert.equal((await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { step: 1 } })).statusCode, 400, 'an ended meeting stays as it was');
+    assert.equal(J(await invoke('GET', `${MS}/l10/pulse`, { token: rep })).live, null);
+    const l10 = J(await invoke('GET', `${MS}/l10`, { token: rep }));
+    assert.equal(l10.meetings[0].summary.rating, 8.5, 'past meetings carry their recap');
+    assert.equal(l10.live, null);
+  });
+
+  test('automatic measurables fill themselves in and cannot be typed over', async () => {
+    assert.equal((await invoke('POST', `${MS}/measures`, { token: owner, body: { name: 'x', source: 'nonsense' } })).statusCode, 400);
+    const calls = J(await invoke('POST', `${MS}/measures`, { token: owner, body: { name: 'Sample calls', ownerId: 'rep1', goal: 3, source: 'calls' } }));
+    const todos = J(await invoke('POST', `${MS}/measures`, { token: owner, body: { name: 'To-dos done', goal: 90, source: 'todos.done' } }));
+    assert.equal(calls.source, 'calls');
+    const now = new Date().toISOString(), lastWeek = new Date(Date.now() - 7 * 86400e3).toISOString();
+    for (const [u, at] of [['rep1', now], ['rep1', now], ['off1', now], ['rep1', lastWeek]]) {
+      await db.query('INSERT INTO sales_calls (org_id, lead_id, user_id, called_at) VALUES ($1,$2,$3,$4)', ['symbiz', 'L-sample', u, at]);
+    }
+    await db.query('DELETE FROM hub_items');
+    for (const done of [true, false]) {
+      const t = J(await invoke('POST', `${MS}/items`, { token: rep, body: { kind: 'todo', title: 'Sample to-do', due: today() } }));
+      if (done) await invoke('PUT', `${MS}/items/${t.id}`, { token: rep, body: { done: true } });
+    }
+    const l10 = J(await invoke('GET', `${MS}/l10`, { token: rep }));
+    const v = (id, w) => (l10.values.find(x => x.measureId === id && x.week === w) || {}).value;
+    assert.equal(v(calls.id, mondayOf()), 2, 'only its owner\'s calls this week');
+    assert.equal(v(calls.id, mondayOf(new Date(lastWeek))), 1);
+    assert.equal(v(todos.id, mondayOf(new Date(today() + 'T12:00:00Z'))), 50);
+    assert.deepEqual(l10.todoRate, { done: 1, total: 2 });
+    assert.equal((await invoke('PUT', `${MS}/measures/${calls.id}/values`, { token: owner, body: { week: mondayOf(), value: 7 } })).statusCode, 400);
+  });
+});
