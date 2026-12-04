@@ -12,6 +12,8 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
   const [role, setRole] = useState<Role>('member');
   const [pick, setPick] = useState('');
   const [pickRole, setPickRole] = useState<Role>('member');
+  const [find, setFind] = useState('');
+  const [open, setOpen] = useState(false);
   const [working, setWorking] = useState('');
   const [problem, setProblem] = useState('');
   const [done, setDone] = useState<{ text: string; link?: string } | null>(null);
@@ -40,12 +42,19 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
     const out = await api<InviteAnswer>(`${path(userId)}/resend`, { method: 'POST' });
     setDone(out.emailed ? { text: `A new invitation is on its way to ${who}.` } : { text: `Send ${who} this link yourself:`, link: out.link });
   });
-  const addExisting = () => run(pick, async () => { await api(path(pick), { method: 'PUT', json: { role: pickRole } }); setPick(''); });
+  const addExisting = () => run(pick, async () => {
+    const who = data?.candidates.find(c => c.userId === pick);
+    await api(path(pick), { method: 'PUT', json: { role: pickRole } });
+    setPick(''); setFind('');
+    if (who) setDone({ text: `${who.name} is now in this workspace. They sign in with the login they already have.` });
+  });
 
   if (busy && !data) return <Loading />;
   if (error) return <ErrorBox error={error} retry={reload} />;
   if (!data) return null;
   const editable = data.workspace.editable;
+  const q = find.trim().toLowerCase();
+  const matches = data.candidates.filter(c => !q || `${c.name} ${c.email}`.toLowerCase().includes(q)).slice(0, 8);
   const roleOptions = data.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>);
 
   return (
@@ -61,28 +70,45 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
       {problem && <div className="alert" role="alert">{problem}</div>}
       {done && <div className="note" role="status">{done.text}{done.link && <><br /><input className="copy" readOnly value={done.link} onFocus={e => e.target.select()} /></>}</div>}
 
+      {editable && data.candidates.length > 0 && (
+        <Card title="Add someone who already has an account">
+          <p className="tiny muted" style={{ marginTop: 0 }}>Anyone with a Rep Hub or hub login. Type a name or email, pick them, choose a role, then Add. They keep the login they have.</p>
+          <div className="add-row">
+            <div className="person-find">
+              <input type="search" value={find} placeholder="Search by name or email" aria-label="Search people" autoComplete="off"
+                role="combobox" aria-expanded={open && !pick} aria-controls="person-find-list"
+                onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+                onChange={e => { setFind(e.target.value); setPick(''); setOpen(true); }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') { e.preventDefault(); const first = matches[0]; if (first && !pick) { setPick(first.userId); setFind(first.name); setOpen(false); } else if (pick) addExisting(); }
+                  if (e.key === 'Escape') setOpen(false);
+                }} />
+              {open && !pick && (
+                <ul className="person-find-list" id="person-find-list" role="listbox">
+                  {matches.length ? matches.map(c => (
+                    <li key={c.userId} role="option" aria-selected={false}
+                      onMouseDown={e => { e.preventDefault(); setPick(c.userId); setFind(c.name); setOpen(false); }}>
+                      <strong>{c.name}</strong> <span className="muted">{c.email}</span>
+                    </li>
+                  )) : <li className="muted">No one matches. Invite them below instead.</li>}
+                </ul>
+              )}
+            </div>
+            <select value={pickRole} onChange={e => setPickRole(e.target.value as Role)} aria-label="Role">{roleOptions}</select>
+            <button className="btn primary" disabled={!pick || !!working} onClick={addExisting}>Add</button>
+          </div>
+        </Card>
+      )}
+
       {editable && (
-        <Card title="Invite someone">
+        <Card title="Invite someone new">
           <form className="invite" onSubmit={invite}>
             <label>Name<input value={name} onChange={e => setName(e.target.value)} required placeholder="Their full name" /></label>
             <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="name@example.com" /></label>
             <label>Role<select value={role} onChange={e => setRole(e.target.value as Role)}>{roleOptions}</select></label>
             <button className="btn primary" disabled={working === 'invite'}>{working === 'invite' ? 'Inviting…' : 'Send invitation'}</button>
           </form>
-          <p className="tiny muted">They get an email to choose a password. Their account opens this workspace only, unless they are added to others.</p>
-          {data.candidates.length > 0 && (
-            <details className="existing">
-              <summary>Or add someone who already has an account</summary>
-              <div className="add-row">
-                <select value={pick} onChange={e => setPick(e.target.value)} aria-label="Person">
-                  <option value="">Choose a person…</option>
-                  {data.candidates.map(c => <option key={c.userId} value={c.userId}>{c.name} · {c.email}</option>)}
-                </select>
-                <select value={pickRole} onChange={e => setPickRole(e.target.value as Role)} aria-label="Role">{roleOptions}</select>
-                <button className="btn" disabled={!pick || !!working} onClick={addExisting}>Add</button>
-              </div>
-            </details>
-          )}
+          <p className="tiny muted">For someone with no login yet. They get an email to choose a password. If the email already has an account, they are simply added.</p>
         </Card>
       )}
 
