@@ -3825,3 +3825,69 @@ describe('Quick sign-in: a warm-up call, and the hub workspaces sent with the si
     assert.equal(J(res).hub, undefined);
   });
 });
+
+describe('Private messages between two people, and ending an L10 early', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`, rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  let a, b, c;
+
+  before(async () => {
+    const users = (await db.q.allUsers()).slice(0, 3);
+    assert.equal(users.length, 3, 'three test people');
+    [a, b, c] = users.map(u => ({ id: u.id, token: auth.issue({ id: u.id, role: u.role, name: u.name }) }));
+  });
+  after(async () => { await db.query('DELETE FROM hub_dm'); });
+
+  test('one person writes to another; only the two of them see it', async () => {
+    const sent = await invoke('POST', `/hub/messages/with/${b.id}`, { token: a.token, body: { body: 'Sample hello' } });
+    assert.equal(sent.statusCode, 201);
+    assert.equal(J(sent).read, false);
+    assert.equal(J(await invoke('GET', '/hub/messages/unread', { token: b.token })).unread, 1);
+    const list = J(await invoke('GET', '/hub/messages', { token: b.token }));
+    assert.equal(list.conversations[0].userId, a.id);
+    assert.equal(list.conversations[0].unread, 1);
+    const thread = J(await invoke('GET', `/hub/messages/with/${a.id}`, { token: b.token }));
+    assert.equal(thread.messages.length, 1);
+    assert.equal(thread.messages[0].body, 'Sample hello');
+    assert.equal(J(await invoke('GET', '/hub/messages/unread', { token: b.token })).unread, 0, 'opening it marks it read');
+    const mine = J(await invoke('GET', `/hub/messages/with/${b.id}`, { token: a.token }));
+    assert.equal(mine.messages[0].read, true, 'the sender sees it was read');
+    // A third person sees none of it
+    assert.equal(J(await invoke('GET', '/hub/messages', { token: c.token })).conversations.length, 0);
+    assert.equal(J(await invoke('GET', `/hub/messages/with/${a.id}`, { token: c.token })).messages.length, 0);
+  });
+
+  test('only the writer can remove a message; nobody writes to themselves or to no one', async () => {
+    const m = J(await invoke('POST', `/hub/messages/with/${b.id}`, { token: a.token, body: { body: 'Sample second' } }));
+    assert.equal((await invoke('DELETE', `/hub/messages/${m.id}`, { token: b.token })).statusCode, 403);
+    assert.equal((await invoke('DELETE', `/hub/messages/${m.id}`, { token: c.token })).statusCode, 404);
+    assert.equal((await invoke('DELETE', `/hub/messages/${m.id}`, { token: a.token })).statusCode, 200);
+    const thread = J(await invoke('GET', `/hub/messages/with/${a.id}`, { token: b.token }));
+    assert.equal(thread.messages.find(x => x.id === m.id).body, '');
+    assert.equal((await invoke('POST', `/hub/messages/with/${a.id}`, { token: a.token, body: { body: 'me' } })).statusCode, 400);
+    assert.equal((await invoke('POST', '/hub/messages/with/nobody-here', { token: a.token, body: { body: 'x' } })).statusCode, 404);
+    assert.equal((await invoke('POST', `/hub/messages/with/${b.id}`, { token: a.token, body: { body: '   ' } })).statusCode, 400);
+    assert.equal((await invoke('GET', '/hub/messages')).statusCode, 401);
+  });
+
+  test('an L10 can be ended from any step, not only Conclude', async () => {
+    const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+    await db.q.setSetting('owner_user_id', 'adm1'); require('../src/access').clear();
+    const MS = '/hub/ws/member-support';
+    const m = J(await invoke('POST', `${MS}/l10/start`, { token: owner }));
+    await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { step: 2 } });
+    const ended = await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { end: true, email: false } });
+    assert.equal(ended.statusCode, 200);
+    assert.ok(J(ended).endedAt);
+    assert.equal(J(await invoke('GET', `${MS}/l10`, { token: owner })).live, null);
+    await db.query('DELETE FROM hub_meetings'); await db.query('DELETE FROM hub_notifications');
+    await db.q.setSetting('owner_user_id', ''); require('../src/access').clear();
+  });
+});

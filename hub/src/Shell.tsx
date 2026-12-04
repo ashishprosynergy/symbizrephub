@@ -16,6 +16,7 @@ export function Shell({ me, current, nav, path, onSignOut, children }:
         <Switcher me={me} current={current} />
         <span className="grow" />
         <a className="top-link" {...linkProps('/directory')} title="Directory: everyone at Symbiz"><Icon name="people" /><span>Directory</span></a>
+        <MessagesLink path={path} />
         <Bell />
         <Account me={me} onSignOut={onSignOut} />
       </header>
@@ -31,6 +32,24 @@ export function Shell({ me, current, nav, path, onSignOut, children }:
       )}
       <main className="content">{children}</main>
     </div>
+  );
+}
+
+/** Private messages, with how many are waiting. Checked every 30 seconds and on every page change. */
+function MessagesLink({ path }: { path: string }) {
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    const load = () => { if (document.visibilityState === 'visible') api<{ unread: number }>('/hub/messages/unread').then(r => setUnread(r.unread)).catch(() => {}); };
+    load();
+    const t = setInterval(load, 30000);
+    window.addEventListener('hub:messages-read', load);
+    return () => { clearInterval(t); window.removeEventListener('hub:messages-read', load); };
+  }, [path]);
+  return (
+    <a className={`top-link msg-link${path.startsWith('/messages') ? ' on' : ''}`} {...linkProps('/messages')} title="Messages: write to one person privately"
+      aria-label={unread ? `Messages, ${unread} unread` : 'Messages'}>
+      <Icon name="chat" /><span>Messages</span>{unread > 0 && <span className="bell-count msg-count">{unread > 9 ? '9+' : unread}</span>}
+    </a>
   );
 }
 

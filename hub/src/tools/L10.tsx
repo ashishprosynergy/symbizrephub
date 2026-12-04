@@ -611,6 +611,8 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
         {runner && (paused
           ? <button className="btn primary small" onClick={() => runPut({ resume: true })}>Resume the meeting</button>
           : <button className="btn ghost small" onClick={() => runPut({ pause: true })} title="Stop the clock; pick it up later today or another day">Pause</button>)}
+        {runner && a.key !== 'conclude' && <button className="btn ghost small" title="Finish now, without going through the rest of the agenda"
+          onClick={() => { if (confirm('End the meeting now? The recap is kept with what was done so far. To rate it first, go to Conclude instead.')) act(() => api(`/hub/ws/${ws}/meetings/${live.id}`, { method: 'PUT', json: { end: true, email: false } })); }}>End meeting</button>}
       </div>
       {paused && <div className="l10-paused"><strong>Paused</strong> since {new Date(live.pausedAt!).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.
         It picks up at {a.label} when {runner ? 'you resume it' : `${firstName(nameOf(team, presenter) || 'the presenter')} resumes it`}. Lists can still be changed meanwhile.</div>}

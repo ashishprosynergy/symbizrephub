@@ -759,6 +759,71 @@ function mount(r, deps) {
     res.json({ ok: true });
   }));
 
+  /* ── private messages: one person to another. Only the two of them can read them;
+        nobody else, the owner included, is shown them. ── */
+  const dmOut = m => ({ id: m.id, from: m.from_id, to: m.to_id, body: m.deleted ? '' : m.body, deleted: !!m.deleted, read: !!m.read_at, at: m.created_at });
+  const otherPerson = async (req, res) => {
+    const id = String(req.params.userId || '');
+    if (id === req.user.id) { res.status(400).json({ error: 'That is you' }); return null; }
+    const u = await require('../db').q.userById(id);
+    if (!u || u.active === false) { res.status(404).json({ error: 'No such person' }); return null; }
+    return u;
+  };
+
+  r.get('/hub/messages/unread', auth.authRequired, wrap(async (req, res) => {
+    const [row] = await query('SELECT COUNT(*)::int AS c FROM hub_dm WHERE org_id = $1 AND to_id = $2 AND read_at IS NULL AND deleted = FALSE', [ORG, req.user.id]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ unread: row ? Number(row.c) : 0 });
+  }));
+
+  /** My conversations, newest first, with what is still unread in each */
+  r.get('/hub/messages', auth.authRequired, wrap(async (req, res) => {
+    const me = req.user.id;
+    const [rows, users] = await Promise.all([
+      query('SELECT * FROM hub_dm WHERE org_id = $1 AND (from_id = $2 OR to_id = $2) ORDER BY id DESC LIMIT 3000', [ORG, me]),
+      require('../db').q.allUsers(),
+    ]);
+    const nameOf = new Map(users.map(u => [u.id, u.name]));
+    const convos = new Map();
+    for (const m of rows) {
+      const other = m.from_id === me ? m.to_id : m.from_id;
+      if (!convos.has(other)) convos.set(other, { userId: other, name: nameOf.get(other) || 'Someone', unread: 0,
+        last: { body: m.deleted ? '' : String(m.body).slice(0, 160), deleted: !!m.deleted, at: m.created_at, mine: m.from_id === me } });
+      if (m.to_id === me && !m.read_at && !m.deleted) convos.get(other).unread++;
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ myId: me, conversations: [...convos.values()] });
+  }));
+
+  /** The messages between me and one other person. Opening them marks theirs to me as read. */
+  r.get('/hub/messages/with/:userId', auth.authRequired, wrap(async (req, res) => {
+    const other = await otherPerson(req, res); if (!other) return;
+    const me = req.user.id, after = Number(req.query.after) || 0;
+    const pair = 'org_id = $1 AND ((from_id = $2 AND to_id = $3) OR (from_id = $3 AND to_id = $2))';
+    const rows = after
+      ? await query(`SELECT * FROM hub_dm WHERE ${pair} AND id > $4 ORDER BY id LIMIT 200`, [ORG, me, other.id, after])
+      : (await query(`SELECT * FROM hub_dm WHERE ${pair} ORDER BY id DESC LIMIT 200`, [ORG, me, other.id])).reverse();
+    await query('UPDATE hub_dm SET read_at = now() WHERE org_id = $1 AND to_id = $2 AND from_id = $3 AND read_at IS NULL', [ORG, me, other.id]);
+    res.set('Cache-Control', 'no-store');
+    res.json({ myId: me, other: { userId: other.id, name: other.name }, messages: rows.map(dmOut) });
+  }));
+
+  r.post('/hub/messages/with/:userId', auth.authRequired, wrap(async (req, res) => {
+    const other = await otherPerson(req, res); if (!other) return;
+    const body = String(req.body?.body || '').trim().slice(0, 4000);
+    if (!body) return res.status(400).json({ error: 'Write a message' });
+    const [row] = await query('INSERT INTO hub_dm (org_id, from_id, to_id, body) VALUES ($1,$2,$3,$4) RETURNING *', [ORG, req.user.id, other.id, body]);
+    res.status(201).json(dmOut(row));
+  }));
+
+  r.delete('/hub/messages/:id', auth.authRequired, wrap(async (req, res) => {
+    const m = await one('SELECT * FROM hub_dm WHERE id = $1 AND org_id = $2', [Number(req.params.id) || 0, ORG]);
+    if (!m || (m.from_id !== req.user.id && m.to_id !== req.user.id)) return res.status(404).json({ error: 'Not found' });
+    if (m.from_id !== req.user.id) return res.status(403).json({ error: 'You can only remove your own messages' });
+    await query('UPDATE hub_dm SET deleted = TRUE WHERE id = $1', [m.id]);
+    res.json({ ok: true });
+  }));
+
   /* ── the directory: everyone at Symbiz, and their departments ── */
   r.get('/hub/directory', auth.authRequired, wrap(async (req, res) => {
     await seed();

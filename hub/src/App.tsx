@@ -16,6 +16,7 @@ import { L10 } from './tools/L10';
 import { Meetings, WsCalendar } from './tools/Meetings';
 import { Chat } from './tools/Chat';
 import { Directory } from './tools/Directory';
+import { Messages } from './tools/DirectMessages';
 import { RepHubFrame, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
 import { Access, AuditLog, LeadershipOverview } from './leadership/Leadership';
@@ -100,7 +101,8 @@ export function App() {
   let page;
   const tool = ws && ws.role ? path.slice(ws.key.length + 2) : '';
   if (path === '/') page = <Launcher me={me} />;
-  else if (path === '/directory') page = <Directory />;
+  else if (path === '/directory') page = <Directory meId={me.user.id} />;
+  else if (path === '/messages' || path.startsWith('/messages/')) page = <Messages meId={me.user.id} withId={path.slice('/messages/'.length) || ''} />;
   else if (!ws) page = <NotFound />;
   else if (!ws.role) page = <NoAccess name={ws.name} planned={ws.status === 'planned'} />;
   else if (path === `/${ws.key}/people`) page = ws.role === 'admin' ? <People wsKey={ws.key} meId={me.user.id} /> : <NoAccess name={ws.name} people />;

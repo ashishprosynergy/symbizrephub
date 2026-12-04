@@ -1,9 +1,10 @@
 /* Everyone at Symbiz and which departments they are in */
 import { useMemo, useState } from 'react';
 import { api, type DirPerson } from '../api';
-import { Card, ErrorBox, Loading, useLoad } from '../ui';
+import { Card, ErrorBox, Icon, Loading, useLoad } from '../ui';
+import { linkProps } from '../router';
 
-export function Directory() {
+export function Directory({ meId }: { meId?: string }) {
   const dir = useLoad(() => api<{ people: DirPerson[] }>('/hub/directory'));
   const [q, setQ] = useState('');
   const [ws, setWs] = useState('');
@@ -28,13 +29,14 @@ export function Directory() {
         {!dir.data ? <Loading /> : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Name</th><th>Departments</th><th>Email</th><th>Phone</th></tr></thead>
+              <thead><tr><th>Name</th><th>Departments</th><th>Email</th><th>Phone</th><th><span className="sr-only">Message</span></th></tr></thead>
               <tbody>{list.map(p => (
                 <tr key={p.userId}>
                   <td><strong>{p.name}</strong><div className="tiny muted">{[p.title, p.region].filter(Boolean).join(' · ')}</div></td>
                   <td>{p.workspaces.map(w => <span key={w.key} className={`tag ws-tag ws-${w.key}`} title={w.role}>{w.name}</span>)}</td>
                   <td><a href={`mailto:${p.email}`}>{p.email}</a></td>
                   <td className="nowrap">{p.phone ? <a href={`tel:${p.phone}`}>{p.phone}</a> : <span className="muted">–</span>}</td>
+                  <td className="nowrap">{p.userId !== meId && <a className="btn small" {...linkProps('/messages/' + p.userId)}><Icon name="chat" size={14} /> Message</a>}</td>
                 </tr>
               ))}</tbody>
             </table>

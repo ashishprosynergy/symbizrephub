@@ -624,6 +624,19 @@ CREATE TABLE IF NOT EXISTS hub_chat (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_hub_chat_ws ON hub_chat (ws, id);
+-- Private messages between two people, seen only by the two of them
+CREATE TABLE IF NOT EXISTS hub_dm (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  from_id     TEXT NOT NULL,
+  to_id       TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  deleted     BOOLEAN NOT NULL DEFAULT FALSE,
+  read_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_dm_to ON hub_dm (to_id, read_at);
+CREATE INDEX IF NOT EXISTS idx_hub_dm_from ON hub_dm (from_id, id);
 -- The bell in the top bar
 CREATE TABLE IF NOT EXISTS hub_notifications (
   id          SERIAL PRIMARY KEY,
