@@ -60,14 +60,33 @@ let seeded = false;
 async function seed() {
   if (seeded) return;
   await query('INSERT INTO organisations (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING', [ORG.id, ORG.name]);
-  for (const w of CATALOGUE) {
-    await query(`INSERT INTO workspaces (id, org_id, key, name, status, sort) VALUES ($1,$2,$3,$4,$5,$6)
+  // Side by side: one wait for the database, not one per workspace
+  await Promise.all(CATALOGUE.map(w => query(`INSERT INTO workspaces (id, org_id, key, name, status, sort) VALUES ($1,$2,$3,$4,$5,$6)
       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, status = EXCLUDED.status, sort = EXCLUDED.sort`,
-    [`${ORG.id}:${w.key}`, ORG.id, w.key, w.name, w.status, w.sort]);
-  }
+    [`${ORG.id}:${w.key}`, ORG.id, w.key, w.name, w.status, w.sort])));
   seeded = true;
 }
 const wsId = key => `${ORG.id}:${key}`;
+
+/** Who someone is and which workspaces they can open. Also sent back with a
+    sign-in, so the hub opens without asking a second time. */
+async function meOf(u) {
+  const [, owner, mine] = await Promise.all([
+    seed(),
+    isOrgOwner(u),
+    query('SELECT w.key, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = $1', [u.id]),
+  ]);
+  const direct = new Map(mine.map(m => [m.key, m]));
+  const workspaces = CATALOGUE.map(w => {
+    let role = owner ? 'admin' : storedRole(w.key, u.role, direct.get(w.key));
+    if (w.status === 'planned') role = null;
+    return { key: w.key, name: w.name, status: w.status, blurb: w.blurb, url: w.url, role,
+      roleLabel: role ? (owner ? 'Owner' : ROLE_LABEL[role]) : null,
+      canManage: role === 'admin' && w.key !== 'member-support' };
+  });
+  return { user: { id: u.id, name: u.name, email: u.email, rephubRole: u.role }, org: ORG, owner, workspaces,
+    roles: ROLES.map(k => ({ key: k, label: ROLE_LABEL[k] })) };
+}
 
 /** Is this person the organisation's owner (an admin everywhere)? */
 async function isOrgOwner(user) {
@@ -150,23 +169,7 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
   }
 
   /** Who I am and which workspaces I can open */
-  r.get('/hub/me', auth.authRequired, wrap(async (req, res) => {
-    await seed();
-    const owner = await isOrgOwner(req.user);
-    const mine = await query('SELECT w.key, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = $1',
-      [req.user.id]);
-    const direct = new Map(mine.map(m => [m.key, m]));
-    const workspaces = CATALOGUE.map(w => {
-      let role = owner ? 'admin' : storedRole(w.key, req.user.role, direct.get(w.key));
-      if (w.status === 'planned') role = null;
-      return { key: w.key, name: w.name, status: w.status, blurb: w.blurb, url: w.url, role,
-        roleLabel: role ? (owner ? 'Owner' : ROLE_LABEL[role]) : null,
-        canManage: role === 'admin' && w.key !== 'member-support' };
-    });
-    const u = req.user;
-    res.json({ user: { id: u.id, name: u.name, email: u.email, rephubRole: u.role }, org: ORG, owner, workspaces,
-      roles: ROLES.map(k => ({ key: k, label: ROLE_LABEL[k] })) });
-  }));
+  r.get('/hub/me', auth.authRequired, wrap(async (req, res) => { res.json(await meOf(req.user)); }));
 
   /** Who is in a workspace, and who could be added (its admins only) */
   r.get('/hub/workspaces/:key/people', ...requireWorkspaceParam('admin'), wrap(async (req, res) => {
@@ -308,4 +311,4 @@ async function otherAdmins(key, userId) {
   return !!(row && row.c);
 }
 
-module.exports = { mount, CATALOGUE, ROLES, roleIn, isOrgOwner, requireWorkspace, ORG, peopleIn };
+module.exports = { mount, meOf, CATALOGUE, ROLES, roleIn, isOrgOwner, requireWorkspace, ORG, peopleIn };

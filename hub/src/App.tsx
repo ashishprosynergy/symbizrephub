@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, session, whenSignedOut, type Me } from './api';
 import { SignIn } from './SignIn';
 import { Shell, type NavItem } from './Shell';
@@ -22,8 +22,20 @@ import { Access, AuditLog, LeadershipOverview } from './leadership/Leadership';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
 
+/* Who I am and my workspaces, kept from the last visit (for this sign-in only),
+   so the hub opens at once and is brought up to date behind. */
+const ME_KEY = 'hub_me';
+const tokenTag = () => (session.token || '').slice(-16);
+function keptMe(): Me | null {
+  try { const v = JSON.parse(localStorage.getItem(ME_KEY) || 'null'); return v && v.tag === tokenTag() && tokenTag() ? v.me : null; } catch { return null; }
+}
+function keepMe(me: Me | null) {
+  try { if (me) localStorage.setItem(ME_KEY, JSON.stringify({ tag: tokenTag(), me })); else localStorage.removeItem(ME_KEY); } catch { /* private mode */ }
+}
+
 export function App() {
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMeState] = useState<Me | null>(() => keptMe());
+  const setMe = useCallback((m: Me | null) => { setMeState(m); keepMe(m); }, []);
   const [signedIn, setSignedIn] = useState(!!session.token);
   const [error, setError] = useState('');
   const path = usePath();
@@ -31,15 +43,17 @@ export function App() {
 
   const loadMe = useCallback(() => {
     setError('');
-    api<Me>('/hub/me').then(setMe).catch(e => { if (session.token) setError(e.message); });
-  }, []);
+    api<Me>('/hub/me').then(setMe).catch(e => { if (session.token && !keptMe()) setError(e.message); });
+  }, [setMe]);
 
-  useEffect(() => { whenSignedOut(() => { setMe(null); setSignedIn(false); }); }, []);
-  useEffect(() => { if (signedIn) loadMe(); }, [signedIn, loadMe]);
+  useEffect(() => { whenSignedOut(() => { setMe(null); setSignedIn(false); }); }, [setMe]);
+  // Signed in just now with the workspaces in hand: nothing more to ask. Otherwise ask (behind the kept copy).
+  const fresh = useRef(false);
+  useEffect(() => { if (signedIn && !fresh.current) loadMe(); fresh.current = false; }, [signedIn, loadMe]);
 
   const signOut = () => { session.token = null; clearLoadCache(); forgetLeads(); forgetTeam(); forgetRings(); forgetHandoffs(); forgetWsTeams(); setMe(null); setSignedIn(false); };
 
-  if (!signedIn) return <SignIn onSignedIn={() => setSignedIn(true)} />;
+  if (!signedIn) return <SignIn onSignedIn={m => { if (m) { fresh.current = true; setMe(m); } setSignedIn(true); }} />;
   if (error) return <div className="center"><ErrorBox error={error} retry={loadMe} /></div>;
   if (!me) return <div className="center"><Loading /></div>;
 

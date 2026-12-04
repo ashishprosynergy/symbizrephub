@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, session } from './api';
+import { api, ApiError, session, type Me } from './api';
 import { captchaConfig, renderBox, scoreToken, type CaptchaConfig } from './captcha';
 import { Icon, Logo } from './ui';
 
-interface LoginAnswer { token?: string; device?: string; twoStep?: boolean; challenge?: string; sentTo?: string }
+interface LoginAnswer { token?: string; device?: string; twoStep?: boolean; challenge?: string; sentTo?: string; hub?: Me }
 
 /** One sign-in for every workspace: the same account and password as Rep Hub. */
-export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
   const setupToken = new URLSearchParams(window.location.search).get('setup') || '';
   const [step, setStep] = useState<'password' | 'code' | 'setup'>(setupToken ? 'setup' : 'password');
   const [setupName, setSetupName] = useState('');
@@ -24,7 +24,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const boxEl = useRef<HTMLDivElement>(null);
   const box = useRef<{ token(): string; reset(): void } | null>(null);
 
-  useEffect(() => { captchaConfig().then(setCaptcha); }, []);
+  useEffect(() => { captchaConfig().then(setCaptcha); fetch('/api/auth/warm').catch(() => {}); }, []);
   useEffect(() => {
     if (!setupToken) return;
     api<{ name: string; email: string }>('/auth/check-setup', { method: 'POST', json: { token: setupToken } })
@@ -54,7 +54,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const finish = (out: LoginAnswer) => {
     if (out.device) session.device = out.device;
     session.token = out.token || null;
-    onSignedIn();
+    onSignedIn(out.hub);
   };
 
   async function submitPassword(e: React.FormEvent) {
@@ -63,7 +63,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
     try {
       let token = '';
       if (captcha.siteKey) token = captcha.type === 'v2' ? (box.current?.token() || '') : await scoreToken(captcha.siteKey);
-      const out = await api<LoginAnswer>('/auth/login', { method: 'POST', json: { email, password, device: session.device, captcha: token } });
+      const out = await api<LoginAnswer>('/auth/login', { method: 'POST', json: { email, password, device: session.device, captcha: token, hub: true } });
       if (out.twoStep) { setChallenge(out.challenge || ''); setSentTo(out.sentTo || ''); setStep('code'); return; }
       finish(out);
     } catch (err) {
@@ -78,7 +78,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
     e.preventDefault();
     setError(''); setBusy(true);
     try {
-      finish(await api<LoginAnswer>('/auth/login/code', { method: 'POST', json: { challenge, code, trust } }));
+      finish(await api<LoginAnswer>('/auth/login/code', { method: 'POST', json: { challenge, code, trust, hub: true } }));
     } catch (err) {
       const e2 = err as ApiError;
       setError(e2.message);

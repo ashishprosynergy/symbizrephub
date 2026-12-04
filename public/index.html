@@ -10135,7 +10135,7 @@ function tabbarHTML(){
 function render(){
   const app=document.getElementById('app');
   if(setupToken){ shellFor=null; app.innerHTML=setupScreen(); return; }
-  if(!ui.me){ shellFor=null; app.innerHTML=loginScreen(); checkSetup(); mountCaptcha(); drawQRs(app); postNavToHub(); return; }
+  if(!ui.me){ shellFor=null; app.innerHTML=loginScreen(); checkSetup(); mountCaptcha(); if(!window.__warmed){ window.__warmed=1; fetch("/api/auth/warm").catch(function(){}); } drawQRs(app); postNavToHub(); return; }
   // Remember the screen, so a refresh comes back to it
   try{ sessionStorage.setItem('rephub_screen', JSON.stringify({view:ui.view, ringId:ui.ringId, memberId:ui.memberId, facId:ui.facId, eventId:ui.eventId, docId:ui.docId})); }catch(e){}
 

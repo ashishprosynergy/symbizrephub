@@ -3787,3 +3787,41 @@ describe('L10 like Ninety, part two: milestones, votes, repeating to-dos, agenda
     await db.query('DELETE FROM hub_measures WHERE id = $1', [mk.id]);
   });
 });
+
+describe('Quick sign-in: a warm-up call, and the hub workspaces sent with the sign-in', () => {
+  const { handler } = require('../netlify/functions/api');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path}`, rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: {}, body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+
+  test('the warm-up call answers without signing in and is never cached', async () => {
+    const res = await invoke('GET', '/auth/warm');
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(J(res), { ok: true });
+    const cc = Object.entries(res.headers || {}).find(([k]) => k.toLowerCase() === 'cache-control');
+    assert.match(String(cc && cc[1]), /no-store/);
+  });
+
+  test('a sign-in from the hub carries the same workspaces as /hub/me', async () => {
+    const out = J(await invoke('POST', '/auth/login', { body: { email: 'rep@test.org', password: 'correct-horse', hub: true } }));
+    assert.ok(out.token);
+    assert.ok(out.hub, 'the hub answer comes with the sign-in');
+    const me = J(await invoke('GET', '/hub/me', { token: out.token }));
+    assert.deepEqual(out.hub, me);
+  });
+
+  test('a plain Rep Hub sign-in stays as it was', async () => {
+    const out = J(await invoke('POST', '/auth/login', { body: { email: 'rep@test.org', password: 'correct-horse' } }));
+    assert.ok(out.token);
+    assert.equal(out.hub, undefined);
+  });
+
+  test('a wrong password says nothing about workspaces', async () => {
+    const res = await invoke('POST', '/auth/login', { body: { email: 'rep@test.org', password: 'wrong', hub: true } });
+    assert.notEqual(res.statusCode, 200);
+    assert.equal(J(res).hub, undefined);
+  });
+});

@@ -384,6 +384,23 @@ async function detectCaptchaType(siteKey, site) {
 }
 
 const typeChecked = new Set();
+/** Opened with the sign-in page: wakes the server and the database (which
+    sleeps when nobody has used it for a few minutes) while the person types,
+    so pressing "Sign in" does not pay for that. */
+r.get('/auth/warm', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  await query('SELECT 1').catch(() => null);
+  res.json({ ok: true });
+}));
+
+/** A finished sign-in from Symbiz Hub carries the hub's workspaces too: one trip, not two */
+async function withHub(req, out) {
+  if (req.body?.hub && out && out.token && out.user) {
+    out.hub = await require('./hub').meOf(out.user).catch(() => undefined);
+  }
+  return out;
+}
+
 r.get('/auth/captcha', wrap(async (req, res) => {
   res.set('Cache-Control', 'public, max-age=60');
   let k = await captchaKeys();
@@ -728,7 +745,7 @@ r.post('/auth/login', wrap(async (req, res) => {
       // Email is not set up on this site at all. Demanding a code nobody can
       // receive would lock every director out, so fall back to the password.
       await audit(out.user.id, 'login.twoStepSkipped', { reason: 'mail not configured' }, req.ip);
-      return res.json(await auth.finishLogin(out.user, req.ip));
+      return res.json(await withHub(req, await auth.finishLogin(out.user, req.ip)));
     }
     // The app asks for the code screen straight away and has the email sent
     // by a second call, so nobody stares at "Signing in…" while Gmail answers.
@@ -743,14 +760,14 @@ r.post('/auth/login', wrap(async (req, res) => {
       // receive would lock every director out, so fall back to the password
       // and leave a trace of it.
       await audit(out.user.id, 'login.twoStepSkipped', { reason: 'mail not configured' }, req.ip);
-      return res.json(await auth.finishLogin(out.user, req.ip));
+      return res.json(await withHub(req, await auth.finishLogin(out.user, req.ip)));
     }
     if (sent && sent.ok === false) {
       return res.status(503).json({ error: 'Your sign-in code could not be emailed just now. Try again in a minute.' });
     }
     return res.json({ twoStep: true, challenge: auth.challengeFor(out.user), sentTo: auth.maskEmail(out.user.email) });
   }
-  res.json(out);
+  res.json(await withHub(req, out));
 }));
 
 const CODE_TRIES = 5;
@@ -769,7 +786,7 @@ r.post('/auth/login/code', wrap(async (req, res) => {
     await audit(user.id, 'login.codeFailed', {}, req.ip);
     return res.status(401).json({ error: problem });
   }
-  const out = await auth.finishLogin(user, req.ip);
+  const out = await withHub(req, await auth.finishLogin(user, req.ip));
   if (req.body?.trust) {
     out.device = await auth.trustDevice(user.id, deviceLabel(req.headers['user-agent']));
     await audit(user.id, 'device.trusted', { label: deviceLabel(req.headers['user-agent']) }, req.ip);
