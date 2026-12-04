@@ -116,7 +116,8 @@ export interface WsTeam { people: WsPerson[]; myId: string; myRole: Role }
 export type ItemKind = 'rock' | 'todo' | 'issue' | 'headline';
 export interface Item {
   id: number; kind: ItemKind; title: string; notes: string; ownerId: string | null; due: string | null;
-  status: 'on' | 'off' | 'done' | null; priority: number | null; done: boolean; doneAt: string | null;
+  status: 'on' | 'off' | 'done' | 'dropped' | null; priority: number | null; done: boolean; doneAt: string | null;
+  rank: number | null; term: 'short' | 'long' | null;
   createdBy: string | null; createdAt: string; updatedAt: string;
 }
 export interface Measure { id: number; name: string; ownerId: string | null; goal: number | null; dir: 'min' | 'max'; sort: number; source: string | null }
@@ -124,12 +125,13 @@ export interface L10Recap {
   minutes: number; attendees: string[]; rating: number | null; ratings: Record<string, number>;
   todos: { title: string; ownerId: string | null; due: string | null }[]; solved: { title: string }[];
   headlines: { title: string; ownerId: string | null }[]; messages: string; todoRate: { done: number; total: number };
+  seconds?: Record<string, number>;
 }
 export interface L10Schedule { day: number; time: string; minutes: number; link: string }
 export interface Meeting {
   id: number; ws: string; kind: 'meeting' | 'l10'; title: string; startsAt: string; minutes: number; link: string; notes: string;
   startedAt: string | null; endedAt: string | null; ratings: Record<string, number>; createdBy: string | null;
-  step: number; attendees: string[]; summary: L10Recap | null; emailed?: number;
+  step: number; attendees: string[]; summary: L10Recap | null; emailed?: number; times: { s: Record<string, number>; at: string | null };
 }
 export interface L10Data {
   weeks: string[]; thisWeek: string; items: Item[]; measures: Measure[];

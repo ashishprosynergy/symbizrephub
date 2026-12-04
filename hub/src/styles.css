@@ -467,3 +467,19 @@ ul.plain { margin: 0; padding-left: 20px; display: grid; gap: 3px; }
 }
 .signin-side .logo svg rect { fill: rgba(255, 255, 255, .14); }
 .signin-side .logo svg path { stroke: #D9B160; }
+
+/* L10, Ninety-style: the top three, issue lists, time per step */
+.rank-btn { width: 28px; height: 28px; flex: none; border-radius: 50%; border: 1.5px dashed var(--line); background: var(--surface); color: var(--ink-faint);
+  font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; display: grid; place-items: center; }
+.rank-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.rank-btn.on { border: 0; background: var(--accent); color: #fff; }
+.rank-btn:disabled { cursor: default; }
+.term-seg { margin-bottom: 8px; }
+.ids-help { margin: 0 0 10px; }
+.l10-steps button.over small { color: var(--rust); font-weight: 600; }
+.l10-steps button.on.over small { color: #FFD9CC; }
+.time-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.time-chip { font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; background: var(--surface); }
+.time-chip.over b { color: var(--rust); }
+.scorecard td:first-child { min-width: 170px; }
+.scorecard td:first-child .linkish { white-space: nowrap; }

@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Item, type ItemKind, type L10Data, type L10Recap, type L10Schedule, type Meeting, type WsTeam } from '../api';
 import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
-import { addDaysIso, firstName, nameOf, possessive, todayIso, useWsTeam } from './common';
+import { addDaysIso, firstName, nameOf, possessive, todayIso, TOOL_SPACES, useWsTeam } from './common';
+const WS_NAME: Record<string, string> = { 'member-support': 'Member Support', sales: 'Sales', leadership: 'Leadership' };
+const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
 
 type Tab = 'meeting' | 'scorecard' | 'rock' | 'todo' | 'issue' | 'headline';
 const TABS: { key: Tab; label: string }[] = [
@@ -70,9 +72,15 @@ const sigOf = (m: Meeting | null, stamp: string) =>
 function Items({ ws, kind, d, team, act, compact }: { ws: string; kind: ItemKind; d: L10Data; team: WsTeam; act: Act; compact?: boolean }) {
   const [showDone, setShowDone] = useState(false);
   const [mineOnly, setMineOnly] = useState(false);
-  const all = d.items.filter(i => i.kind === kind);
+  const [term, setTerm] = useState<'short' | 'long'>('short');
+  const all = d.items.filter(i => i.kind === kind && (kind !== 'issue' || (i.term || 'short') === term));
   const list = all.filter(i => (showDone || !i.done) && (!mineOnly || i.ownerId === team.myId))
-    .sort((a, b) => Number(a.done) - Number(b.done) || (a.priority ?? 9) - (b.priority ?? 9) || String(a.due || '9').localeCompare(String(b.due || '9')));
+    .sort((a, b) => Number(a.done) - Number(b.done) || (a.rank ?? 9) - (b.rank ?? 9) || (a.priority ?? 9) - (b.priority ?? 9)
+      || String(a.due || '9').localeCompare(String(b.due || '9')));
+  const ranked = all.filter(i => i.rank != null && !i.done);
+  const nextRank = [1, 2, 3].find(n => !ranked.some(i => i.rank === n)) || 3;
+  const longCount = d.items.filter(i => i.kind === 'issue' && !i.done && i.term === 'long').length;
+  const shortCount = d.items.filter(i => i.kind === 'issue' && !i.done && i.term !== 'long').length;
   const today = todayIso();
   const mayChange = (i: Item) => d.canManage || i.ownerId === team.myId || i.createdBy === team.myId;
   const put = (i: Item, json: Record<string, unknown>) => act(() => api(`/hub/ws/${ws}/items/${i.id}`, { method: 'PUT', json }));
@@ -88,16 +96,25 @@ function Items({ ws, kind, d, team, act, compact }: { ws: string; kind: ItemKind
           <Stat label="Done" value={rocks.filter(r => r.status === 'done').length} />
         </div>
       )}
-      <Card title={compact ? undefined : `${list.length} ${KIND_LABEL[kind]}${list.length === 1 ? '' : 's'}`}
+      {kind === 'issue' && !compact && (
+        <div className="seg term-seg" role="tablist" aria-label="Which issues list">
+          <button role="tab" aria-selected={term === 'short'} className={term === 'short' ? 'on' : ''} onClick={() => setTerm('short')}>Short-term ({shortCount})</button>
+          <button role="tab" aria-selected={term === 'long'} className={term === 'long' ? 'on' : ''} onClick={() => setTerm('long')}>Long-term ({longCount})</button>
+        </div>
+      )}
+      {kind === 'issue' && <p className="tiny muted ids-help">{term === 'short'
+        ? 'This week\'s issues. Pick the top three to take first with the numbered buttons, then solve each one with a to-do.'
+        : 'Bigger issues kept for the quarterly planning meeting. Move one to the short-term list to take it this week.'}</p>}
+      <Card title={compact ? undefined : `${list.length} ${kind === 'issue' ? (term === 'long' ? 'long-term ' : 'short-term ') : ''}${KIND_LABEL[kind]}${list.length === 1 ? '' : 's'}`}
         action={compact ? undefined : <span className="nowrap">
           <label className="small check"><input type="checkbox" checked={mineOnly} onChange={e => setMineOnly(e.target.checked)} /> Only mine</label>{' '}
           {kind !== 'rock' && doneCount > 0 && <label className="small check"><input type="checkbox" checked={showDone} onChange={e => setShowDone(e.target.checked)} /> Show done ({doneCount})</label>}
         </span>}>
-        {d.canEdit && <AddItem ws={ws} kind={kind} team={team} act={act} />}
+        {d.canEdit && <AddItem ws={ws} kind={kind} team={team} act={act} term={term} />}
         {!list.length ? <p className="muted">{kind === 'issue' ? 'No open issues.' : kind === 'todo' ? 'No open to-dos.' : kind === 'rock' ? 'No rocks yet. Set this quarter\'s rocks above.' : 'No headlines.'}</p> : (
           <ul className="items">
             {list.map(i => (
-              <ItemRow key={i.id} i={i} kind={kind} team={team} today={today} may={mayChange(i)} canManage={d.canManage}
+              <ItemRow key={i.id} i={i} kind={kind} team={team} today={today} may={mayChange(i)} canManage={d.canManage} nextRank={nextRank} ws={ws} act={act}
                 onPut={json => put(i, json)}
                 onDelete={() => act(() => api(`/hub/ws/${ws}/items/${i.id}`, { method: 'DELETE' }))}
                 onSolve={todo => act(async () => {
@@ -112,12 +129,14 @@ function Items({ ws, kind, d, team, act, compact }: { ws: string; kind: ItemKind
   );
 }
 
-function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolve }: {
-  i: Item; kind: ItemKind; team: WsTeam; today: string; may: boolean; canManage: boolean;
+function ItemRow({ i, kind, team, today, may, canManage, nextRank, ws, act, onPut, onDelete, onSolve }: {
+  i: Item; kind: ItemKind; team: WsTeam; today: string; may: boolean; canManage: boolean; nextRank: number; ws: string; act: Act;
   onPut: (json: Record<string, unknown>) => void; onDelete: () => void; onSolve: (todo: { title: string; ownerId: string; due: string }) => void;
 }) {
   const [edit, setEdit] = useState(false);
   const [solving, setSolving] = useState(false);
+  const [cascading, setCascading] = useState(false);
+  const [to, setTo] = useState<string[]>([]);
   const [todo, setTodo] = useState({ title: '', ownerId: i.ownerId || team.myId, due: addDaysIso(todayIso(), 7) });
   const [title, setTitle] = useState(i.title);
   const [notes, setNotes] = useState(i.notes);
@@ -125,10 +144,15 @@ function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolv
   return (
     <li className={`item${i.done ? ' done' : ''}`}>
       {kind === 'todo' && <input type="checkbox" checked={i.done} disabled={!may} onChange={e => onPut({ done: e.target.checked })} aria-label={`Done: ${i.title}`} />}
-      {kind === 'issue' && <select className="prio" value={i.priority ?? ''} disabled={!may} onChange={e => onPut({ priority: e.target.value ? Number(e.target.value) : null })} aria-label="Priority">
-        <option value="">–</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>}
+      {kind === 'issue' && !i.done && i.term !== 'long' && (
+        <button className={`rank-btn${i.rank ? ' on' : ''}`} disabled={!may} onClick={() => onPut({ rank: i.rank ? null : nextRank })}
+          title={i.rank ? `Number ${i.rank} of the top three. Click to take it off.` : 'Put it in the top three'} aria-label={i.rank ? `Top three: ${i.rank}` : 'Add to the top three'}>
+          {i.rank || '+'}</button>
+      )}
+      {kind === 'issue' && <select className="prio" value={i.priority ?? ''} disabled={!may} onChange={e => onPut({ priority: e.target.value ? Number(e.target.value) : null })} title="Priority: P1 is the most pressing" aria-label="Priority">
+        <option value="">P–</option><option value="1">P1</option><option value="2">P2</option><option value="3">P3</option></select>}
       {kind === 'rock' && <select className={`rock-status ${i.status || ''}`} value={i.status || 'on'} disabled={!may} onChange={e => onPut({ status: e.target.value })} aria-label="Status">
-        <option value="on">On track</option><option value="off">Off track</option><option value="done">Done</option></select>}
+        <option value="on">On track</option><option value="off">Off track</option><option value="done">Done</option><option value="dropped">Dropped</option></select>}
       <div className="item-main">
         {edit ? (
           <div className="item-edit">
@@ -150,6 +174,19 @@ function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolv
             <button type="button" className="btn ghost small" onClick={() => setSolving(false)}>Cancel</button>
           </form>
         )}
+        {cascading && (
+          <form className="add-row solve-form" onSubmit={e => { e.preventDefault(); if (to.length) act(async () => {
+            await api(`/hub/ws/${ws}/items/${i.id}/cascade`, { method: 'POST', json: { to } }); setCascading(false); setTo([]); }); }}>
+            <span className="small">Tell:</span>
+            {TOOL_SPACES.filter(w => w !== ws).map(w => (
+              <label key={w} className="small check"><input type="checkbox" checked={to.includes(w)}
+                onChange={e => setTo(e.target.checked ? [...to, w] : to.filter(x => x !== w))} /> {WS_NAME[w] || w}</label>
+            ))}
+            <button className="btn primary small" disabled={!to.length}>Pass it on</button>
+            <button type="button" className="btn ghost small" onClick={() => setCascading(false)}>Cancel</button>
+            <span className="tiny muted">It lands in their headlines for their next L10.</span>
+          </form>
+        )}
         <div className="item-meta tiny">
           {may || canManage
             ? <select value={i.ownerId || ''} onChange={e => onPut({ ownerId: e.target.value })} aria-label="Owner">
@@ -165,6 +202,10 @@ function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolv
         {kind === 'issue' && !i.done && may && !solving && <button className="btn ghost small" onClick={() => setSolving(true)} title="Solved: write the to-do that fixes it, then the issue closes">Solve</button>}
         {kind === 'issue' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ done: true })}>Close</button>}
         {kind === 'headline' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ kind: 'issue' })} title="Needs discussing: move it to the issues list">To issues</button>}
+        {kind === 'headline' && !i.done && canManage && !cascading && <button className="btn ghost small" onClick={() => setCascading(true)} title="Pass this on to other departments">Cascade</button>}
+        {kind === 'todo' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ kind: 'issue' })} title="Not going to get done: discuss it as an issue">To issues</button>}
+        {kind === 'issue' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ term: i.term === 'long' ? 'short' : 'long' })}
+          title={i.term === 'long' ? 'Take it this week' : 'Keep it for the quarterly meeting'}>{i.term === 'long' ? 'To this week' : 'Long-term'}</button>}
         {kind === 'headline' && !i.done && may && <button className="btn ghost small" onClick={() => onPut({ done: true })}>Done</button>}
         {i.done && kind !== 'todo' && kind !== 'rock' && may && <button className="btn ghost small" onClick={() => onPut({ done: false })}>Reopen</button>}
         {may && !edit && <button className="btn ghost small" onClick={() => setEdit(true)}>Edit</button>}
@@ -174,13 +215,13 @@ function ItemRow({ i, kind, team, today, may, canManage, onPut, onDelete, onSolv
   );
 }
 
-function AddItem({ ws, kind, team, act }: { ws: string; kind: ItemKind; team: WsTeam; act: Act }) {
+function AddItem({ ws, kind, team, act, term }: { ws: string; kind: ItemKind; team: WsTeam; act: Act; term?: 'short' | 'long' }) {
   const [title, setTitle] = useState('');
   const [owner, setOwner] = useState(team.myId);
   const [due, setDue] = useState(kind === 'todo' ? addDaysIso(todayIso(), 7) : kind === 'rock' ? quarterEnd() : '');
   const [prio, setPrio] = useState('');
   const save = () => title.trim() && act(async () => {
-    await api(`/hub/ws/${ws}/items`, { method: 'POST', json: { kind, title, ownerId: owner, due: due || null, priority: prio || null } });
+    await api(`/hub/ws/${ws}/items`, { method: 'POST', json: { kind, title, ownerId: owner, due: due || null, priority: prio || null, term: kind === 'issue' ? term : undefined } });
     setTitle(''); setPrio('');
   });
   return (
@@ -222,9 +263,20 @@ function Scorecard({ ws, d, team, act }: { ws: string; d: L10Data; team: WsTeam;
             <tbody>{d.measures.map(m => {
               const may = !m.source && (d.canManage || m.ownerId === team.myId);
               const avg = average(m.id);
+              const lastWeek = weeks.find(w => val.get(`${m.id}|${w}`) != null);
+              const lastVal = lastWeek ? val.get(`${m.id}|${lastWeek}`) : null;
+              const missed = lastWeek != null && hit(m, lastVal) === false;
+              const raise = () => {
+                const recent = weeks.filter(w => val.get(`${m.id}|${w}`) != null).slice(0, 3)
+                  .map(w => `Week of ${new Date(w + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}: ${val.get(`${m.id}|${w}`)}${pct(m.source)}`);
+                act(() => api(`/hub/ws/${ws}/items`, { method: 'POST', json: { kind: 'issue', ownerId: m.ownerId || team.myId,
+                  title: `${m.name} off track: ${lastVal}${pct(m.source)} against ${m.dir === 'max' ? 'at most' : 'at least'} ${m.goal}${pct(m.source)}`,
+                  notes: `From the scorecard.\nGoal: ${m.dir === 'max' ? 'at most' : 'at least'} ${m.goal}${pct(m.source)}\n${recent.join('\n')}` } }));
+              };
               return (
                 <tr key={m.id}>
-                  <td><strong>{m.name}</strong>{m.source && <> <span className="tag auto-tag" title={`Fills itself in: ${d.sources[m.source] || m.source}`}>auto</span></>}</td>
+                  <td><strong>{m.name}</strong>{m.source && <> <span className="tag auto-tag" title={`Fills itself in: ${d.sources[m.source] || m.source}`}>auto</span></>}
+                    {missed && d.canEdit && <div><button className="linkish tiny" onClick={raise} title="Add it to the issues list with the goal and the last three weeks">Raise as an issue</button></div>}</td>
                   <td className="nowrap">{firstName(nameOf(team, m.ownerId) || '–')}</td>
                   <td className="right nowrap">{m.goal == null ? '–' : `${m.dir === 'max' ? '≤' : '≥'} ${m.goal}${pct(m.source)}`}</td>
                   <td className={`right nowrap sc-avg${hit(m, avg) === false ? ' miss' : hit(m, avg) ? ' hit' : ''}`}>{avg == null ? '–' : `${avg}${pct(m.source)}`}</td>
@@ -361,8 +413,12 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
     <>
       <div className="l10-bar">
         <div className="l10-steps" role="tablist">
-          {AGENDA.map((x, i) => <button key={x.key} role="tab" aria-selected={i === step} className={i === step ? 'on' : i < step ? 'past' : ''}
-            disabled={!runner} onClick={() => runner && go(i)}>{x.label}<small>{x.minutes}m</small></button>)}
+          {AGENDA.map((x, i) => {
+            const spent = (Number(live.times?.s?.[String(i)]) || 0) + (i === step && live.times?.at ? Math.max(0, (now - +new Date(live.times.at)) / 1000) : 0);
+            return <button key={x.key} role="tab" aria-selected={i === step} className={`${i === step ? 'on' : i < step ? 'past' : ''}${spent > x.minutes * 60 ? ' over' : ''}`}
+              disabled={!runner} onClick={() => runner && go(i)} title={spent ? `${mmss(spent)} spent of ${x.minutes} minutes` : `${x.minutes} minutes`}>
+              {x.label}<small>{spent >= 1 ? `${mmss(spent)} / ${x.minutes}m` : `${x.minutes}m`}</small></button>;
+          })}
         </div>
         <span className={`l10-clock${mins > planned ? ' over' : ''}`} title="Minutes since the meeting started">{mins} of {live.minutes} min</span>
       </div>
@@ -458,6 +514,9 @@ function PastMeeting({ m, team }: { m: Meeting; team: WsTeam }) {
           {s.solved.length > 0 && <><h4 className="sub">Issues solved</h4><ul className="plain">{s.solved.map((t, i) => <li key={i}>{t.title}</li>)}</ul></>}
           {s.headlines.length > 0 && <><h4 className="sub">Headlines</h4><ul className="plain">{s.headlines.map((t, i) => <li key={i}>{t.title}</li>)}</ul></>}
           {s.messages && <><h4 className="sub">Messages to pass on</h4><p className="small pre">{s.messages}</p></>}
+          {s.seconds && Object.keys(s.seconds).length > 0 && <><h4 className="sub">Time per section</h4>
+            <div className="time-row">{AGENDA.map((a, n) => { const sec = Number(s.seconds?.[String(n)]) || 0; return (
+              <span key={a.key} className={`time-chip${sec > a.minutes * 60 ? ' over' : ''}`}>{a.label} <b>{mmss(sec)}</b><small> / {a.minutes}m</small></span>); })}</div></>}
         </div>
       ) : <p className="small muted recap">This meeting ended before recaps were kept.</p>)}
     </li>

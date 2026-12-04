@@ -597,6 +597,11 @@ ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS attendees TEXT;
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS summary TEXT;
 -- A measurable that fills itself in from the hub (calls logged, to-dos done and so on)
 ALTER TABLE hub_measures ADD COLUMN IF NOT EXISTS source TEXT;
+-- Issues: the top three to take first, and the short-term (weekly) or long-term (quarterly) list
+ALTER TABLE hub_items ADD COLUMN IF NOT EXISTS rank INTEGER;
+ALTER TABLE hub_items ADD COLUMN IF NOT EXISTS term TEXT;
+-- Seconds spent on each agenda step of an L10
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS times TEXT;
 -- Team chat, kept with the workspace
 CREATE TABLE IF NOT EXISTS hub_chat (
   id          SERIAL PRIMARY KEY,

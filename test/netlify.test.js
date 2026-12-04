@@ -3596,3 +3596,77 @@ describe('The L10 as a working meeting: schedule, shared steps, attendance, reca
     assert.equal((await invoke('PUT', `${MS}/measures/${calls.id}/values`, { token: owner, body: { week: mondayOf(), value: 7 } })).statusCode, 400);
   });
 });
+
+describe('L10 like Ninety: top three, short and long-term issues, cascading headlines, time per step', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
+    rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+  const rep = auth.issue({ id: 'rep1', role: 'rep', name: 'Test Rep' });
+  const MS = '/hub/ws/member-support';
+  const add = (body, token = rep) => invoke('POST', `${MS}/items`, { token, body }).then(J);
+  const put = (id, body, token = rep) => invoke('PUT', `${MS}/items/${id}`, { token, body });
+
+  before(async () => { await db.q.setSetting('owner_user_id', 'adm1'); access.clear(); });
+  after(async () => {
+    for (const t of ['hub_items', 'hub_meetings', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
+    await db.q.setSetting('owner_user_id', ''); access.clear();
+  });
+
+  test('each place in the top three holds one issue; long-term and solved issues leave it', async () => {
+    const a = await add({ kind: 'issue', title: 'Sample issue A' });
+    const b = await add({ kind: 'issue', title: 'Sample issue B' });
+    const c = await add({ kind: 'issue', title: 'Sample issue C', term: 'long' });
+    assert.deepEqual([a.term, c.term], ['short', 'long']);
+    assert.equal(J(await put(a.id, { rank: 1 })).rank, 1);
+    assert.equal((await put(a.id, { rank: 4 })).statusCode, 400);
+    assert.equal(J(await put(b.id, { rank: 1 })).rank, 1);
+    const l10 = J(await invoke('GET', `${MS}/l10`, { token: rep }));
+    const by = id => l10.items.find(i => i.id === id);
+    assert.equal(by(a.id).rank, null, 'B took first place from A');
+    assert.equal(l10.items.filter(i => i.kind === 'issue')[0].id, b.id, 'ranked issues come first');
+    assert.equal(J(await put(b.id, { term: 'long' })).rank, null, 'moving to the long-term list leaves the top three');
+    await put(a.id, { rank: 2 });
+    assert.equal(J(await put(a.id, { done: true })).rank, null);
+    assert.equal(J(await put(c.id, { kind: 'todo' })).term, null);
+  });
+
+  test('an unfinished to-do becomes an issue; a rock can be dropped', async () => {
+    const t = await add({ kind: 'todo', title: 'Sample stuck to-do' });
+    assert.equal(J(await put(t.id, { kind: 'issue' })).kind, 'issue');
+    const r = await add({ kind: 'rock', title: 'Sample rock' });
+    const d = J(await put(r.id, { status: 'dropped' }));
+    assert.deepEqual([d.status, d.done], ['dropped', true]);
+    assert.equal((await put(r.id, { status: 'maybe' })).statusCode, 400);
+  });
+
+  test('a manager passes a headline on to other departments, who are told', async () => {
+    const h = await add({ kind: 'headline', title: 'Sample venue closes in January', notes: 'Line one\nLine two' }, owner);
+    assert.equal(J(await put(h.id, {}, owner)).notes, 'Line one\nLine two', 'notes keep their lines');
+    assert.equal((await invoke('POST', `${MS}/items/${h.id}/cascade`, { token: rep, body: { to: ['sales'] } })).statusCode, 403, 'members do not cascade');
+    assert.equal((await invoke('POST', `${MS}/items/${h.id}/cascade`, { token: owner, body: { to: ['member-support'] } })).statusCode, 400, 'not to its own team');
+    const out = J(await invoke('POST', `${MS}/items/${h.id}/cascade`, { token: owner, body: { to: ['sales', 'leadership', 'nowhere'] } }));
+    assert.deepEqual(out.to, ['sales', 'leadership']);
+    const sales = J(await invoke('GET', '/hub/ws/sales/l10', { token: owner })).items.filter(i => i.kind === 'headline');
+    assert.equal(sales.length, 1);
+    assert.match(sales[0].notes, /From Member Support, passed on by Test Admin/);
+  });
+
+  test('the time spent on each agenda step is kept and lands in the recap', async () => {
+    const m = J(await invoke('POST', `${MS}/l10/start`, { token: owner }));
+    await db.query('UPDATE hub_meetings SET times = $2 WHERE id = $1', [m.id, JSON.stringify({ s: {}, at: new Date(Date.now() - 300e3).toISOString() })]);
+    const moved = J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { step: 1 } }));
+    assert.ok(moved.times.s['0'] >= 299 && moved.times.s['0'] <= 302, 'about five minutes on the segue');
+    const ended = J(await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { end: true } }));
+    assert.ok(ended.summary.seconds['0'] >= 299);
+    assert.ok('1' in ended.summary.seconds);
+  });
+});

@@ -24,7 +24,7 @@ const { query, one, audit } = require('../db');
 
 const ORG = 'symbiz';
 const KINDS = ['rock', 'todo', 'issue', 'headline'];
-const ROCK_STATUS = ['on', 'off', 'done'];
+const ROCK_STATUS = ['on', 'off', 'done', 'dropped'];   // dropped: no longer pursued this quarter
 const TOOL_SPACES = ['member-support', 'sales', 'leadership'];
 
 const clean = (v, max = 200) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, max);
@@ -56,6 +56,7 @@ async function notify(userIds, { ws, text, link, by }) {
 const itemOut = i => ({
   id: i.id, kind: i.kind, title: i.title, notes: i.notes || '', ownerId: i.owner_id || null, due: dayOf(i.due),
   status: i.status || null, priority: i.priority == null ? null : Number(i.priority), done: !!i.done_at,
+  rank: i.rank == null ? null : Number(i.rank), term: i.kind === 'issue' ? (i.term === 'long' ? 'long' : 'short') : null,
   doneAt: i.done_at || null, createdBy: i.created_by || null, createdAt: i.created_at, updatedAt: i.updated_at,
 });
 const measureOut = m => ({ id: m.id, name: m.name, ownerId: m.owner_id || null, goal: num(m.goal), dir: m.dir, sort: m.sort, source: m.source || null });
@@ -63,9 +64,19 @@ const meetingOut = m => ({
   id: m.id, ws: m.ws, kind: m.kind, title: m.title, startsAt: m.starts_at, minutes: Number(m.minutes), link: m.link || '',
   notes: m.notes || '', startedAt: m.started_at || null, endedAt: m.ended_at || null,
   ratings: m.ratings ? JSON.parse(m.ratings) : {}, createdBy: m.created_by || null,
-  step: Number(m.step) || 0, attendees: safeList(m.attendees), summary: m.summary ? safeJson(m.summary) : null,
+  step: Number(m.step) || 0, attendees: safeList(m.attendees), summary: m.summary ? safeJson(m.summary) : null, times: timesOf(m),
 });
 const num = v => (v == null || v === '' ? null : Number(v));
+/** Seconds spent on each agenda step: { s: { "0": 280, ... }, at: when the current step began } */
+function timesOf(m) { const t = m.times ? safeJson(m.times) : null; return t && typeof t === 'object' ? { s: t.s || {}, at: t.at || null } : { s: {}, at: m.started_at || null }; }
+function addStepTime(m, now = new Date()) {
+  const t = timesOf(m);
+  const from = t.at ? new Date(t.at) : (m.started_at ? new Date(m.started_at) : now);
+  const k = String(Number(m.step) || 0);
+  t.s[k] = (Number(t.s[k]) || 0) + Math.max(0, Math.round((+now - +from) / 1000));
+  t.at = now.toISOString();
+  return t;
+}
 const safeList = s => { try { const v = s ? JSON.parse(s) : []; return Array.isArray(v) ? v : []; } catch { return []; } };
 const AGENDA_STEPS = 7;   // segue, scorecard, rocks, headlines, to-dos, IDS, conclude
 
@@ -159,6 +170,7 @@ async function recapOf(m, key) {
     solved: items.filter(i => i.kind === 'issue' && i.done_at && new Date(i.done_at) >= started).map(i => ({ title: i.title })),
     headlines: items.filter(i => i.kind === 'headline' && new Date(i.created_at) >= started).map(i => ({ title: i.title, ownerId: i.owner_id })),
     messages: m.notes || '',
+    seconds: timesOf(m).s,
     todoRate: await todoRate(key),
   };
 }
@@ -200,7 +212,7 @@ function mount(r, deps) {
     const weeks = weeksBack(Math.max(4, Math.min(26, Number(req.query.weeks) || 13)));
     const [items, measures, meetings] = await Promise.all([
       query(`SELECT * FROM hub_items WHERE org_id = $1 AND ws = $2 AND (done_at IS NULL OR done_at > now() - interval '30 days' OR kind = 'rock')
-        ORDER BY kind, COALESCE(priority, 99), created_at`, [ORG, key]),
+        ORDER BY kind, COALESCE(rank, 99), COALESCE(priority, 99), created_at`, [ORG, key]),
       query('SELECT * FROM hub_measures WHERE org_id = $1 AND ws = $2 AND active = TRUE ORDER BY sort, id', [ORG, key]),
       query(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL
         ORDER BY started_at DESC LIMIT 12`, [ORG, key]),
@@ -265,8 +277,9 @@ function mount(r, deps) {
     }
     const s = await scheduleOf(key);
     const now = new Date().toISOString();
-    const [row] = await query(`INSERT INTO hub_meetings (org_id, ws, kind, title, starts_at, minutes, link, started_at, step, attendees, created_by)
-      VALUES ($1,$2,'l10','L10 meeting',$3,$4,$5,$3,0,$6,$7) RETURNING *`, [ORG, key, now, s.minutes, s.link || null, JSON.stringify([req.user.id]), req.user.id]);
+    const [row] = await query(`INSERT INTO hub_meetings (org_id, ws, kind, title, starts_at, minutes, link, started_at, step, attendees, created_by, times)
+      VALUES ($1,$2,'l10','L10 meeting',$3,$4,$5,$3,0,$6,$7,$8) RETURNING *`, [ORG, key, now, s.minutes, s.link || null, JSON.stringify([req.user.id]), req.user.id,
+      JSON.stringify({ s: {}, at: now })]);
     const people = await peopleIn(key);
     if (people.length <= 40) {
       await notify(people.map(p => p.userId), { ws: key, by: req.user.id, link: linkFor(key, 'l10'),
@@ -297,10 +310,12 @@ function mount(r, deps) {
     const ownerId = b.ownerId ? String(b.ownerId) : req.user.id;
     if (!(await inWs(key, ownerId))) return res.status(400).json({ error: 'That person is not in this workspace' });
     const due = isoDay(b.due) || (kind === 'todo' ? addDays(7) : null);
-    const [row] = await query(`INSERT INTO hub_items (org_id, ws, kind, title, notes, owner_id, due, status, priority, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-    [ORG, key, kind, title, clean(b.notes, 4000) || null, ownerId, due, kind === 'rock' ? 'on' : null,
-      kind === 'issue' && [1, 2, 3].includes(Number(b.priority)) ? Number(b.priority) : null, req.user.id]);
+    b.notes = b.notes == null ? '' : String(b.notes).trim().slice(0, 4000);
+    const [row] = await query(`INSERT INTO hub_items (org_id, ws, kind, title, notes, owner_id, due, status, priority, created_by, term)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+    [ORG, key, kind, title, b.notes || null, ownerId, due, kind === 'rock' ? 'on' : null,
+      kind === 'issue' && [1, 2, 3].includes(Number(b.priority)) ? Number(b.priority) : null, req.user.id,
+      kind === 'issue' && b.term === 'long' ? 'long' : null]);
     await notify([ownerId], { ws: key, by: req.user.id, link: linkFor(key, 'l10'),
       text: `${req.user.name} gave you a ${kind === 'todo' ? 'to-do' : kind} in ${byKey[key].name}: ${title}` });
     await audit(req.user.id, 'hub.item.add', { ws: key, id: row.id, kind }, req.ip);
@@ -312,31 +327,61 @@ function mount(r, deps) {
     const i = await one('SELECT * FROM hub_items WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, key]);
     if (!i) return res.status(404).json({ error: 'Not found' });
     if (!canChange(req, i)) return res.status(403).json({ error: 'Only its owner or a manager can change it' });
-    const next = { title: i.title, notes: i.notes, owner_id: i.owner_id, due: dayOf(i.due), status: i.status, priority: i.priority, done_at: i.done_at, kind: i.kind };
+    const next = { title: i.title, notes: i.notes, owner_id: i.owner_id, due: dayOf(i.due), status: i.status, priority: i.priority, done_at: i.done_at, kind: i.kind,
+      rank: i.rank == null ? null : Number(i.rank), term: i.term || null };
     if (b.title !== undefined) { next.title = clean(b.title, 300); if (!next.title) return res.status(400).json({ error: 'Write what it is' }); }
-    if (b.notes !== undefined) next.notes = clean(b.notes, 4000) || null;
+    if (b.notes !== undefined) next.notes = String(b.notes == null ? '' : b.notes).trim().slice(0, 4000) || null;
     if (b.ownerId !== undefined) {
       if (!(await inWs(key, String(b.ownerId)))) return res.status(400).json({ error: 'That person is not in this workspace' });
       next.owner_id = String(b.ownerId);
     }
     if (b.due !== undefined) next.due = isoDay(b.due);
     if (b.status !== undefined) {
-      if (i.kind !== 'rock' || !ROCK_STATUS.includes(b.status)) return res.status(400).json({ error: 'A rock is on track, off track or done' });
-      next.status = b.status; next.done_at = b.status === 'done' ? (i.done_at || new Date()) : null;
+      if (i.kind !== 'rock' || !ROCK_STATUS.includes(b.status)) return res.status(400).json({ error: 'A rock is on track, off track, done or dropped' });
+      next.status = b.status; next.done_at = ['done', 'dropped'].includes(b.status) ? (i.done_at || new Date()) : null;
     }
     if (b.priority !== undefined) next.priority = [1, 2, 3].includes(Number(b.priority)) ? Number(b.priority) : null;
     if (b.done !== undefined) next.done_at = b.done ? (i.done_at || new Date()) : null;
+    if (b.term !== undefined) next.term = b.term === 'long' ? 'long' : null;
+    if (b.rank !== undefined) {
+      const n = b.rank == null || b.rank === '' ? null : Number(b.rank);
+      if (n != null && ![1, 2, 3].includes(n)) return res.status(400).json({ error: 'The top three are 1, 2 and 3' });
+      next.rank = n;
+    }
+    if (next.done_at || next.term === 'long') next.rank = null;   // only open, this-week issues are in the top three
     if (b.kind !== undefined) {   // an issue solved by making a to-do, or a headline dropped down to an issue
       if (!KINDS.includes(b.kind) || b.kind === 'rock' || i.kind === 'rock') return res.status(400).json({ error: 'That cannot be moved there' });
       next.kind = b.kind;
+      if (b.kind !== 'issue') { next.rank = null; next.term = null; }
     }
-    const [row] = await query(`UPDATE hub_items SET title=$2, notes=$3, owner_id=$4, due=$5, status=$6, priority=$7, done_at=$8, kind=$9, updated_at=now()
-      WHERE id = $1 RETURNING *`, [i.id, next.title, next.notes, next.owner_id, next.due, next.status, next.priority, next.done_at, next.kind]);
+    // Each place in the top three holds one issue: whoever had it moves off
+    if (next.rank != null && next.rank !== i.rank) await query('UPDATE hub_items SET rank = NULL WHERE org_id = $1 AND ws = $2 AND rank = $3 AND id <> $4', [ORG, key, next.rank, i.id]);
+    const [row] = await query(`UPDATE hub_items SET title=$2, notes=$3, owner_id=$4, due=$5, status=$6, priority=$7, done_at=$8, kind=$9, rank=$10, term=$11, updated_at=now()
+      WHERE id = $1 RETURNING *`, [i.id, next.title, next.notes, next.owner_id, next.due, next.status, next.priority, next.done_at, next.kind, next.rank, next.term]);
     if (next.owner_id !== i.owner_id) {
       await notify([next.owner_id], { ws: key, by: req.user.id, link: linkFor(key, 'l10'),
         text: `${req.user.name} gave you a ${row.kind === 'todo' ? 'to-do' : row.kind} in ${byKey[key].name}: ${row.title}` });
     }
     res.json(itemOut(row));
+  }));
+
+  /** Cascading message: a headline sent on to other departments, which read it in their next L10 */
+  r.post('/hub/ws/:key/items/:id/cascade', ...tool('manager'), wrap(async (req, res) => {
+    const key = req.params.key;
+    const i = await one('SELECT * FROM hub_items WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, key]);
+    if (!i) return res.status(404).json({ error: 'Not found' });
+    if (i.kind !== 'headline') return res.status(400).json({ error: 'Only a headline is passed on to other teams' });
+    const to = [...new Set(Array.isArray(req.body && req.body.to) ? req.body.to.map(String) : [])].filter(w => TOOL_SPACES.includes(w) && w !== key);
+    if (!to.length) return res.status(400).json({ error: 'Choose the teams to tell' });
+    for (const w of to) {
+      await query(`INSERT INTO hub_items (org_id, ws, kind, title, notes, owner_id, created_by) VALUES ($1,$2,'headline',$3,$4,NULL,$5)`,
+        [ORG, w, i.title, `From ${byKey[key].name}, passed on by ${req.user.name}${i.notes ? '\n' + i.notes : ''}`, req.user.id]);
+      const people = await peopleIn(w);
+      if (people.length <= 40) await notify(people.map(p => p.userId), { ws: w, by: req.user.id, link: linkFor(w, 'l10'),
+        text: `${byKey[key].name} passed on a message to ${byKey[w].name}: ${i.title}` });
+    }
+    await audit(req.user.id, 'hub.item.cascade', { ws: key, id: i.id, to }, req.ip);
+    res.json({ ok: true, to });
   }));
 
   r.delete('/hub/ws/:key/items/:id', ...tool('member'), wrap(async (req, res) => {
@@ -449,11 +494,14 @@ function mount(r, deps) {
     }
     if (b.notes !== undefined) set.notes = String(b.notes == null ? '' : b.notes).trim().slice(0, 8000) || null;
     let step = Number(m.step) || 0;
+    let times = m.times || null;
     if (b.step !== undefined) {
       const n = Number(b.step);
       if (!(Number.isInteger(n) && n >= 0 && n < AGENDA_STEPS)) return res.status(400).json({ error: 'No such step' });
+      if (n !== step && m.started_at && !m.ended_at) times = JSON.stringify(addStepTime(m));
       step = n;
     }
+    if (b.end && m.started_at && !m.ended_at) times = JSON.stringify(addStepTime({ ...m, times }));
     if (b.start) set.started_at = m.started_at || new Date().toISOString();
     if (b.end) { if (!set.started_at) return res.status(400).json({ error: 'Start the meeting first' }); set.ended_at = new Date().toISOString(); }
     if (b.rating !== undefined) {
@@ -462,8 +510,8 @@ function mount(r, deps) {
       set.ratings[req.user.id] = Math.round(n);
     }
     const ending = b.end && !m.ended_at && m.kind === 'l10';
-    let [row] = await query(`UPDATE hub_meetings SET title=$2, starts_at=$3, minutes=$4, link=$5, notes=$6, started_at=$7, ended_at=$8, ratings=$9, step=$10
-      WHERE id = $1 RETURNING *`, [m.id, set.title, set.starts_at, set.minutes, set.link, set.notes, set.started_at, set.ended_at, JSON.stringify(set.ratings), step]);
+    let [row] = await query(`UPDATE hub_meetings SET title=$2, starts_at=$3, minutes=$4, link=$5, notes=$6, started_at=$7, ended_at=$8, ratings=$9, step=$10, times=$11
+      WHERE id = $1 RETURNING *`, [m.id, set.title, set.starts_at, set.minutes, set.link, set.notes, set.started_at, set.ended_at, JSON.stringify(set.ratings), step, times]);
     let emailed = 0;
     if (ending) {
       // Keep what happened with the meeting, tell the team, and email it to whoever was there when asked
