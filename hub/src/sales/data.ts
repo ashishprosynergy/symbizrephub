@@ -77,9 +77,14 @@ export function forgetTeam() { teamCache = null; }
 /** Who a lead belongs to: the people whose area has its state */
 export function areaFilter(team: SalesTeam | null, who: string) {
   if (!team || who === 'all') return () => true;
+  const id = who === 'mine' ? team.myId : who;
   const states = who === 'mine' ? team.myStates : (team.people.find(p => p.userId === who)?.states || []);
-  if (who !== 'mine' && who !== 'all' && !states.length) return () => false;
-  return (l: { state: string }) => !states.length || states.includes(l.state);
+  // A lead given to someone (Approvals) is theirs, whatever its state
+  return (l: { state: string; assignedTo?: string | null }) => {
+    if (l.assignedTo !== undefined && l.assignedTo !== null) return l.assignedTo === id;
+    if (who !== 'mine' && !states.length) return false;
+    return !states.length || states.includes(l.state);
+  };
 }
 
 /* Members and rings, loaded once and shared until Refresh */

@@ -4,7 +4,7 @@ import { Card, Loading } from '../ui';
 import { forgetLeads, forgetRings, loadTeam, useLeads, useTeam } from './data';
 
 /** The sales team: who covers which states, and the workspace settings */
-export function Team() {
+export function Team({ part = 'areas' }: { part?: 'areas' | 'settings' }) {
   const team = useTeam();
   const { data } = useLeads();
   const [edit, setEdit] = useState<Record<string, string>>({});
@@ -37,13 +37,14 @@ export function Team() {
   return (
     <div className="page">
       <div className="page-head">
-        <div><h1>Sales team</h1>
-          <p className="muted">Each person's area is the states they cover. "My area" on the lead list and map shows those states' leads.</p></div>
+        {part === 'areas' ? <div><h1>Team &amp; areas</h1>
+          <p className="muted">Each person's area is the states they cover. "My area" on the lead list and map shows those states' leads, plus any given to them on Approvals.</p></div>
+          : <div><h1>Settings</h1><p className="muted">How Sales works: the call quota, ring sizes and the weekly email. Admins change these.</p></div>}
       </div>
       {problem && <div className="alert" role="alert">{problem}</div>}
       {note && <div className="note" role="status">{note}</div>}
 
-      <Card title="Areas">
+      {part === 'areas' && <Card title="Areas">
         <div className="table-wrap">
           <table className="table">
             <thead><tr><th>Name</th><th>States</th><th className="right">Open leads</th>{canArea && <th aria-label="Actions" />}</tr></thead>
@@ -67,9 +68,9 @@ export function Team() {
         </div>
         {uncovered.length > 0 && <p className="small muted">States with leads but nobody covering them: {uncovered.join(', ')}.</p>}
         {!canArea && <p className="tiny muted">Managers and admins set the areas.</p>}
-      </Card>
+      </Card>}
 
-      <Card title="Settings">
+      {part === 'settings' && <Card title="Settings">
         <div className="setting">
           <div><strong>Weekly call quota</strong><div className="small muted">Calls each person aims to log, Monday to Sunday.</div></div>
           {isAdmin
@@ -99,7 +100,7 @@ export function Team() {
             : <strong>{team.settings.weeklyEmail ? 'On' : 'Off'}</strong>}
         </div>
         {!isAdmin && <p className="tiny muted">Sales admins change these.</p>}
-      </Card>
+      </Card>}
     </div>
   );
 }

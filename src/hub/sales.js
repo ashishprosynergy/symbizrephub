@@ -229,6 +229,7 @@ async function conversions(day = today()) {
 
 function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUrl }) {
   mountHandoffs(r, { need, wrap, siteUrl });
+  mountTabs(r, { need, wrap });
   const guard = need('viewer');
   const n = rows => Number((rows && rows[0] && (rows[0]['COUNT(id)'] ?? rows[0].count)) || 0);
 
@@ -262,7 +263,7 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
   let leadCache = null;
   r.get('/hub/sales/leads', ...guard, wrap(async (req, res) => {
     if (leadCache && req.query.fresh !== '1' && Date.now() - leadCache.at < (leadCache.body.pending ? 60000 : 300000)) {
-      return res.json(leadCache.body);
+      return res.json(await withAssignments(leadCache.body));
     }
     const [leads, cached] = await Promise.all([activeLeads(), q.allGeocodes()]);
     const pos = new Map(cached.filter(x => x.lat != null).map(x => [x.address_key, x]));
@@ -277,7 +278,7 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
       noAddress: leads.filter(l => !geo.hasAddress(l)).length, noState: leads.filter(l => !l.state).length,
       unassigned: leads.filter(l => !l.salesRepId).length, pending, at: new Date().toISOString() };
     if (!pending || site) leadCache = { at: Date.now(), body };
-    res.json(body);
+    res.json(await withAssignments(body));
   }));
 
   /** Members and rings for the map: kept 5 minutes, 1 while addresses are being placed */
@@ -312,7 +313,7 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
   r.get('/hub/sales/team', ...guard, wrap(async (req, res) => {
     const [people, quota, weekly, sizes] = await Promise.all([team(), setting('salesCallQuota', '5'), setting('hubSalesWeeklyEmail', 'off'), ringSizes()]);
     const me = people.find(p => p.userId === req.user.id);
-    res.json({ people, myStates: me ? me.states : [], myRole: req.workspace.role,
+    res.json({ people, myId: req.user.id, myStates: me ? me.states : [], myRole: req.workspace.role,
       settings: { quota: Number(quota) || 5, weeklyEmail: weekly === 'on', mailOn: cfg.mail.enabled, ringSize: sizes.inPerson, virtualRingSize: sizes.virtual },
       callResults: CALL_RESULTS });
   }));
@@ -449,6 +450,68 @@ function handoffEmail(h, link) {
     <p style="font-size:14px;margin:0 0 4px">${[h.business, [h.city, h.state].filter(Boolean).join(', '), h.phone].filter(Boolean).map(e).join(' · ')}</p>
     <p style="font-size:13px;color:#687163;margin:18px 0 0">${link ? `<a href="${e(link)}">Open Onboarding in Rep Hub</a>` : 'Open Onboarding in Rep Hub'} to say how it goes; Sales sees your reply.</p>
   </div></body></html>`;
+}
+
+/* ── Mel's list (1 Dec): the Sales tabs that match Rep Hub's ── */
+
+/** Who each lead is given to (Approvals), added when the leads are sent */
+async function withAssignments(body) {
+  const rows = await query('SELECT lead_id, user_id FROM sales_assignments WHERE org_id = $1', [ORG]);
+  const to = new Map(rows.map(x => [x.lead_id, x.user_id]));
+  return { ...body, leads: body.leads.map(l => ({ ...l, assignedTo: to.get(String(l.id)) || null })) };
+}
+
+/** Every event and summit in Zoho, newest first, for Calendar and Summits */
+let eventCache = null;
+async function allEvents(fresh) {
+  if (!fresh && eventCache && Date.now() - eventCache.at < 600000) return eventCache.rows;
+  const rows = await zoho.coql(`select id, Name, Event_Type, Event_Date_and_Time, Event_Venue, Event_City, Event_State,
+      Event_Format, Event_Status, Regional_Rep, Registration_Count, Total_Registered_People, Attendance_Count, Meeting_Join_Link, Show_on_Portal
+    from ${M.EVENT} where id is not null order by Event_Date_and_Time desc limit 200`);
+  const out = rows.filter(z => !/\btest\b/i.test(z.Name || '')).map(fromZoho.event).filter(e => e.date)
+    .map(e => ({ id: e.id, title: e.title, type: e.type, date: e.date, time: e.time, venue: e.venue, city: String(e.city).replace(/,\s*$/, ''),
+      state: stateCode(e.state), format: e.format, status: e.status, rep: e.repName || '', registered: e.registrationCount ?? null,
+      attended: e.attendanceCount ?? null, joinLink: e.joinLink, onPortal: e.showOnPortal }))
+    .sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
+  eventCache = { at: Date.now(), rows: out };
+  return out;
+}
+
+function mountTabs(r, { need, wrap }) {
+  /** Events and summits (Calendar, Summits) */
+  r.get('/hub/sales/events', ...need('viewer'), wrap(async (req, res) => {
+    res.json({ events: await allEvents(req.query.fresh === '1'), at: new Date().toISOString() });
+  }));
+
+  /** Calls logged from the hub (Visits, Rep manager). A member sees their own; the rest see the team's. */
+  r.get('/hub/sales/calls', ...need('viewer'), wrap(async (req, res) => {
+    const days = Math.max(7, Math.min(400, Number(req.query.days) || 90));
+    const since = new Date(Date.now() - days * 86400e3).toISOString();
+    const own = req.workspace.role === 'member';
+    const rows = await query(`SELECT c.id, c.lead_id, c.lead_name, c.user_id, c.result, c.notes, c.called_at, c.zoho_id, u.name AS by_name
+      FROM sales_calls c LEFT JOIN users u ON u.id = c.user_id WHERE c.org_id = $1 AND c.called_at >= $2${own ? ' AND c.user_id = $3' : ''}
+      ORDER BY c.called_at DESC LIMIT 2000`, own ? [ORG, since, req.user.id] : [ORG, since]);
+    res.json({ days, own, calls: rows.map(c => ({ id: c.id, leadId: c.lead_id, lead: c.lead_name || '', userId: c.user_id, by: c.by_name || '',
+      result: c.result, notes: c.notes || '', at: c.called_at, inZoho: !!c.zoho_id })) });
+  }));
+
+  /** Give a lead to someone in Sales, or take it back (managers and admins) */
+  r.put('/hub/sales/leads/:id/assign', ...need('manager'), wrap(async (req, res) => {
+    const leadId = String(req.params.id).replace(/[^0-9A-Za-z]/g, '');
+    const userId = req.body && req.body.userId ? String(req.body.userId) : '';
+    if (!userId) {
+      await query('DELETE FROM sales_assignments WHERE lead_id = $1 AND org_id = $2', [leadId, ORG]);
+      await audit(req.user.id, 'hub.sales.assign', { lead: leadId, to: null }, req.ip);
+      return res.json({ ok: true, assignedTo: null });
+    }
+    const who = (await team()).find(p => p.userId === userId);
+    if (!who) return res.status(400).json({ error: 'That person is not in Sales' });
+    if (!(await activeLeads()).some(l => String(l.id) === leadId)) return res.status(404).json({ error: 'That lead is not open in Zoho' });
+    await query(`INSERT INTO sales_assignments (lead_id, org_id, user_id, by_user, at) VALUES ($1,$2,$3,$4, now())
+      ON CONFLICT (lead_id) DO UPDATE SET user_id = EXCLUDED.user_id, by_user = EXCLUDED.by_user, at = now()`, [leadId, ORG, userId, req.user.id]);
+    await audit(req.user.id, 'hub.sales.assign', { lead: leadId, to: userId }, req.ip);
+    res.json({ ok: true, assignedTo: userId });
+  }));
 }
 
 function mountHandoffs(r, { need, wrap, siteUrl }) {

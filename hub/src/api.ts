@@ -56,7 +56,7 @@ export interface Lead {
   street: string; city: string; state: string; zip: string; address: string;
   status: string; source: string; created: string | null; since: string | null;
   salesRepId: string | null; salesRep: string; region: string; followUp: string | null; lastActivity: string | null;
-  lat: number | null; lng: number | null;
+  lat: number | null; lng: number | null; assignedTo?: string | null;
 }
 export interface LeadsResponse {
   leads: Lead[]; total: number; located: number; noAddress: number; noState: number; unassigned: number; pending: number; at: string;
@@ -74,7 +74,7 @@ export interface PeopleResponse {
 }
 export interface SalesPerson { userId: string; name: string; email: string; role: Role | 'owner'; states: string[] }
 export interface SalesTeam {
-  people: SalesPerson[]; myStates: string[]; myRole: Role;
+  people: SalesPerson[]; myId: string; myStates: string[]; myRole: Role;
   settings: { quota: number; weeklyEmail: boolean; mailOn: boolean; ringSize: number; virtualRingSize: number };
   callResults: string[];
 }
@@ -104,3 +104,8 @@ export interface Handoff {
   history: { at: string; by: string; status: string; note: string }[]; at: string; updatedAt: string;
 }
 export interface HandoffsResponse { handoffs: Handoff[]; statuses: string[] }
+export interface SalesEvent {
+  id: string; title: string; type: string; date: string; time: string; venue: string; city: string; state: string;
+  format: string; status: string; rep: string; registered: number | null; attended: number | null; joinLink: string; onPortal: boolean;
+}
+export interface SalesCall { id: number; leadId: string; lead: string; userId: string; by: string; result: string; notes: string; at: string; inZoho: boolean }

@@ -3,7 +3,7 @@ import type { Me, Workspace } from './api';
 import { Icon, Logo } from './ui';
 import { linkProps, workspaceLink } from './router';
 
-export interface NavItem { path: string; label: string; icon: string }
+export interface NavItem { path: string; label: string; icon: string; group?: string }
 
 /** The frame every workspace sits in: switcher and account at the top, the
     workspace's own pages down the side (across the top on a phone). */
@@ -19,11 +19,12 @@ export function Shell({ me, current, nav, path, onSignOut, children }:
       </header>
       {nav.length > 0 && (
         <nav className="sidenav" aria-label={`${current?.name || ''} pages`}>
-          {nav.map(n => (
+          {nav.map((n, i) => [
+            n.group && n.group !== nav[i - 1]?.group ? <div key={'g-' + n.group} className="nav-group">{n.group}</div> : null,
             <a key={n.path} {...linkProps(n.path)} className={path === n.path ? 'active' : ''} aria-current={path === n.path ? 'page' : undefined}>
               <Icon name={n.icon} /> <span>{n.label}</span>
-            </a>
-          ))}
+            </a>,
+          ])}
         </nav>
       )}
       <main className="content">{children}</main>

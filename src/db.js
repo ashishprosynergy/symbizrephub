@@ -501,6 +501,14 @@ CREATE TABLE IF NOT EXISTS sales_calls (
   called_at  TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Which sales person a lead is given to (Approvals), kept in the hub, not in Zoho
+CREATE TABLE IF NOT EXISTS sales_assignments (
+  lead_id    TEXT PRIMARY KEY,
+  org_id     TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  by_user    TEXT,
+  at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- A new member handed from Sales to Member Support, with a note and a ring to try
 CREATE TABLE IF NOT EXISTS sales_handoffs (
   id          SERIAL PRIMARY KEY,

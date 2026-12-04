@@ -3295,4 +3295,53 @@ describe('Sales map: members, rings with room, and conversions', () => {
       await db.query("DELETE FROM sales_handoffs WHERE lead_id = 'CL1'");
     }
   });
+
+  test('Sales tabs: events and summits, calls (members see their own), giving leads out', async () => {
+    const keepEvents = store.Symbiz_Events;
+    store.Symbiz_Events = [
+      { id: 'EV1', Name: 'Sample Regional Summit 2027', Event_Type: 'Regional Summit', Event_Date_and_Time: '2027-03-01T18:00:00-05:00', Event_State: 'Pennsylvania', Registration_Count: 12 },
+      { id: 'EV2', Name: 'Sample Open House', Event_Type: 'Open House', Event_Date_and_Time: '2026-11-01T18:00:00-04:00' },
+      { id: 'EV3', Name: 'Test event please ignore', Event_Type: 'Open House', Event_Date_and_Time: '2026-12-20T18:00:00-05:00' },
+    ];
+    await db.query(`INSERT INTO sales_calls (org_id, lead_id, lead_name, user_id, result, notes, called_at) VALUES
+      ('symbiz','CL2','Sample Lead #12','rep1','Left a message','tabs-test', now() - interval '2 days'),
+      ('symbiz','CL3','Sample Lead #13','adm1','Talked','tabs-test', now() - interval '1 day'),
+      ('symbiz','CL3','Sample Lead #13','adm1','Talked','tabs-test', now() - interval '200 days')`);
+    try {
+      const ev = J(await invoke('GET', '/hub/sales/events?fresh=1', { token: owner })).events;
+      assert.deepEqual(ev.map(e => e.id), ['EV1', 'EV2'], 'newest first, test events left out');
+      assert.deepEqual([ev[0].state, ev[0].registered], ['PA', 12]);
+
+      // The owner sees the team's calls in the window; someone outside Sales gets 403
+      const all = J(await invoke('GET', '/hub/sales/calls?days=30', { token: owner }));
+      assert.equal(all.own, false);
+      assert.deepEqual(all.calls.filter(c => c.notes === 'tabs-test').map(c => c.userId), ['adm1', 'rep1']);
+      assert.equal((await invoke('GET', '/hub/sales/calls', { token: rep })).statusCode, 403);
+
+      // A member sees only their own calls, and cannot give leads out
+      assert.equal((await invoke('PUT', '/hub/workspaces/sales/people/rep1', { token: owner, body: { role: 'member' } })).statusCode, 200);
+      access.clear();
+      const mine = J(await invoke('GET', '/hub/sales/calls?days=30', { token: rep }));
+      assert.equal(mine.own, true);
+      assert.deepEqual(mine.calls.filter(c => c.notes === 'tabs-test').map(c => c.lead), ['Sample Lead #12']);
+      assert.equal((await invoke('PUT', '/hub/sales/leads/CL3/assign', { token: rep, body: { userId: 'rep1' } })).statusCode, 403);
+
+      // A manager (the owner here) gives a lead to someone in Sales
+      assert.equal((await invoke('PUT', '/hub/sales/leads/CL3/assign', { token: owner, body: { userId: 'nobody' } })).statusCode, 400);
+      assert.equal((await invoke('PUT', '/hub/sales/leads/NOPE9/assign', { token: owner, body: { userId: 'rep1' } })).statusCode, 404);
+      assert.equal(J(await invoke('PUT', '/hub/sales/leads/CL3/assign', { token: owner, body: { userId: 'rep1' } })).assignedTo, 'rep1');
+      let leads = J(await invoke('GET', '/hub/sales/leads', { token: rep })).leads;
+      assert.equal(leads.find(l => l.id === 'CL3').assignedTo, 'rep1', 'the lead list says who has it');
+      assert.equal(leads.find(l => l.id === 'CL2').assignedTo, null);
+      assert.equal(J(await invoke('PUT', '/hub/sales/leads/CL3/assign', { token: owner, body: {} })).assignedTo, null, 'taken back');
+      leads = J(await invoke('GET', '/hub/sales/leads', { token: rep })).leads;
+      assert.equal(leads.find(l => l.id === 'CL3').assignedTo, null);
+    } finally {
+      store.Symbiz_Events = keepEvents;
+      await db.query("DELETE FROM sales_calls WHERE notes = 'tabs-test'");
+      await db.query("DELETE FROM sales_assignments WHERE lead_id = 'CL3'");
+      await db.query("DELETE FROM memberships WHERE workspace_id = 'symbiz:sales' AND user_id = 'rep1'");
+      access.clear();
+    }
+  });
 });
