@@ -3119,3 +3119,32 @@ describe('Conversation guide answers fit in Zoho', () => {
     assert.strictEqual(toZoho.activity({ date: '2026-12-04', type: 'Member Call' }).Visit_Notes, '');
   });
 });
+
+describe('Forms page links are kept on the server, for every rep', () => {
+  const { handler } = require('../netlify/functions/api');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path}`,
+    rawUrl: `https://x.netlify.app/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: {}, body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  let repToken, officeToken;
+  before(async () => {
+    repToken = JSON.parse((await invoke('POST', '/auth/login', { body: { email: 'rep@test.org', password: 'correct-horse' } })).body).token;
+    officeToken = JSON.parse((await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).body).token;
+  });
+  test('the office sets a link and a rep sees it; reps cannot set one; bad links are refused', async () => {
+    const put = (token, body) => invoke('PUT', '/admin/resources', { token, body });
+    const read = async () => JSON.parse((await invoke('GET', '/resources', { token: repToken })).body).links;
+    assert.equal((await put(repToken, { id: 'doc_job', url: 'https://example.org/job' })).statusCode, 403);
+    assert.equal((await put(officeToken, { id: 'doc_job', url: 'not a link' })).statusCode, 400);
+    assert.equal((await put(officeToken, { id: 'nonsense', url: 'https://example.org/x' })).statusCode, 400);
+    const ok = await put(officeToken, { id: 'doc_job', url: 'https://example.org/job' });
+    assert.equal(ok.statusCode, 200, ok.body);
+    await put(officeToken, { id: 'doc_manual', url: 'https://example.org/manual' });
+    assert.deepEqual(await read(), { doc_job: 'https://example.org/job', doc_manual: 'https://example.org/manual' });
+    await put(officeToken, { id: 'doc_job', url: '' });
+    assert.deepEqual(await read(), { doc_manual: 'https://example.org/manual' });
+    await put(officeToken, { id: 'doc_manual', url: '' });
+  });
+});

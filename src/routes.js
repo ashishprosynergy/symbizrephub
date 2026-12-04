@@ -4256,6 +4256,36 @@ const OFFICE_SETTINGS = {
   calendarFeeds: '', calendarKeywords: 'Rep Meeting, Training, Facilitator, Forum', calendarZoho: 'on', mileageRate: '', zohoRecordOwner: '',
 };
 
+/**
+ * Links on the Forms page (forms, shared folders, the job description and
+ * the manual). They used to be kept only in the browser they were typed in,
+ * so the office saw them and the reps never did. Now kept on the server:
+ * anyone signed in reads them, the office sets them. The ids are the ones
+ * the Forms page lists.
+ */
+const RESOURCE_IDS = ['f_exit', 'f_visit', 'f_conv', 'f_reimb', 'd_rep', 'd_summit', 'doc_job', 'doc_manual'];
+async function resourceLinks() {
+  let m = {};
+  try { m = JSON.parse(await setting('resourceLinks', '{}')) || {}; } catch (_) { m = {}; }
+  return Object.fromEntries(RESOURCE_IDS.filter(id => typeof m[id] === 'string' && m[id]).map(id => [id, m[id]]));
+}
+r.get('/resources', auth.authRequired, wrap(async (req, res) => {
+  res.json({ links: await resourceLinks() });
+}));
+r.put('/admin/resources', auth.authRequired, auth.requireOffice, access.requirePerm('settings'), wrap(async (req, res) => {
+  const b = req.body || {};
+  const id = String(b.id || ''), url = String(b.url ?? '').trim();
+  if (!RESOURCE_IDS.includes(id)) return res.status(400).json({ error: 'Unknown link' });
+  if (url && (!/^https:\/\/\S+$/.test(url) || url.length > 600)) {
+    return res.status(400).json({ error: 'Paste the whole link: it starts https://' });
+  }
+  const links = await resourceLinks();
+  if (url) links[id] = url; else delete links[id];
+  await q.setSetting('resourceLinks', JSON.stringify(links));
+  await audit(req.user.id, 'resources.updated', { id, set: !!url }, req.ip);
+  res.json({ ok: true, links });
+}));
+
 /** Who to ring for help — shown on the sign-in screen, so no sign-in needed. */
 r.get('/support', wrap(async (req, res) => {
   res.set('Cache-Control', 'public, max-age=300');

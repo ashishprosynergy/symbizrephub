@@ -5524,9 +5524,15 @@ async function setSetting(k,v){
   }
   toast('Setting saved');
 }
-function setLink(id, url){
+async function setLink(id, url){
+  url = String(url || '').trim();
+  // Saved on the server, so every rep sees it (it used to stay in this browser)
+  if(API.live){
+    try{ await API.call('/admin/resources', {method:'PUT', body: JSON.stringify({id, url})}); }
+    catch(e){ toast(e.message || 'Could not save that link'); return; }
+  }
   S.settings.links = S.settings.links || {};
-  S.settings.links[id] = String(url || '').trim();
+  S.settings.links[id] = url;
   save(); logAudit(`Updated link for ${id}`);
   toast(url ? 'Link saved — reps can see it now' : 'Link cleared');
 }
@@ -9670,6 +9676,20 @@ async function loadFromServer(){
     settle(API.pending(),           v => S.pending     = v || []),
     settle(API.me(),                v => { if(v && v.prefs) Object.assign(S.settings, v.prefs); }),
     settle(API.meetings(asRep),     v => S.meetings    = (v||[]).map(adapt.meeting)),
+    // Forms page links, the same for everyone. One the office typed in before
+    // they were kept on the server is handed over now rather than lost.
+    settle(API.call('/resources'), v => {
+      if(!v || !v.links) return;
+      const mine = S.settings.links || {}, links = {};
+      Object.keys(mine).forEach(id => { links[id] = v.links[id] || ''; });
+      Object.assign(links, v.links);
+      if(isOffice()) Object.keys(mine).forEach(id => {
+        const u = String(mine[id] || '').trim();
+        if(u && u !== '#' && !v.links[id] && /^https:\/\//.test(u)){ links[id] = u;
+          API.call('/admin/resources', {method:'PUT', body: JSON.stringify({id, url: u})}).catch(()=>{}); }
+      });
+      S.settings.links = links;
+    }),
     // The server's settings win. An accounting address typed in before it was
     // saved on the server would otherwise be lost, so hand that one over first.
     isOffice() ? settle(API.getSettings(), async v => {
@@ -11290,7 +11310,7 @@ function vResources() {
     <div class="row-actions">
       ${url ? `<a class="btn sm ${kind === 'form' ? 'primary' : ''}" href="${esc(url)}" target="_blank" rel="noopener">Open</a>` : ''}
       ${kind === 'form' ? `<button class="btn sm ${url ? '' : 'primary'}" onclick="blankFormPDF('${r.id}')">${url ? 'Blank PDF' : 'Open PDF'}</button>` : ''}
-      ${kind === 'doc' ? `<button class="btn sm ${url ? '' : 'primary'}" onclick="blankFormPDF('${r.id}')">${url ? 'Built-in version' : 'Read it'}</button>` : ''}
+      ${kind === 'doc' && !url ? `<button class="btn sm primary" onclick="blankFormPDF('${r.id}')">Read it</button>` : ''}
       ${!url && kind === 'folder' ? `<button class="btn sm" onclick="${isAdmin() ? `setView('settings')` : `toast('Ask the office to add this link')`}">${isAdmin() ? 'Add link' : 'Not set'}</button>` : ''}
     </div></div>`;
   };
@@ -11315,8 +11335,8 @@ function vResources() {
     <div class="card" style="padding:4px 15px">${RESOURCES.folders.map(f => link(f, 'folder')).join('')}</div>
 
     <h3 class="sub-h">Your role</h3>
-    <div class="callout info"><strong>Readable now</strong>Until Symbiz's own versions are added, these open as
-      print-ready pages drawn from how the role was described when the portal was set up.</div>
+    ${RESOURCES.docs.some(f => !stored(f.id)) ? `<div class="callout info"><strong>Readable now</strong>Until Symbiz's own versions are added, these open as
+      print-ready pages drawn from how the role was described when the portal was set up.</div>` : ''}
     <div class="card" style="padding:4px 15px">${RESOURCES.docs.map(f => link(f, 'doc')).join('')}</div>
 
     <h3 class="sub-h">Print from the app</h3>
