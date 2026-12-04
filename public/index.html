@@ -9858,7 +9858,7 @@ function goingTo(){
   // map, the calendar, a ring) rather than to a fixed list
   if (ui && ui.me && ui.view) {
     ui.trail = (ui.trail || []).slice(-11);
-    ui.trail.push({ view: ui.view, ringId: ui.ringId, memberId: ui.memberId, facId: ui.facId, eventId: ui.eventId, summitId: ui.summitId, repAcct: ui.repAcct });
+    ui.trail.push({ view: ui.view, ringId: ui.ringId, memberId: ui.memberId, facId: ui.facId, eventId: ui.eventId, summitId: ui.summitId, repAcct: ui.repAcct, docId: ui.docId });
   }
   scrollTopNext = true;
   // Attendee lists start closed again on every screen you come to
@@ -9926,7 +9926,44 @@ function renderContentSafe(el){
 const VIEW_TITLE = { manager:'Rep manager', approvals:'Approvals', calendar:'Calendar', members:'Members', map:'Member map', summits:'Summits', summitDetail:'Summits', allrings:'Rings',
   visits:'Visits', unaffiliated:'Not in a Growth Ring', reports:'Reports', coverage:'Coverage', insights:'Retention', team:'Reps', repAccount:'Reps',
   reminders:'Reminders', ar:'A/R over 60 days', events:'Events & summits', timesheet:'Hours and expenses', checks:'System check', settings:'Settings', access:'Access & security',
-  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates' };
+  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates', doc:'Forms' };
+
+/* ═══ Documents inside Rep Hub ═══
+   The job description, the manual and the forms open on a Rep Hub page,
+   shown by Google's own viewer, instead of sending the rep off to Drive.
+   Each has a Rep Hub link to share: /?doc=job-description and so on. */
+const DOC_SLUGS = { doc_job:'job-description', doc_manual:'rep-manual', f_exit:'exit-interview', f_visit:'visit-report',
+  f_conv:'conversation-guide', f_reimb:'event-reimbursement' };
+const docBySlug = s => Object.keys(DOC_SLUGS).find(id => DOC_SLUGS[id] === s) || null;
+/** A Drive or Docs link → the address Google lets another site show it at; null if it is not one */
+function driveEmbed(u){
+  u = String(u || '');
+  let m = u.match(/drive\.google\.com\/file\/d\/([\w-]{10,})/) || u.match(/drive\.google\.com\/(?:open|uc)\?(?:.*&)?id=([\w-]{10,})/);
+  if(m) return `https://drive.google.com/file/d/${m[1]}/preview`;
+  m = u.match(/docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([\w-]{10,})/);
+  return m ? `https://docs.google.com/${m[1]}/d/${m[2]}/preview` : null;
+}
+const docLink = id => `${location.origin}/?doc=${DOC_SLUGS[id] || id}`;
+function openDoc(id){ goingTo(); ui.view = 'doc'; ui.docId = id; closeSheet(); render(); }
+async function copyDocLink(id){
+  try{ await navigator.clipboard.writeText(docLink(id)); toast('Link copied: it opens this in Rep Hub'); }
+  catch(e){ prompt('Copy this link', docLink(id)); }
+}
+function vDoc(){
+  const r = [...RESOURCES.forms, ...RESOURCES.docs].find(x => x.id === ui.docId);
+  const back = `<button class="btn sm" onclick="setView('resources')">← Forms</button>`;
+  if(!r) return `<div class="section-head"><div><h2>Not found</h2></div>${back}</div><div class="empty">That document is not in Rep Hub.</div>`;
+  const url = ((S.settings.links || {})[r.id] || '').trim(), embed = driveEmbed(url);
+  const head = `<div class="section-head"><div><h2>${esc(r.name)}</h2><div class="sub">${esc(r.note)}</div></div>
+    <div class="btnrow">${back}${url ? `<button class="btn sm ghost" onclick="copyDocLink('${r.id}')">Copy link</button>
+      <a class="btn sm ghost" href="${esc(url)}" target="_blank" rel="noopener">Download or print</a>` : ''}</div></div>`;
+  if(!url) return head + `<div class="card"><div class="row-sub" style="margin-bottom:10px">Symbiz's copy has not been added yet${isOffice() ? ' (Settings → Forms, folders and documents)' : ''}.</div>
+    <button class="btn primary sm" onclick="blankFormPDF('${r.id}')">Read the built-in version</button></div>`;
+  if(!embed) return head + `<div class="card"><div class="row-sub" style="margin-bottom:10px">This one is not a Google Drive file, so it opens in its own tab.</div>
+    <a class="btn primary sm" href="${esc(url)}" target="_blank" rel="noopener">Open</a></div>`;
+  return head + `<div class="card" style="padding:0;overflow:hidden">
+    <iframe src="${esc(embed)}" title="${esc(r.name)}" style="display:block;width:100%;height:calc(100vh - 210px);min-height:480px;border:0;background:#fff" allow="autoplay"></iframe></div>`;
+}
 function renderContentInner(el){
   const v=ui.view;
   // A screen switched off by the owner can't be reached by a stale tab or link either
@@ -9944,6 +9981,7 @@ function renderContentInner(el){
   if(v==='eventDetail'){ el.innerHTML=vEventDetail(); return; }
   if(v==='unaffiliated'){ el.innerHTML=vUnaffiliated(); return; }
   if(v==='resources'){ el.innerHTML=vResources(); return; }
+  if(v==='doc'){ el.innerHTML=vDoc(); return; }
   if(v==='timesheet'){ el.innerHTML=(isOffice() && !can('accounting'))?noAccess('Hours and expenses'):vTimesheet(); return; }
   if(v==='visits'){ el.innerHTML=vVisits(); return; }
   if(v==='events'){ el.innerHTML=vEvents(); return; }
@@ -10034,7 +10072,7 @@ function render(){
   if(setupToken){ shellFor=null; app.innerHTML=setupScreen(); return; }
   if(!ui.me){ shellFor=null; app.innerHTML=loginScreen(); checkSetup(); mountCaptcha(); drawQRs(app); return; }
   // Remember the screen, so a refresh comes back to it
-  try{ sessionStorage.setItem('rephub_screen', JSON.stringify({view:ui.view, ringId:ui.ringId, memberId:ui.memberId, facId:ui.facId, eventId:ui.eventId})); }catch(e){}
+  try{ sessionStorage.setItem('rephub_screen', JSON.stringify({view:ui.view, ringId:ui.ringId, memberId:ui.memberId, facId:ui.facId, eventId:ui.eventId, docId:ui.docId})); }catch(e){}
 
   const who = ui.me + '|' + me().name + '|' + me().role + '|' + !!me().owner + '|' + API.live;
   if(shellFor !== who || !document.getElementById('content')){
@@ -10105,8 +10143,10 @@ function fillShell(){
     if(drive){ try{ sessionStorage.setItem('rephub_accsec', 'backup'); }catch(e){} setTimeout(() => toast(drive === 'connected' ? 'Google Drive connected. The first backup is being saved there now.'
       : drive === 'cancelled' ? 'Google Drive was not connected' : drive === 'expired' ? 'That took too long. Press Connect Google Drive again.'
       : 'Google Drive could not be connected: ' + drive.replace(/^failed: /, '')), 1200); }
-    if(!view && !summit) return;
-    sessionStorage.setItem('rephub_goto', JSON.stringify({ view: view ? view.replace(/[^a-zA-Z]/g, '') : null, summit: summit ? summit.replace(/[^0-9]/g, '') : null }));
+    const doc = p.get('doc');
+    if(!view && !summit && !doc) return;
+    sessionStorage.setItem('rephub_goto', JSON.stringify({ view: view ? view.replace(/[^a-zA-Z]/g, '') : null, summit: summit ? summit.replace(/[^0-9]/g, '') : null,
+      doc: doc ? docBySlug(doc.replace(/[^a-z-]/g, '')) : null }));
     history.replaceState({}, '', location.pathname);
   }catch(e){}
 })();
@@ -10116,6 +10156,7 @@ function applyGoto(){
   try{ g = JSON.parse(sessionStorage.getItem('rephub_goto') || 'null'); sessionStorage.removeItem('rephub_goto'); }catch(e){}
   if(!g) return;
   if(g.summit && isOffice() && can('summits')) return openSummit(g.summit);
+  if(g.doc){ ui.view = 'doc'; ui.docId = g.doc; ui.ringId = ui.memberId = ui.facId = ui.eventId = null; return; }
   if(g.view && (VIEW_TITLE[g.view] || g.view === 'today' || g.view === 'dash') && canView(g.view)){ ui.view = g.view; ui.ringId = ui.memberId = ui.facId = ui.eventId = null;
     try{ const sec = sessionStorage.getItem('rephub_accsec'); if(sec){ ui.accSec = sec; sessionStorage.removeItem('rephub_accsec'); } }catch(e){} }
 }
@@ -11308,7 +11349,9 @@ function vResources() {
     <div class="row-main"><div class="row-title">${esc(r.name)}</div>
       <div class="row-sub">${esc(r.note)}${!url && kind === 'folder' ? ' · link not added yet' : ''}${!url && kind === 'doc' ? ' · built-in version until Symbiz sends theirs' : ''}</div></div>
     <div class="row-actions">
-      ${url ? `<a class="btn sm ${kind === 'form' ? 'primary' : ''}" href="${esc(url)}" target="_blank" rel="noopener">Open</a>` : ''}
+      ${url && kind !== 'folder' && driveEmbed(url) ? `<button class="btn sm primary" onclick="openDoc('${r.id}')">Open</button>
+        <button class="btn sm ghost" onclick="copyDocLink('${r.id}')" title="A Rep Hub link that opens this here">Copy link</button>`
+        : url ? `<a class="btn sm ${kind === 'form' ? 'primary' : ''}" href="${esc(url)}" target="_blank" rel="noopener">Open</a>` : ''}
       ${kind === 'form' ? `<button class="btn sm ${url ? '' : 'primary'}" onclick="blankFormPDF('${r.id}')">${url ? 'Blank PDF' : 'Open PDF'}</button>` : ''}
       ${kind === 'doc' && !url ? `<button class="btn sm primary" onclick="blankFormPDF('${r.id}')">Read it</button>` : ''}
       ${!url && kind === 'folder' ? `<button class="btn sm" onclick="${isAdmin() ? `setView('settings')` : `toast('Ask the office to add this link')`}">${isAdmin() ? 'Add link' : 'Not set'}</button>` : ''}
