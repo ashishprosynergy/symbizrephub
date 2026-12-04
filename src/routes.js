@@ -5132,5 +5132,7 @@ r.delete('/me/claude-links/:id', auth.authRequired, wrap(async (req, res) => {
 r._checklistFromCsv = checklistFromCsv;      // for the tests
 /* Symbiz Hub: department workspaces on Rep Hub's accounts (src/hub) */
 require('./hub').mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner });
+// Member Support's side of the Sales hand-offs (Onboarding)
+require('./hub/sales').mountSupportHandoffs(r, { auth, wrap });
 
 module.exports = r;

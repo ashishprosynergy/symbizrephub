@@ -282,7 +282,7 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
     res.json({ ok: true, emailed: sent, link: sent ? undefined : link });
   }));
 
-  require('./sales').mount(r, { need: min => requireWorkspace('sales', min), wrap, kickBackground, netlifySite, recordOwner });
+  require('./sales').mount(r, { need: min => requireWorkspace('sales', min), wrap, kickBackground, netlifySite, recordOwner, siteUrl });
 }
 
 async function otherAdmins(key, userId) {

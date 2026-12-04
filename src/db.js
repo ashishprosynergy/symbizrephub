@@ -501,6 +501,32 @@ CREATE TABLE IF NOT EXISTS sales_calls (
   called_at  TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- A new member handed from Sales to Member Support, with a note and a ring to try
+CREATE TABLE IF NOT EXISTS sales_handoffs (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  lead_id     TEXT NOT NULL,
+  lead_name   TEXT,
+  business    TEXT,
+  phone       TEXT,
+  email       TEXT,
+  city        TEXT,
+  state       TEXT,
+  contact_id  TEXT,
+  ring_id     TEXT,
+  ring_name   TEXT,
+  ring_rep_id TEXT,
+  note        TEXT,
+  by_user     TEXT NOT NULL,
+  by_name     TEXT,
+  status      TEXT NOT NULL DEFAULT 'New',
+  reply       TEXT,
+  replied_by  TEXT,
+  history     TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_handoffs_lead ON sales_handoffs (lead_id);
 CREATE INDEX IF NOT EXISTS idx_sales_calls_user ON sales_calls (user_id, called_at);
 CREATE INDEX IF NOT EXISTS idx_sales_calls_lead ON sales_calls (lead_id, called_at);
 CREATE INDEX IF NOT EXISTS idx_token_user ON login_tokens (user_id, created_at);

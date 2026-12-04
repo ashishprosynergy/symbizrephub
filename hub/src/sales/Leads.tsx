@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, type Lead, type LoggedCall, type SalesTeam } from '../api';
 import { ago, Card, ErrorBox, fmtDate, Icon, Loading } from '../ui';
 import { areaFilter, download, toCsv, useLeads, useTeam } from './data';
+import { LeadHandoff } from './Handoffs';
 
 const param = (k: string) => new URLSearchParams(window.location.search).get(k) || '';
 
@@ -121,6 +122,7 @@ export function LeadPanel({ lead: l, statuses, onClose, onLogged }:
         {canLog && !logging && <button className="btn primary wide" onClick={() => setLogging(true)}>Log a call</button>}
         {logging && team && <LogCall lead={l} team={team} statuses={statuses} onCancel={() => setLogging(false)}
           onDone={() => { setLogging(false); loadCalls(); onLogged(); }} />}
+        <LeadHandoff lead={l} canHand={canLog} />
         <dl className="facts">{rows.filter(r => r[1]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
         <h3 className="drawer-h">Calls logged here</h3>
         {!calls ? <Loading /> : !calls.length ? <p className="muted small">No calls logged from the hub yet.</p> : (

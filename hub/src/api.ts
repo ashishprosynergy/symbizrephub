@@ -97,3 +97,10 @@ export interface Conversions {
   at: string;
 }
 export interface LoggedCall { id: number; result: string; notes: string; at: string; by: string; inZoho: boolean }
+export interface Handoff {
+  id: number; leadId: string; name: string; business: string; phone: string; email: string; city: string; state: string;
+  contactId: string | null; ringId: string | null; ringName: string; note: string; by: string;
+  status: string; reply: string; repliedBy: string; done: boolean;
+  history: { at: string; by: string; status: string; note: string }[]; at: string; updatedAt: string;
+}
+export interface HandoffsResponse { handoffs: Handoff[]; statuses: string[] }

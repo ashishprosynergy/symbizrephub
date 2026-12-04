@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type LeadsResponse } from '../api';
+import { api, type LeadsResponse, type RingsResponse } from '../api';
 
 /* The open leads, loaded once and shared by the dashboard, the list and the
    map, so moving between them does not ask Zoho again. Refresh reloads. */
@@ -81,3 +81,19 @@ export function areaFilter(team: SalesTeam | null, who: string) {
   if (who !== 'mine' && who !== 'all' && !states.length) return () => false;
   return (l: { state: string }) => !states.length || states.includes(l.state);
 }
+
+/* Members and rings, loaded once and shared until Refresh */
+let ringCache: RingsResponse | null = null;
+export function useRings() {
+  const [data, setData] = useState<RingsResponse | null>(ringCache);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = (fresh = false) => {
+    setBusy(true); setError('');
+    api<RingsResponse>('/hub/sales/rings' + (fresh ? '?fresh=1' : ''))
+      .then(d => { ringCache = d; setData(d); }).catch(e => setError(e.message)).finally(() => setBusy(false));
+  };
+  useEffect(() => { if (!ringCache) load(); }, []);
+  return { data, error, busy, reload: () => load(true) };
+}
+export function forgetRings() { ringCache = null; }

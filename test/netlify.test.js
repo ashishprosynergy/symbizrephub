@@ -3253,4 +3253,46 @@ describe('Sales map: members, rings with room, and conversions', () => {
     assert.equal(s.monthOf('2026-12-01T02:00:00+05:30'), '2026-11', 'late evening 30 Nov in Pennsylvania');
     assert.deepEqual(s.lastMonths(3, '2026-02-10'), ['2025-12', '2026-01', '2026-02']);
   });
+
+  test('Sales hands a new member to Member Support; the ring\'s rep and the office answer, Sales sees it', async () => {
+    const office = auth.issue({ id: 'off1', role: 'staff', name: 'off1' });
+    const before = await db.one('SELECT zoho_owner_id FROM users WHERE id = $1', ['rep1']);
+    await db.query('UPDATE users SET zoho_owner_id = $1 WHERE id = $2', ['CR', 'rep1']);
+    store.Leads.find(l => l.id === 'CL1').Email = 'Sample.Two@Example.test';
+    store.Contacts.find(c => c.id === 'SM2').Email = 'sample.two@example.test';
+    await zoho.clearCache();
+    try {
+      const post = body => invoke('POST', '/hub/sales/leads/CL1/handoff', { token: owner, body });
+      assert.equal((await invoke('POST', '/hub/sales/leads/CL1/handoff', { token: rep, body: { note: 'Joined today' } })).statusCode, 403, 'only people in Sales');
+      assert.equal((await post({ note: 'hi' })).statusCode, 400, 'a real note is needed');
+      assert.equal((await post({ note: 'Joined today, keen', ringId: 'GT' })).statusCode, 400, 'not a ring Rep Hub runs');
+      const made = await post({ note: 'Joined today, keen to start', ringId: 'GA' });
+      assert.equal(made.statusCode, 201, made.body);
+      const h = J(made);
+      assert.deepEqual([h.status, h.ringName, h.contactId, h.name], ['New', '01 - Sample Ring', 'SM2', 'Sample Lead #11'], 'matched to the member by email');
+      assert.equal((await post({ note: 'Again, same person' })).statusCode, 409, 'one open hand-off per lead');
+
+      // Member Support: the office sees it, and so does the suggested ring's rep; another rep does not
+      assert.ok(J(await invoke('GET', '/handoffs/sales', { token: office })).handoffs.some(x => x.id === h.id));
+      assert.deepEqual(J(await invoke('GET', '/handoffs/sales', { token: rep })).handoffs.map(x => x.id), [h.id]);
+      await db.query('UPDATE users SET zoho_owner_id = $1 WHERE id = $2', ['SOMEONE_ELSE', 'rep1']);
+      assert.equal(J(await invoke('GET', '/handoffs/sales', { token: rep })).handoffs.length, 0);
+      assert.equal((await invoke('PUT', `/handoffs/sales/${h.id}`, { token: rep, body: { status: 'Called' } })).statusCode, 404);
+      await db.query('UPDATE users SET zoho_owner_id = $1 WHERE id = $2', ['CR', 'rep1']);
+
+      assert.equal((await invoke('PUT', `/handoffs/sales/${h.id}`, { token: rep, body: { status: 'Hired' } })).statusCode, 400);
+      const upd = await invoke('PUT', `/handoffs/sales/${h.id}`, { token: rep, body: { status: 'Called', reply: 'Visiting the ring Tuesday' } });
+      assert.equal(upd.statusCode, 200, upd.body);
+      const seen = J(await invoke('GET', '/hub/sales/handoffs', { token: owner })).handoffs.find(x => x.id === h.id);
+      assert.deepEqual([seen.status, seen.reply, seen.done], ['Called', 'Visiting the ring Tuesday', false], 'Sales sees the reply');
+      assert.equal(seen.history.length, 2);
+
+      // Placed: the hand-off is finished, and the lead could be handed over again
+      assert.equal(J(await invoke('PUT', `/handoffs/sales/${h.id}`, { token: office, body: { status: 'In a ring' } })).done, true);
+      assert.equal((await post({ note: 'Back again after a year' })).statusCode, 201);
+    } finally {
+      await db.query('UPDATE users SET zoho_owner_id = $1 WHERE id = $2', [before ? before.zoho_owner_id : null, 'rep1']);
+      await db.query("DELETE FROM sales_handoffs WHERE lead_id = 'CL1'");
+    }
+  });
 });

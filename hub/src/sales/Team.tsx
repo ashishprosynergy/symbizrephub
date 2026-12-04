@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { Card, Loading } from '../ui';
-import { forgetLeads, loadTeam, useLeads, useTeam } from './data';
-import { forgetRings } from './LeadMap';
+import { forgetLeads, forgetRings, loadTeam, useLeads, useTeam } from './data';
 
 /** The sales team: who covers which states, and the workspace settings */
 export function Team() {

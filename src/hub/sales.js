@@ -227,7 +227,8 @@ async function conversions(day = today()) {
     recent, at: new Date().toISOString() };
 }
 
-function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner }) {
+function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUrl }) {
+  mountHandoffs(r, { need, wrap, siteUrl });
   const guard = need('viewer');
   const n = rows => Number((rows && rows[0] && (rows[0]['COUNT(id)'] ?? rows[0].count)) || 0);
 
@@ -423,6 +424,114 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner }) {
   }));
 }
 
+/* ── Hand-offs: a new member passed from Sales to Member Support ──
+   Kept in the hub's database: nothing in Zoho is changed. Sales sees how it
+   went; Member Support (Rep Hub's Onboarding) takes it from there. */
+
+const HANDOFF_STATUSES = ['New', 'Called', 'Visiting a ring', 'In a ring', 'Not joining'];
+const HANDOFF_DONE = ['In a ring', 'Not joining'];
+const qesc = v => String(v == null ? '' : v).replace(/'/g, '');
+const handoffOut = h => ({
+  id: h.id, leadId: h.lead_id, name: h.lead_name || '', business: h.business || '', phone: h.phone || '', email: h.email || '',
+  city: h.city || '', state: h.state || '', contactId: h.contact_id || null, ringId: h.ring_id || null, ringName: h.ring_name || '',
+  note: h.note || '', by: h.by_name || '', status: h.status, reply: h.reply || '', repliedBy: h.replied_by || '',
+  done: HANDOFF_DONE.includes(h.status), history: (() => { try { return JSON.parse(h.history || '[]').slice(-10); } catch (_) { return []; } })(),
+  at: h.created_at, updatedAt: h.updated_at,
+});
+
+function handoffEmail(h, link) {
+  const e = escHtml;
+  return `<!doctype html><html><body style="margin:0;background:#F2F5EC;font-family:-apple-system,Segoe UI,Arial,sans-serif;color:#1E2A20">
+  <div style="max-width:560px;margin:0 auto;padding:24px 18px;">
+    <h1 style="font-size:19px;margin:0 0 8px">A new member from Sales: ${e(h.lead_name)}</h1>
+    <p style="font-size:14.5px;margin:0 0 12px;color:#3A4537">${e(h.by_name)} handed them to Member Support${h.ring_name ? ` and suggests <strong>${e(h.ring_name)}</strong>` : ''}.</p>
+    <p style="font-size:14.5px;margin:0 0 12px;padding:10px 12px;background:#fff;border-radius:8px">${e(h.note).replace(/\n/g, '<br>')}</p>
+    <p style="font-size:14px;margin:0 0 4px">${[h.business, [h.city, h.state].filter(Boolean).join(', '), h.phone].filter(Boolean).map(e).join(' · ')}</p>
+    <p style="font-size:13px;color:#687163;margin:18px 0 0">${link ? `<a href="${e(link)}">Open Onboarding in Rep Hub</a>` : 'Open Onboarding in Rep Hub'} to say how it goes; Sales sees your reply.</p>
+  </div></body></html>`;
+}
+
+function mountHandoffs(r, { need, wrap, siteUrl }) {
+  /** Every hand-off, newest first (anyone in Sales) */
+  r.get('/hub/sales/handoffs', ...need('viewer'), wrap(async (req, res) => {
+    const rows = await query('SELECT * FROM sales_handoffs WHERE org_id = $1 ORDER BY created_at DESC LIMIT 500', [ORG]);
+    res.json({ handoffs: rows.map(handoffOut), statuses: HANDOFF_STATUSES });
+  }));
+
+  /** Hand a lead who has joined to Member Support */
+  r.post('/hub/sales/leads/:id/handoff', ...need('member'), wrap(async (req, res) => {
+    const b = req.body || {};
+    const leadId = String(req.params.id).replace(/[^0-9A-Za-z]/g, '');
+    const note = String(b.note || '').trim().slice(0, 2000);
+    if (note.length < 5) return res.status(400).json({ error: 'Write Member Support a short note: who they are and what they need' });
+    const open = await one(`SELECT id FROM sales_handoffs WHERE lead_id = $1 AND status NOT IN ('In a ring', 'Not joining')`, [leadId]);
+    if (open) return res.status(409).json({ error: 'This lead is already with Member Support', id: open.id });
+    const lead = (await zoho.coql(`select ${LEAD_FIELDS} from Leads where id = '${leadId}' limit 1`)).find(x => String(x.id) === leadId);
+    if (!lead) return res.status(404).json({ error: 'That lead is not in Zoho any more' });
+    const l = fromLead(lead);
+    let ring = null;
+    if (b.ringId) {
+      ring = (await zoho.coql(queries.ringsForRep(null))).map(fromZoho.ring).find(x => x.id === String(b.ringId) && x.active && !isTestRing(x));
+      if (!ring) return res.status(400).json({ error: 'Choose a ring from the list' });
+    }
+    // The member's Zoho contact, when it already exists (same email)
+    let contactId = null;
+    if (l.email) {
+      const em = qesc(l.email).toLowerCase();
+      const hit = (await zoho.coql(`select id, Email from ${M.CONTACT} where Email = '${em}' limit 5`).catch(() => []))
+        .find(c => String(c.Email || '').toLowerCase() === em);
+      contactId = hit ? hit.id : null;
+    }
+    const history = [{ at: new Date().toISOString(), by: req.user.name, status: 'New', note: 'Handed over by Sales' }];
+    const [row] = await query(`INSERT INTO sales_handoffs (org_id, lead_id, lead_name, business, phone, email, city, state, contact_id,
+        ring_id, ring_name, ring_rep_id, note, by_user, by_name, history)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+    [ORG, leadId, l.name, l.business, l.phone, l.email, l.city, l.state, contactId,
+      ring ? ring.id : null, ring ? ring.name : null, ring ? ring.repZohoId : null, note, req.user.id, req.user.name, JSON.stringify(history)]);
+    await audit(req.user.id, 'hub.sales.handoff', { lead: leadId, handoff: row.id, ring: ring && ring.id }, req.ip);
+    // The suggested ring's rep hears about it, when they have a Rep Hub login
+    let told = null;
+    if (ring && ring.repZohoId) {
+      const rep = await one('SELECT id, email, name FROM users WHERE zoho_owner_id = $1 AND active IS NOT FALSE LIMIT 1', [ring.repZohoId]).catch(() => null);
+      if (rep && rep.email) {
+        const site = siteUrl ? siteUrl(req) : '';
+        await require('../reminders').queueEmail(rep.email, `New member from Sales: ${l.name}`, handoffEmail(row, site ? `${site}/?view=onboarding` : ''),
+          { userId: rep.id, kind: 'sales-handoff' }).catch(() => null);
+        told = rep.name;
+      }
+    }
+    res.status(201).json({ ...handoffOut(row), told });
+  }));
+}
+
+/** Member Support's side, in Rep Hub: the office sees every hand-off, a rep those for their rings */
+function mountSupportHandoffs(r, { auth, wrap }) {
+  const mine = req => req.user.role !== 'rep' ? { sql: '', args: [] }
+    : { sql: ' AND ring_rep_id = $2', args: [String(req.user.zoho_owner_id || '-')] };
+  r.get('/handoffs/sales', auth.authRequired, wrap(async (req, res) => {
+    const m = mine(req);
+    const rows = await query(`SELECT * FROM sales_handoffs WHERE org_id = $1${m.sql} ORDER BY created_at DESC LIMIT 300`, [ORG, ...m.args]);
+    res.json({ handoffs: rows.map(handoffOut), statuses: HANDOFF_STATUSES });
+  }));
+  r.put('/handoffs/sales/:id', auth.authRequired, wrap(async (req, res) => {
+    const id = Number(req.params.id) || 0;
+    const h = req.user.role === 'rep'
+      ? await one('SELECT * FROM sales_handoffs WHERE id = $1 AND org_id = $2 AND ring_rep_id = $3', [id, ORG, String(req.user.zoho_owner_id || '-')])
+      : await one('SELECT * FROM sales_handoffs WHERE id = $1 AND org_id = $2', [id, ORG]);
+    if (!h) return res.status(404).json({ error: 'That hand-off is not yours to change' });
+    const b = req.body || {};
+    const status = b.status === undefined ? h.status : String(b.status);
+    if (!HANDOFF_STATUSES.includes(status)) return res.status(400).json({ error: 'Choose a status from the list' });
+    const reply = b.reply === undefined ? (h.reply || '') : String(b.reply).trim().slice(0, 2000);
+    const history = (() => { try { return JSON.parse(h.history || '[]'); } catch (_) { return []; } })();
+    history.push({ at: new Date().toISOString(), by: req.user.name, status, note: reply !== (h.reply || '') ? reply : '' });
+    const [row] = await query(`UPDATE sales_handoffs SET status = $2, reply = $3, replied_by = $4, history = $5, updated_at = now()
+      WHERE id = $1 RETURNING *`, [h.id, status, reply || null, req.user.name, JSON.stringify(history.slice(-50))]);
+    await audit(req.user.id, 'handoff.updated', { handoff: h.id, from: h.status, to: status }, req.ip);
+    res.json(handoffOut(row));
+  }));
+}
+
 /* ── The Monday email (switched on by a Sales admin) ── */
 
 const escHtml = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -472,5 +581,5 @@ async function runSalesWeekly({ dryRun = false, site = '' } = {}) {
   return { sent };
 }
 
-module.exports = { mount, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS, membersAndRings, conversions, monthOf, lastMonths };
+module.exports = { mount, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS, HANDOFF_STATUSES, mountSupportHandoffs, membersAndRings, conversions, monthOf, lastMonths };
 

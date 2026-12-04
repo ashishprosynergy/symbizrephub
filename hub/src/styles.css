@@ -252,3 +252,12 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .col-val { font-size: 12px; text-align: center; color: var(--ink-muted); margin-bottom: 3px; }
 .col-axis { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; border-top: 1px solid var(--line);
   padding-top: 6px; font-size: 12px; color: var(--ink-faint); text-align: center; }
+
+/* Hand-offs to Member Support: status always written out, colour only backs it up */
+.tag.status.warn { background: var(--accent-soft); color: #7A5512; }
+.tag.status.info { background: var(--info-soft); color: var(--info); }
+.tag.status.good { background: var(--primary-soft); color: var(--primary); }
+.tag.status.muted { background: var(--line-soft); color: var(--ink-muted); }
+.handoff-box { border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; display: grid; gap: 4px; }
+.hb-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hb-reply { background: var(--surface-2); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }

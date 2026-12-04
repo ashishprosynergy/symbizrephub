@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { api, type Lead, type Ring, type RingsResponse } from '../api';
+import type { Lead, Ring } from '../api';
 import { Card, ErrorBox, Icon, Loading } from '../ui';
-import { areaFilter, useLeads, useTeam } from './data';
+import { areaFilter, useLeads, useRings, useTeam } from './data';
 import { AreaSelect, defaultArea, LeadPanel } from './Leads';
 
 /* Pin colours: one hue per layer, checked for colour-blind separation. The
@@ -11,21 +11,7 @@ import { AreaSelect, defaultArea, LeadPanel } from './Leads';
    a number, so colour is never the only clue. */
 const COLOR = { lead: '#3F7F45', member: '#C28A1E', ring: '#1F72A8' };
 
-/* Members and rings, loaded once and shared until Refresh */
-let ringCache: RingsResponse | null = null;
-function useRings() {
-  const [data, setData] = useState<RingsResponse | null>(ringCache);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const load = (fresh = false) => {
-    setBusy(true); setError('');
-    api<RingsResponse>('/hub/sales/rings' + (fresh ? '?fresh=1' : ''))
-      .then(d => { ringCache = d; setData(d); }).catch(e => setError(e.message)).finally(() => setBusy(false));
-  };
-  useEffect(() => { if (!ringCache) load(); }, []);
-  return { data, error, busy, reload: () => load(true) };
-}
-export function forgetRings() { ringCache = null; }
+
 
 /** Leads, members and rings with room on one map */
 export function LeadMap() {

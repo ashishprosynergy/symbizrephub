@@ -8474,6 +8474,7 @@ function badgeFor(id){
   if(id==='today') return dueItems(ui.me).filter(a=>days(a.nextDue)<=S.settings.dueWindow).length;
   if(id==='requests') return S.requests.filter(r=>r.repId===ui.me&&r.stage!=='Placed').length;
   if(id==='dash') return 0;            // the Approvals badge already says it; twice was noise
+  if(id==='onboarding') return ((S.salesHo && S.salesHo.handoffs) || []).filter(h => h.status === 'New').length;
   return 0;
 }
 /** Back to the screen we came from, or to `fallback` if we arrived some other way */
@@ -9678,6 +9679,8 @@ async function loadFromServer(){
     settle(API.meetings(asRep),     v => S.meetings    = (v||[]).map(adapt.meeting)),
     // Forms page links, the same for everyone. One the office typed in before
     // they were kept on the server is handed over now rather than lost.
+    // New members handed over by Sales (the hub), for Onboarding and its badge
+    settle(API.call('/handoffs/sales'), v => { if(v && v.handoffs) S.salesHo = v; }),
     settle(API.call('/resources'), v => {
       if(!v || !v.links) return;
       const mine = S.settings.links || {}, links = {};
@@ -11066,6 +11069,52 @@ function loadOnboarding(force){
 }
 const STAGE_COL = { 'Not started':'#9AA39A', 'First call completed':'#7FB24F', 'Prospecting':'#C9A227', 'Visiting a group':'#2C5A6E', 'Group deciding':'#AD7E21', 'Joined a ring':'#2E5132', 'Not interested':'#B3261E' };
 
+/* New members Sales handed over in the hub: the office sees them all, a rep
+   those Sales suggested for one of their rings. Sales sees the status and reply. */
+function vFromSales(){
+  const all = (S.salesHo && S.salesHo.handoffs) || [];
+  if(!all.length) return '';
+  const statuses = S.salesHo.statuses || [];
+  const list = all.filter(h => ui.hoAll || !h.done);
+  const waiting = all.filter(h => h.status === 'New').length;
+  return `<div class="card" style="padding:12px 14px;border-left:4px solid var(--info)">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div><strong>From Sales</strong> <span class="row-sub">· ${waiting ? `${waiting} waiting for a first call` : 'nobody waiting'}</span></div>
+      <label class="row-sub" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" ${ui.hoAll ? 'checked' : ''} onchange="ui.hoAll=this.checked;renderContent()"> Show finished ones</label></div>
+    ${list.length ? list.map(h => `<div class="row" style="align-items:flex-start">
+      <div class="row-main" style="min-width:0">
+        <div class="row-title">${esc(h.name)}${h.business ? ` <span class="row-sub">· ${esc(h.business)}</span>` : ''}</div>
+        <div class="row-sub">${[[h.city, h.state].filter(Boolean).join(', '), h.phone ? `<a href="tel:${esc(h.phone)}">${esc(h.phone)}</a>` : '', h.email ? `<a href="mailto:${esc(h.email)}">${esc(h.email)}</a>` : ''].filter(Boolean).map(x => x.startsWith('<a') ? x : esc(x)).join(' · ')}</div>
+        <div style="margin:6px 0;font-size:14px">“${esc(h.note)}”</div>
+        <div class="row-sub">From ${esc(h.by)}, ${fmt(String(h.at).slice(0,10))}${h.ringName ? ` · suggests <strong>${esc(h.ringName)}</strong>` : ''}${h.contactId && member(h.contactId) ? ` · <a href="#" onclick="openMember('${esc(h.contactId)}');return false">Member record</a>` : ''}</div>
+        ${h.reply ? `<div class="row-sub" style="margin-top:4px">Your reply to Sales (${esc(h.repliedBy || '')}): ${esc(h.reply)}</div>` : ''}
+      </div>
+      <div class="row-actions" style="flex-direction:column;align-items:stretch;gap:6px">
+        <select class="onb-sel" aria-label="How it is going with ${esc(h.name)}" onchange="setSalesHo(${Number(h.id)}, { status: this.value }, this)">
+          ${statuses.map(st => `<option ${st === h.status ? 'selected' : ''}>${esc(st)}</option>`).join('')}</select>
+        <button class="btn sm" onclick="replySalesHo(${Number(h.id)})">${h.reply ? 'Change reply' : 'Reply to Sales'}</button></div></div>`).join('')
+      : '<div class="row-sub" style="padding:8px 0">Every hand-off from Sales is finished.</div>'}
+  </div>`;
+}
+async function setSalesHo(id, change, el){
+  if(el) el.disabled = true;
+  try{
+    const v = await API.call('/handoffs/sales/' + id, { method:'PUT', body: JSON.stringify(change) });
+    const list = S.salesHo.handoffs, i = list.findIndex(h => h.id === id);
+    if(i >= 0) list[i] = v;
+    toast(`${v.name}: ${v.status}. Sales can see it.`);
+    if(typeof fillShell === 'function') fillShell();
+  }catch(e){ toast(e.message || 'Could not save'); }
+  renderContent();
+}
+function replySalesHo(id){
+  const h = ((S.salesHo && S.salesHo.handoffs) || []).find(x => x.id === id);
+  if(!h) return;
+  const text = prompt(`A note back to Sales about ${h.name} (they see it on the lead)`, h.reply || '');
+  if(text === null) return;
+  setSalesHo(id, { reply: text });
+}
+
 /* 1. Onboarding: a status bar of where every member without a ring is */
 function vOnboarding(){
   if(!team.onboarding){ loadOnboarding(); return `<div class="section-head"><div><h2>Onboarding</h2></div></div>${team.err.onboarding ? `<div class="callout rust">${esc(team.err.onboarding)}</div>` : skeleton(6)}`; }
@@ -11079,6 +11128,7 @@ function vOnboarding(){
   const reps = office ? [...new Set(rows.map(r => r.m.repId).filter(Boolean))].map(id => [id, pname(id)]).sort((a, b) => a[1].localeCompare(b[1])) : [];
   return `<div class="section-head"><div><h2>Onboarding</h2>
       <div class="sub">${office ? 'Every member not yet in a Growth Ring, with their rep' : 'Your members not yet in a Growth Ring'}: where each one is, from the first call to a group deciding.</div></div></div>
+    ${vFromSales()}
     <div class="card" style="padding:12px">
       <div class="onb-bar" role="img" aria-label="How many members are at each stage">${stages.filter(s => counts[s]).map(s =>
         `<span title="${esc(s)}: ${counts[s]}" style="flex:${counts[s]};background:${STAGE_COL[s]}"></span>`).join('') || '<span style="flex:1;background:var(--line)"></span>'}</div>
