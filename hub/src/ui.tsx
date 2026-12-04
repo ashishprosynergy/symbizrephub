@@ -94,22 +94,32 @@ export function Card({ title, action, children, className = '' }: { title?: Reac
   );
 }
 
+/** A spinner that only shows when loading takes a while, so quick pages don't flash */
 export function Loading({ label = 'Loading…' }: { label?: string }) {
-  return <div className="loading" role="status"><span className="spinner" />{label}</div>;
+  const [show, setShow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setShow(true), 250); return () => clearTimeout(t); }, []);
+  return <div className={`loading${show ? ' shown' : ''}`} role="status" aria-busy="true">{show && <><span className="spinner" />{label}</>}</div>;
 }
 export function ErrorBox({ error, retry }: { error: string; retry?: () => void }) {
   return <div className="alert" role="alert">{error}{retry && <> <button className="linkish" onClick={retry}>Try again</button></>}</div>;
 }
 
 /** Load something from the API, with loading / error / reload */
+/* What each page last loaded, so going back to a page shows it at once and refreshes it quietly
+   instead of blanking to a spinner (the main cause of the hub feeling jumpy between pages). */
+const loadCache = new Map<string, unknown>();
+export function clearLoadCache() { loadCache.clear(); }
+
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
+  const key = fn.toString() + '|' + JSON.stringify(deps);
+  const [data, setData] = useState<T | null>(() => (loadCache.has(key) ? loadCache.get(key) as T : null));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const run = useCallback(() => {
     setBusy(true); setError('');
-    fn().then(d => setData(d)).catch(e => setError(e.message || 'Something went wrong')).finally(() => setBusy(false));
+    setData(prev => (loadCache.has(key) ? loadCache.get(key) as T : prev));
+    fn().then(d => { loadCache.set(key, d); setData(d); }).catch(e => setError(e.message || 'Something went wrong')).finally(() => setBusy(false));
   }, deps);
   useEffect(() => { run(); }, [run]);
   return { data, error, busy, reload: run };

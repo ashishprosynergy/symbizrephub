@@ -2,6 +2,7 @@
    features as the Rep Hub"), each made to fit Sales' work:
    Rep manager, Approvals, Calendar, Summits, Members, Rings, Visits, Coverage. */
 import { useMemo, useState } from 'react';
+import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
 import { api, type Lead, type Meeting, type SalesCall, type SalesEvent } from '../api';
 import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
 import { go } from '../router';
@@ -128,61 +129,39 @@ export function Approvals() {
   );
 }
 
-/* ── Calendar: events, your follow-ups, calls ── */
-type CalItem = { date: string; time?: string; kind: 'event' | 'summit' | 'follow' | 'call' | 'meeting'; text: string; sub?: string; lead?: Lead; link?: string };
+/* ── Calendar: events, your follow-ups, calls, meetings ── */
+const SALES_KINDS: CalKind[] = [{ key: 'event', label: 'Events' }, { key: 'summit', label: 'Summits' }, { key: 'meeting', label: 'Meetings' },
+  { key: 'follow', label: 'Follow-ups' }, { key: 'call', label: 'Calls' }];
 export function Calendar() {
   const team = useTeam();
   const leads = useLeads();
   const events = useLoad(() => api<{ events: SalesEvent[] }>('/hub/sales/events'));
-  const calls = useLoad(() => api<{ calls: SalesCall[] }>('/hub/sales/calls?days=60'));
-  const meetings = useLoad(() => api<{ meetings: Meeting[] }>(`/hub/ws/sales/meetings?from=${addDaysIso(todayIso(), -60)}&to=${addDaysIso(todayIso(), 90)}`));
-  const [past, setPast] = useState(false);
+  const calls = useLoad(() => api<{ calls: SalesCall[] }>('/hub/sales/calls?days=120'));
+  const meetings = useLoad(() => api<{ meetings: Meeting[] }>(`/hub/ws/sales/meetings?from=${addDaysIso(todayIso(), -180)}&to=${addDaysIso(todayIso(), 365)}`));
   const [open, setOpen] = useState<Lead | null>(null);
   const today = todayIso();
-  const from = past ? addDaysIso(today, -60) : today, to = past ? addDaysIso(today, -1) : addDaysIso(today, 90);
-  const items = useMemo(() => {
-    const out: CalItem[] = [];
+  const entries = useMemo(() => {
+    const out: CalEntry[] = [];
     for (const e of events.data?.events || []) out.push({ date: e.date, time: e.time, kind: /summit/i.test(e.type) ? 'summit' : 'event', text: e.title,
       sub: [e.format === 'Virtual' ? 'Virtual' : where(e.city, e.state), e.registered != null ? `${e.registered} registered` : ''].filter(Boolean).join(' · ') });
     if (team) {
       const mine = areaFilter(team, 'mine');
-      for (const l of (leads.data?.leads || []).filter(mine)) if (l.followUp) out.push({ date: l.followUp, kind: 'follow', text: `Follow up: ${l.name}`, sub: where(l.city, l.state), lead: l });
+      for (const l of (leads.data?.leads || []).filter(mine)) if (l.followUp) out.push({ date: l.followUp, kind: 'follow', text: `Follow up: ${l.name}`, sub: where(l.city, l.state), onOpen: () => setOpen(l) });
     }
     for (const m of meetings.data?.meetings || []) out.push({ date: new Date(m.startsAt).toLocaleDateString('en-CA'),
       time: new Date(m.startsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), kind: 'meeting', text: m.title, sub: `${m.minutes} min`, link: m.link });
-    for (const c of calls.data?.calls || []) if (!team || c.userId === team.myId) out.push({ date: new Date(c.at).toLocaleDateString('en-CA'), kind: 'call', text: `Call: ${c.lead}`, sub: c.result });
-    return out.filter(i => i.date >= from && i.date <= to);
-  }, [events.data, leads.data, calls.data, meetings.data, team, from, to]);
-  const days = [...new Set(items.map(i => i.date))].sort((a, b) => past ? b.localeCompare(a) : a.localeCompare(b));
-  const overdue = !past && team ? (leads.data?.leads || []).filter(areaFilter(team, 'mine')).filter(l => l.followUp && l.followUp < today).length : 0;
-  const LABEL = { event: 'Event', summit: 'Summit', follow: 'Follow-up', call: 'Call', meeting: 'Meeting' };
-  const busy = !events.data || !leads.data || !calls.data;
+    for (const c of calls.data?.calls || []) if (!team || c.userId === team.myId) out.push({ date: new Date(c.at).toLocaleDateString('en-CA'),
+      time: new Date(c.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), kind: 'call', text: `Call: ${c.lead}`, sub: c.result });
+    return out;
+  }, [events.data, leads.data, calls.data, meetings.data, team]);
+  const overdue = team ? (leads.data?.leads || []).filter(areaFilter(team, 'mine')).filter(l => l.followUp && l.followUp < today).length : 0;
   return (
     <div className="page">
       <Head title="Calendar" sub="Symbiz events and summits, Sales meetings, your lead follow-ups and the calls you logged."
-        onRefresh={() => { events.reload(); calls.reload(); leads.reload(); }} busy={events.busy || calls.busy}
-        extra={<span className="seg" style={{ marginRight: 8 }}><button className={!past ? 'on' : ''} onClick={() => setPast(false)}>Next 90 days</button>
-          <button className={past ? 'on' : ''} onClick={() => setPast(true)}>Last 60 days</button></span>} />
+        onRefresh={() => { events.reload(); calls.reload(); leads.reload(); meetings.reload(); }} busy={events.busy || calls.busy} />
       {(events.error || calls.error) && <ErrorBox error={events.error || calls.error} />}
       {overdue > 0 && <div className="note">{overdue} of your follow-ups are past their date. They are on the Leads list, sorted by follow-up.</div>}
-      <Card>
-        {busy ? <Loading /> : !days.length ? <p className="muted">Nothing {past ? 'in the last 60 days' : 'coming up'}.</p> : days.map(d => (
-          <div className="cal-day" key={d}>
-            <div className={`cal-date${d === today ? ' today' : ''}`}>{new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-              <small>{d === today ? 'Today' : new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long' })}</small></div>
-            <div className="cal-items">
-              {items.filter(i => i.date === d).sort((a, b) => (a.time || '').localeCompare(b.time || '')).map((i, n) => (
-                <div className="cal-item" key={n}>
-                  <span className={`cal-kind ${i.kind}`}>{LABEL[i.kind]}</span>
-                  <div>{i.lead ? <button className="linkish" onClick={() => setOpen(i.lead!)}>{i.text}</button> : <strong>{i.text}</strong>}
-                    {i.time && <span className="muted"> · {i.time}</span>}{i.sub && <div className="tiny muted">{i.sub}</div>}</div>
-                  {i.link && !past && <a className="btn small" href={i.link} target="_blank" rel="noreferrer" style={{ marginLeft: 'auto' }}>Join</a>}
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </Card>
+      <MonthCalendar entries={entries} kinds={SALES_KINDS} loading={!events.data || !leads.data || !calls.data} />
       {open && <LeadPanel lead={open} statuses={[...new Set((leads.data?.leads || []).map(l => l.status).filter(Boolean))].sort()} onClose={() => setOpen(null)} onLogged={leads.reload} />}
     </div>
   );

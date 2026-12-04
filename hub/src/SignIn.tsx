@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, session } from './api';
 import { captchaConfig, renderBox, scoreToken, type CaptchaConfig } from './captcha';
-import { Logo } from './ui';
+import { Icon, Logo } from './ui';
 
 interface LoginAnswer { token?: string; device?: string; twoStep?: boolean; challenge?: string; sentTo?: string }
 
@@ -94,8 +94,21 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
 
   return (
     <div className="signin">
+      <aside className="signin-side">
+        <svg className="signin-rings" viewBox="0 0 400 400" aria-hidden="true"><circle cx="200" cy="200" r="190" /><circle cx="200" cy="200" r="140" /><circle cx="200" cy="200" r="90" /><circle cx="200" cy="200" r="40" /></svg>
+        <div className="signin-side-top"><Logo /></div>
+        <div className="signin-side-body">
+          <h2>Every Symbiz department, one place to work.</h2>
+          <ul>
+            {['Sales, Member Support and Leadership, each with its own team', 'The weekly L10, scorecard, rocks and issues, run together',
+              'The same sign-in as Rep Hub'].map(t => <li key={t}><Icon name="check" size={18} /><span>{t}</span></li>)}
+          </ul>
+        </div>
+        <div className="signin-side-foot">Secure sign-in · Managed by Prosynergy Bookkeeping</div>
+      </aside>
+      <div className="signin-main">
       <div className="signin-card">
-        <Logo />
+        <div className="signin-card-logo"><Logo /></div>
         {step === 'setup' ? (
           <form onSubmit={submitSetup}>
             <h1>{setupName ? `Welcome, ${setupName.split(' ')[0]}` : 'Choose your password'}</h1>
@@ -131,6 +144,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
             <p className="small"><button type="button" className="linkish" onClick={resend}>Send a new code</button> · <button type="button" className="linkish" onClick={() => { setStep('password'); setError(''); }}>Start again</button></p>
           </form>
         )}
+      </div>
       </div>
     </div>
   );

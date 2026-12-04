@@ -19,7 +19,7 @@ import { Directory } from './tools/Directory';
 import { RepHubFrame } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
 import { Access, AuditLog, LeadershipOverview } from './leadership/Leadership';
-import { ErrorBox, Icon, Loading } from './ui';
+import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
 
 export function App() {
@@ -36,7 +36,7 @@ export function App() {
   useEffect(() => { whenSignedOut(() => { setMe(null); setSignedIn(false); }); }, []);
   useEffect(() => { if (signedIn) loadMe(); }, [signedIn, loadMe]);
 
-  const signOut = () => { session.token = null; forgetLeads(); forgetTeam(); forgetRings(); forgetHandoffs(); forgetWsTeams(); setMe(null); setSignedIn(false); };
+  const signOut = () => { session.token = null; clearLoadCache(); forgetLeads(); forgetTeam(); forgetRings(); forgetHandoffs(); forgetWsTeams(); setMe(null); setSignedIn(false); };
 
   if (!signedIn) return <SignIn onSignedIn={() => setSignedIn(true)} />;
   if (error) return <div className="center"><ErrorBox error={error} retry={loadMe} /></div>;

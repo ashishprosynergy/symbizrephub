@@ -15,8 +15,12 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* Always keep the scrollbar's space, so short and long pages line up and nothing slides sideways */
+html { overflow-y: scroll; scrollbar-gutter: stable; }
+/* Netlify's "Powered by Netlify" badge: not part of this product */
+#nl-badge-frame, #nl-hud-frame { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
-h1, h2 { font-family: var(--serif); font-weight: 600; letter-spacing: -.01em; margin: 0; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -.01em; margin: 0; }
 h1 { font-size: 26px; line-height: 1.2; }
 h2 { font-size: 17px; }
 a { color: var(--primary); }
@@ -51,9 +55,32 @@ label.check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
 .tag { display: inline-block; background: var(--primary-soft); color: var(--primary); border-radius: 6px; padding: 1px 8px; font-size: 13px; white-space: nowrap; }
 
 /* ── sign-in ── */
-.signin { min-height: 100%; display: grid; place-items: center; padding: 24px;
-  background: radial-gradient(1200px 600px at 10% -10%, var(--primary-soft), transparent), var(--bg); }
-.signin-card { width: 100%; max-width: 400px; background: var(--surface); border-radius: 16px; padding: 32px; box-shadow: var(--shadow); }
+.signin { min-height: 100%; display: grid; grid-template-columns: minmax(380px, 44%) 1fr; background: var(--bg); }
+.signin-main { display: grid; place-items: center; padding: 40px 24px; }
+.signin-card { width: 100%; max-width: 410px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 34px;
+  box-shadow: 0 1px 2px rgba(30, 42, 32, .05), 0 12px 32px rgba(30, 42, 32, .08); }
+.signin-card-logo { display: none; }
+.signin-side { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; gap: 32px; padding: 44px 48px;
+  background: linear-gradient(160deg, #2E5132 0%, #203A24 62%, #18301C 100%); color: #EEF2E6; }
+.signin-rings { position: absolute; right: -140px; bottom: -140px; width: 520px; height: 520px; opacity: .16; pointer-events: none; }
+.signin-rings circle { fill: none; stroke: #D9B160; stroke-width: 1.2; }
+.signin-side-top, .signin-side-body, .signin-side-foot { position: relative; }
+.signin-side .logo-text { color: #fff; font-size: 24px; }
+.signin-side-body { max-width: 440px; }
+.signin-side h2 { font-size: 36px; line-height: 1.15; color: #fff; font-weight: 500; margin: 0 0 26px; }
+.signin-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.signin-side li { display: flex; gap: 12px; align-items: flex-start; font-size: 15.5px; line-height: 1.45; color: #DCE4D3; }
+.signin-side li .icon { color: #D9B160; margin-top: 1px; }
+.signin-side-foot { font-size: 12.5px; color: #AEBBA4; }
+@media (max-width: 860px) {
+  .signin { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .signin-side { padding: 22px; gap: 14px; }
+  .signin-side ul, .signin-side-foot { display: none; }
+  .signin-side h2 { font-size: 22px; margin: 0; }
+  .signin-rings { width: 300px; height: 300px; right: -90px; bottom: -120px; }
+  .signin-main { place-items: start center; padding: 24px 18px; }
+  .signin-card { padding: 24px; }
+}
 .signin-card h1 { margin: 22px 0 6px; }
 .signin-card p.muted { margin: 0 0 22px; }
 .signin-card .small { margin: 16px 0 0; }
@@ -82,7 +109,7 @@ label.check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
 .menu a, .menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 7px; text-decoration: none;
   color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; }
 .menu a:hover, .menu button:hover, .menu a.on { background: var(--primary-soft); }
-.menu a .pill { margin-left: auto; } .menu a .icon:last-child { margin-left: auto; color: var(--ink-faint); }
+.menu a .pill { margin-left: auto; } .menu a .icon:last-child:not(:first-child) { margin-left: auto; color: var(--ink-faint); }
 .menu-sep { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); padding: 10px 10px 4px; }
 .menu-empty { padding: 8px 10px; color: var(--ink-muted); font-size: 14px; }
 .menu-who { padding: 8px 10px 10px; border-bottom: 1px solid var(--line-soft); margin-bottom: 6px; display: grid; gap: 2px; }
@@ -393,3 +420,50 @@ ul.plain { margin: 0; padding-left: 20px; display: grid; gap: 3px; }
 .sc-cell.auto:not(.miss) { background: var(--surface-2); }
 .sc-avg { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 .sc-avg.hit { color: var(--primary); } .sc-avg.miss { color: var(--rust); }
+
+/* loading: nothing for a moment, then a quiet spinner */
+.loading { min-height: 44px; }
+.loading.shown { animation: fade-in .2s ease-out; }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* Calendar: a month grid like Rep Hub's */
+.cal-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-muted);
+  border-radius: 999px; padding: 5px 12px; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.chip:hover { border-color: var(--ink-faint); color: var(--ink); }
+.chip.on { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+.dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; background: var(--ink-faint); }
+.cal-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.cal-title { font-size: 21px; min-width: 190px; text-align: center; }
+.icon-btn { width: 32px; justify-content: center; padding-left: 0; padding-right: 0; font-size: 17px; line-height: 1; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 16px; }
+.cal-wd { text-align: center; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); padding: 2px 0 4px; }
+.cal-cell { min-height: 104px; display: flex; flex-direction: column; gap: 3px; align-items: stretch; text-align: left; padding: 6px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); cursor: pointer; font: inherit; color: inherit; min-width: 0; transition: border-color .12s; }
+.cal-cell:hover { border-color: var(--ink-faint); }
+.cal-cell.out { background: transparent; border-color: var(--line-soft); }
+.cal-cell.out .cal-n { color: var(--ink-faint); }
+.cal-cell.picked { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.cal-n { align-self: flex-end; font-family: var(--serif); font-size: 15px; font-weight: 500; line-height: 1; min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; }
+.cal-cell.today .cal-n { background: var(--primary); color: var(--primary-ink); }
+.cal-ev { display: block; font-size: 11.5px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 4px; padding: 1px 5px;
+  background: var(--line-soft); color: var(--ink); border-left: 3px solid var(--ink-faint); }
+.cal-ev b { font-weight: 600; font-size: 10.5px; }
+.cal-more { font-size: 11.5px; color: var(--ink-muted); padding-left: 4px; }
+.cal-daycard { margin-top: 0; }
+/* one colour per kind, the same in the chips, the grid and the day list */
+.k-event { --k: var(--rust); --k-soft: var(--rust-soft); }
+.k-summit { --k: var(--accent); --k-soft: var(--accent-soft); }
+.k-meeting { --k: var(--info); --k-soft: var(--info-soft); }
+.k-l10 { --k: var(--primary); --k-soft: var(--primary-soft); }
+.k-follow { --k: #6B4E9B; --k-soft: #ECE5F5; }
+.k-call { --k: var(--ink-muted); --k-soft: var(--line-soft); }
+.dot[class*="k-"] { background: var(--k); }
+.cal-ev[class*="k-"] { background: var(--k-soft); border-left-color: var(--k); }
+.cal-kind[class*="k-"] { background: var(--k-soft); color: var(--k); font-weight: 600; }
+@media (max-width: 760px) {
+  .cal-cell { min-height: 64px; padding: 4px; } .cal-ev { font-size: 0; padding: 0; height: 6px; border-left-width: 0; background: var(--k, var(--ink-faint)); }
+  .cal-ev b { display: none; } .cal-title { min-width: 0; font-size: 18px; }
+}
+.signin-side .logo svg rect { fill: rgba(255, 255, 255, .14); }
+.signin-side .logo svg path { stroke: #D9B160; }

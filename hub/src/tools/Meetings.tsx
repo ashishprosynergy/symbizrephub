@@ -1,5 +1,6 @@
 /* Meetings and the workspace calendar */
 import { useMemo, useState } from 'react';
+import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
 import { api, type Meeting, type SalesEvent } from '../api';
 import { Card, ErrorBox, Icon, Loading, useLoad } from '../ui';
 import { addDaysIso, dayLabel, nameOf, possessive, timeOf, todayIso, useWsTeam } from './common';
@@ -84,43 +85,26 @@ export function Meetings({ ws, wsName }: { ws: string; wsName: string }) {
 }
 
 /** A workspace's calendar: its meetings and Symbiz events, day by day */
+const WS_KINDS: CalKind[] = [{ key: 'meeting', label: 'Meetings' }, { key: 'l10', label: 'L10' }, { key: 'event', label: 'Events' }, { key: 'summit', label: 'Summits' }];
 export function WsCalendar({ ws, wsName }: { ws: string; wsName: string }) {
-  const [past, setPast] = useState(false);
   const today = todayIso();
-  const from = past ? addDaysIso(today, -60) : today, to = past ? addDaysIso(today, -1) : addDaysIso(today, 90);
-  const meetings = useLoad(() => api<{ meetings: Meeting[] }>(`/hub/ws/${ws}/meetings?from=${from}&to=${to}`), [ws, from, to]);
+  const meetings = useLoad(() => api<{ meetings: Meeting[] }>(`/hub/ws/${ws}/meetings?from=${addDaysIso(today, -180)}&to=${addDaysIso(today, 365)}`), [ws]);
   const events = useLoad(() => api<{ events: SalesEvent[] }>(`/hub/ws/${ws}/events`), [ws]);
-  const items = useMemo(() => {
-    const out: { date: string; time: string; kind: string; label: string; text: string; sub: string; link?: string }[] = [];
+  const entries = useMemo(() => {
+    const out: CalEntry[] = [];
     for (const m of meetings.data?.meetings || []) out.push({ date: new Date(m.startsAt).toLocaleDateString('en-CA'), time: timeOf(m.startsAt),
-      kind: 'meeting', label: m.kind === 'l10' ? 'L10' : 'Meeting', text: m.title, sub: `${m.minutes} min`, link: m.link });
-    for (const e of events.data?.events || []) out.push({ date: e.date, time: e.time, kind: /summit/i.test(e.type) ? 'summit' : 'event',
-      label: /summit/i.test(e.type) ? 'Summit' : 'Event', text: e.title,
+      kind: m.kind === 'l10' ? 'l10' : 'meeting', text: m.title, sub: `${m.minutes} min`, link: m.link });
+    for (const e of events.data?.events || []) out.push({ date: e.date, time: e.time, kind: /summit/i.test(e.type) ? 'summit' : 'event', text: e.title,
       sub: [e.format === 'Virtual' ? 'Virtual' : [e.city, e.state].filter(Boolean).join(', '), e.registered != null ? `${e.registered} registered` : ''].filter(Boolean).join(' · ') });
-    return out.filter(i => i.date >= from && i.date <= to);
-  }, [meetings.data, events.data, from, to]);
-  const days = [...new Set(items.map(i => i.date))].sort((a, b) => past ? b.localeCompare(a) : a.localeCompare(b));
+    return out;
+  }, [meetings.data, events.data]);
   return (
     <div className="page">
       <div className="page-head">
         <div><h1>Calendar</h1><p className="muted">{possessive(wsName)} meetings and Symbiz events.</p></div>
-        <span className="seg"><button className={!past ? 'on' : ''} onClick={() => setPast(false)}>Next 90 days</button>
-          <button className={past ? 'on' : ''} onClick={() => setPast(true)}>Last 60 days</button></span>
       </div>
       {(meetings.error || events.error) && <ErrorBox error={meetings.error || events.error} />}
-      <Card>
-        {!meetings.data || !events.data ? <Loading /> : !days.length ? <p className="muted">Nothing {past ? 'in the last 60 days' : 'coming up'}.</p> : days.map(d => (
-          <div className="cal-day" key={d}>
-            <div className={`cal-date${d === today ? ' today' : ''}`}>{new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-              <small>{d === today ? 'Today' : new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long' })}</small></div>
-            <div className="cal-items">{items.filter(i => i.date === d).map((i, n) => (
-              <div className="cal-item" key={n}><span className={`cal-kind ${i.kind}`}>{i.label}</span>
-                <div><strong>{i.text}</strong>{i.time && <span className="muted"> · {i.time}</span>}{i.sub && <div className="tiny muted">{i.sub}</div>}</div>
-                {i.link && !past && <a className="btn small" href={i.link} target="_blank" rel="noreferrer" style={{ marginLeft: 'auto' }}>Join</a>}</div>
-            ))}</div>
-          </div>
-        ))}
-      </Card>
+      <MonthCalendar entries={entries} kinds={WS_KINDS} loading={!meetings.data || !events.data} />
     </div>
   );
 }
