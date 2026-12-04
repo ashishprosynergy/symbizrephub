@@ -478,6 +478,31 @@ CREATE TABLE IF NOT EXISTS memberships (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (workspace_id, user_id)
 );
+/* Sales workspace: the states each person covers (two-letter codes, comma
+   separated), and the calls logged from the hub. The call itself is in Zoho,
+   this keeps who made it. No semicolons in these comments: the schema is run
+   statement by statement, split on them. */
+CREATE TABLE IF NOT EXISTS sales_areas (
+  user_id    TEXT PRIMARY KEY,
+  org_id     TEXT NOT NULL,
+  states     TEXT NOT NULL DEFAULT '',
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS sales_calls (
+  id         SERIAL PRIMARY KEY,
+  org_id     TEXT NOT NULL,
+  lead_id    TEXT NOT NULL,
+  lead_name  TEXT,
+  user_id    TEXT NOT NULL,
+  zoho_id    TEXT,
+  result     TEXT,
+  notes      TEXT,
+  called_at  TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sales_calls_user ON sales_calls (user_id, called_at);
+CREATE INDEX IF NOT EXISTS idx_sales_calls_lead ON sales_calls (lead_id, called_at);
 CREATE INDEX IF NOT EXISTS idx_token_user ON login_tokens (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_pending_status ON pending_writes (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_time_user ON time_entries (user_id, entry_date);
@@ -528,6 +553,7 @@ const q = {
   allOffice:   ()    => query("SELECT * FROM users WHERE role IN ('staff','admin') AND active = TRUE"),
   // Active accounts only. A deactivated one must disappear from the list and
   // free its Zoho contact so the person can be re-added.
+  isHubOnly:   id    => one("SELECT 1 AS x FROM memberships WHERE workspace_id = 'symbiz:member-support' AND user_id = $1 AND role = 'none'", [id]),
   allUsers:    ()    => query('SELECT id,email,name,role,region,active,phone,zoho_owner_id,last_login_at,digest_email FROM users WHERE active = TRUE ORDER BY role, name'),
   everyUser:   ()    => query('SELECT id,email,name,role,region,active,phone,zoho_owner_id FROM users ORDER BY role, name'),
   hardDelete:  id    => query('DELETE FROM users WHERE id = $1', [id]),

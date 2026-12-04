@@ -120,7 +120,7 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
           <dt>Member</dt><dd>Their own work in the workspace.</dd>
           <dt>Viewer</dt><dd>Can look but not change anything.</dd>
         </dl>
-        <p className="tiny muted">While Sales is a read-only preview, every role sees the same pages.</p>
+        <p className="tiny muted">In Sales, viewers can look but cannot log calls; managers and admins also set everyone's areas.</p>
       </Card>
     </div>
   );

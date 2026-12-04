@@ -26,7 +26,12 @@ function publicUser(u) {
 /** The person as the app sees them: who they are plus what they may do. */
 async function withAccess(u) {
   const access = require('./access');
-  return { ...publicUser(u), owner: await access.isOwner(u), perms: await access.permsFor(u) };
+  // An account made from a Symbiz Hub workspace (not in Member Support): Rep Hub
+  // sends it to the hub. Only reps with no Zoho contact can be one, so the
+  // lookup is skipped for everyone else.
+  const hubOnly = u.role === 'rep' && !u.zoho_owner_id
+    ? !!(await q.isHubOnly(u.id).catch(() => null)) : false;
+  return { ...publicUser(u), owner: await access.isOwner(u), perms: await access.permsFor(u), hubOnly };
 }
 
 /* ── Wrong passwords: after this many in a quarter of an hour, stop trying ── */

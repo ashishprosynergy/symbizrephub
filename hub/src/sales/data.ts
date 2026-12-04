@@ -50,3 +50,34 @@ export function download(name: string, text: string) {
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+/* The team and each person's area: loaded once, shared */
+import type { SalesTeam } from '../api';
+let teamCache: SalesTeam | null = null;
+let teamFlight: Promise<SalesTeam> | null = null;
+const teamListeners = new Set<() => void>();
+export function loadTeam(fresh = false) {
+  if (teamFlight && !fresh) return teamFlight;
+  teamFlight = api<SalesTeam>('/hub/sales/team').then(t => { teamCache = t; teamListeners.forEach(l => l()); return t; })
+    .finally(() => { teamFlight = null; });
+  return teamFlight;
+}
+export function useTeam() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const on = () => tick(t => t + 1);
+    teamListeners.add(on);
+    if (!teamCache) loadTeam().catch(() => {});
+    return () => { teamListeners.delete(on); };
+  }, []);
+  return teamCache;
+}
+export function forgetTeam() { teamCache = null; }
+
+/** Who a lead belongs to: the people whose area has its state */
+export function areaFilter(team: SalesTeam | null, who: string) {
+  if (!team || who === 'all') return () => true;
+  const states = who === 'mine' ? team.myStates : (team.people.find(p => p.userId === who)?.states || []);
+  if (who !== 'mine' && who !== 'all' && !states.length) return () => false;
+  return (l: { state: string }) => !states.length || states.includes(l.state);
+}

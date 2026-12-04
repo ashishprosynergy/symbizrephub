@@ -7,7 +7,8 @@ import { People } from './People';
 import { SalesDashboard } from './sales/Dashboard';
 import { Leads } from './sales/Leads';
 import { LeadMap } from './sales/LeadMap';
-import { forgetLeads } from './sales/data';
+import { Team } from './sales/Team';
+import { forgetLeads, forgetTeam } from './sales/data';
 import { ErrorBox, Icon, Loading } from './ui';
 import { linkProps, usePath } from './router';
 
@@ -25,7 +26,7 @@ export function App() {
   useEffect(() => { whenSignedOut(() => { setMe(null); setSignedIn(false); }); }, []);
   useEffect(() => { if (signedIn) loadMe(); }, [signedIn, loadMe]);
 
-  const signOut = () => { session.token = null; forgetLeads(); setMe(null); setSignedIn(false); };
+  const signOut = () => { session.token = null; forgetLeads(); forgetTeam(); setMe(null); setSignedIn(false); };
 
   if (!signedIn) return <SignIn onSignedIn={() => setSignedIn(true)} />;
   if (error) return <div className="center"><ErrorBox error={error} retry={loadMe} /></div>;
@@ -38,6 +39,7 @@ export function App() {
     { path: '/sales', label: 'Dashboard', icon: 'chart' },
     { path: '/sales/leads', label: 'Leads', icon: 'list' },
     { path: '/sales/map', label: 'Lead map', icon: 'map' },
+    { path: '/sales/team', label: 'Team & areas', icon: 'grid' },
     ...(ws.canManage ? [{ path: '/sales/people', label: 'People', icon: 'people' }] : []),
   ] : [];
 
@@ -47,7 +49,7 @@ export function App() {
   else if (!ws.role) page = <NoAccess name={ws.name} planned={ws.status === 'planned'} />;
   else if (path === `/${ws.key}/people`) page = ws.role === 'admin' ? <People wsKey={ws.key} meId={me.user.id} /> : <NoAccess name={ws.name} people />;
   else if (ws.key === 'sales') {
-    page = path === '/sales' ? <SalesDashboard /> : path === '/sales/leads' ? <Leads /> : path === '/sales/map' ? <LeadMap /> : <NotFound />;
+    page = path === '/sales' ? <SalesDashboard /> : path === '/sales/leads' ? <Leads /> : path === '/sales/map' ? <LeadMap /> : path === '/sales/team' ? <Team /> : <NotFound />;
   } else page = <NotFound />;
 
   return <Shell me={me} current={ws} nav={nav} path={path} onSignOut={signOut}>{page}</Shell>;

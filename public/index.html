@@ -12960,6 +12960,8 @@ function vChecks() {
  * Office and director accounts keep their own login id — they see everything.
  */
 function signInAs(user, { keepView } = {}){
+  // Accounts made from a Symbiz Hub workspace (Sales…) are not in Rep Hub
+  if(user.hubOnly){ location.replace('/hub/'); return; }
   const isRep = user.role === 'rep';
   const id = isRep ? (user.zoho_owner_id || user.id) : user.id;
   const entry = { id, name: user.name, email: user.email, role: user.role, region: user.region || '',

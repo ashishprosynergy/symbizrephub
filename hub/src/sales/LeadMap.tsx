@@ -3,8 +3,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { Lead } from '../api';
 import { ErrorBox, Icon, Loading } from '../ui';
-import { useLeads } from './data';
-import { LeadPanel } from './Leads';
+import { areaFilter, useLeads, useTeam } from './data';
+import { AreaSelect, defaultArea, LeadPanel } from './Leads';
 
 /** Every open lead with a placed address, one pin each. */
 export function LeadMap() {
@@ -12,6 +12,9 @@ export function LeadMap() {
   const [status, setStatus] = useState('');
   const [state, setState] = useState('');
   const [open, setOpen] = useState<Lead | null>(null);
+  const team = useTeam();
+  const [area, setArea] = useState<string | null>(null);
+  const who = area ?? defaultArea(team);
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
@@ -19,8 +22,8 @@ export function LeadMap() {
   const leads = data?.leads || [];
   const statuses = useMemo(() => [...new Set(leads.map(l => l.status).filter(Boolean))].sort(), [leads]);
   const states = useMemo(() => [...new Set(leads.map(l => l.state).filter(Boolean))].sort(), [leads]);
-  const shown = useMemo(() => leads.filter(l => l.lat != null && l.lng != null &&
-    (!status || l.status === status) && (!state || l.state === state)), [leads, status, state]);
+  const shown = useMemo(() => { const inArea = areaFilter(team, who); return leads.filter(l => l.lat != null && l.lng != null && inArea(l) &&
+    (!status || l.status === status) && (!state || l.state === state)); }, [leads, status, state, team, who]);
 
   useEffect(() => {
     if (!el.current || map.current) return;
@@ -58,6 +61,7 @@ export function LeadMap() {
         <button className="btn" onClick={reload} disabled={busy}><Icon name="refresh" size={16} /> Refresh</button>
       </div>
       <div className="filters">
+        <AreaSelect team={team} value={who} onChange={setArea} />
         <select value={status} onChange={e => setStatus(e.target.value)} aria-label="Status">
           <option value="">Every status</option>{statuses.map(s => <option key={s}>{s}</option>)}
         </select>
@@ -70,7 +74,7 @@ export function LeadMap() {
         <div ref={el} className="map" />
         {!data && <div className="map-over"><Loading label="Reading leads from Zoho…" /></div>}
       </div>
-      {open && <LeadPanel lead={open} onClose={() => setOpen(null)} />}
+      {open && <LeadPanel lead={open} statuses={statuses} onClose={() => setOpen(null)} onLogged={reload} />}
     </div>
   );
 }

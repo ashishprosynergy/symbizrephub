@@ -35,8 +35,8 @@ const ORG = { id: 'symbiz', name: 'Symbiz' };
 const CATALOGUE = [
   { key: 'member-support', name: 'Member Support', status: 'live', sort: 1, url: '/',
     blurb: 'Reps, Growth Rings, visits, members and hours. Today\'s Rep Hub.' },
-  { key: 'sales', name: 'Sales', status: 'preview', sort: 2, url: '/hub/sales',
-    blurb: 'Leads, the lead map and the weekly numbers. Read-only while it is tried out.' },
+  { key: 'sales', name: 'Sales', status: 'live', sort: 2, url: '/hub/sales',
+    blurb: 'Leads, the lead map, logging calls to Zoho, areas and the weekly numbers.' },
   { key: 'leadership', name: 'Leadership', status: 'planned', sort: 3, url: null,
     blurb: 'The weekly L10 meeting, rocks, scorecard and issues. Planned for January.' },
   { key: 'operations', name: 'Operations', status: 'planned', sort: 4, url: null,
@@ -142,7 +142,7 @@ async function sendInvite({ name, email, link, by, workspace, userId }) {
   } catch (e) { console.error('[hub invite]', e.message); return false; }
 }
 
-function mount(r, { wrap, kickBackground, netlifySite, siteUrl }) {
+function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
   async function setupLink(req, userId) {
     const token = crypto.randomBytes(32).toString('hex');
     await q.addLoginToken(token, userId, new Date(Date.now() + 7 * 86400000).toISOString(), req.ip, 'setpassword');
@@ -282,7 +282,7 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl }) {
     res.json({ ok: true, emailed: sent, link: sent ? undefined : link });
   }));
 
-  require('./sales').mount(r, { guard: requireWorkspace('sales'), wrap, kickBackground, netlifySite });
+  require('./sales').mount(r, { need: min => requireWorkspace('sales', min), wrap, kickBackground, netlifySite, recordOwner });
 }
 
 async function otherAdmins(key, userId) {

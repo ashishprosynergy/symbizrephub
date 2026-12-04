@@ -63,7 +63,7 @@ export interface LeadsResponse {
 }
 export interface SalesSummary {
   members: { active: number; joinedYear: number; joinedQuarter: number; year: string; quarter: string };
-  calls: { thisWeek: number | null; quota: number; weekStart: string };
+  calls: { thisWeek: number | null; mine: number; quota: number; weekStart: string };
   events: { id: string; title: string; type: string; date: string; time: string; city: string; state: string; format: string; registrationCount: number | null }[];
   at: string;
 }
@@ -72,3 +72,10 @@ export interface PeopleResponse {
   workspace: { key: string; name: string; editable: boolean };
   members: Person[]; candidates: Person[]; roles: { key: Role; label: string }[];
 }
+export interface SalesPerson { userId: string; name: string; email: string; role: Role | 'owner'; states: string[] }
+export interface SalesTeam {
+  people: SalesPerson[]; myStates: string[]; myRole: Role;
+  settings: { quota: number; weeklyEmail: boolean; mailOn: boolean };
+  callResults: string[];
+}
+export interface LoggedCall { id: number; result: string; notes: string; at: string; by: string; inZoho: boolean }

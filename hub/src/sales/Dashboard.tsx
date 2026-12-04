@@ -10,7 +10,8 @@ export function SalesDashboard() {
   const wk = weekStart();
   const newThisWeek = l ? l.leads.filter(x => x.created && new Date(x.created) >= wk).length : null;
   const s = sum.data;
-  const calls = s?.calls.thisWeek;
+  const calls = s?.calls.mine;
+  const teamCalls = s?.calls.thisWeek;
 
   const refresh = () => { sum.reload(); leads.reload(); };
   return (
@@ -18,7 +19,7 @@ export function SalesDashboard() {
       <div className="page-head">
         <div>
           <h1>Sales</h1>
-          <p className="muted">Live from Zoho CRM. Read-only while the Sales workspace is a preview.</p>
+          <p className="muted">Live from Zoho CRM. Calls you log here are saved in Zoho.</p>
         </div>
         <button className="btn" onClick={refresh} disabled={sum.busy || leads.busy}><Icon name="refresh" size={16} /> Refresh</button>
       </div>
@@ -27,8 +28,8 @@ export function SalesDashboard() {
 
       <div className="stats">
         <Stat label="Open leads" value={l ? l.total.toLocaleString() : '…'} hint={l ? `${newThisWeek} new this week` : ''} />
-        <Stat label="Calls this week" value={s ? (calls == null ? '–' : `${calls} / ${s.calls.quota}`) : '…'}
-          hint={s ? (calls == null ? 'Calls could not be read from Zoho' : `Quota ${s.calls.quota} a week, from Monday`) : ''}
+        <Stat label="Your calls this week" value={s ? `${calls} / ${s.calls.quota}` : '…'}
+          hint={s ? (teamCalls == null ? `Quota ${s.calls.quota} a week, from Monday` : `${teamCalls} by everyone, in Zoho`) : ''}
           tone={s && calls != null && calls < s.calls.quota ? 'warn' : undefined} />
         <Stat label="Active members" value={s ? s.members.active.toLocaleString() : '…'} />
         <Stat label={`Joined in ${s?.members.quarter || 'this quarter'}`} value={s ? s.members.joinedQuarter.toLocaleString() : '…'}

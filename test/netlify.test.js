@@ -3033,6 +3033,72 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
     assert.equal((await invoke('PUT', '/hub/workspaces/sales/people/off1', { token: office, body: { role: 'member' } })).statusCode, 400);
   });
 
+  test('a Sales-only account is flagged, so Rep Hub sends it to the hub', async () => {
+    const user = await db.q.userByEmail('new.rep@example.test');
+    const me = J(await invoke('GET', '/auth/me', { token: tok(user.id, 'rep') }));
+    assert.equal(me.user.hubOnly, true);
+    assert.equal(J(await invoke('GET', '/auth/me', { token: rep })).user.hubOnly, false, 'a real rep stays in Rep Hub');
+    assert.match(require('fs').readFileSync(`${__dirname}/../public/index.html`, 'utf8'), /if\(user\.hubOnly\)\{ location\.replace\('\/hub\/'\)/);
+  });
+
+  test('areas: managers and admins set them; members cannot', async () => {
+    const user = await db.q.userByEmail('new.rep@example.test');
+    const newRep = tok(user.id, 'rep');
+    assert.equal((await invoke('PUT', `/hub/sales/areas/${user.id}`, { token: newRep, body: { states: 'PA' } })).statusCode, 403);
+    const set = await invoke('PUT', `/hub/sales/areas/${user.id}`, { token: office, body: { states: 'pennsylvania, oh' } });
+    assert.equal(set.statusCode, 200, set.body);
+    assert.deepEqual(J(set).states, ['PA', 'OH'], 'full names and lower case become codes');
+    assert.equal((await invoke('PUT', `/hub/sales/areas/${user.id}`, { token: office, body: { states: 'Narnia' } })).statusCode, 400);
+    const t = J(await invoke('GET', '/hub/sales/team', { token: newRep }));
+    assert.deepEqual(t.myStates, ['PA', 'OH']);
+    assert.equal(t.myRole, 'member');
+    assert.ok(t.people.some(p => p.userId === 'off1'));
+    assert.equal(t.settings.weeklyEmail, false, 'the Monday email starts switched off');
+  });
+
+  test('logging a call puts it in Zoho on the lead, updates the lead, and counts for the person', async () => {
+    const user = await db.q.userByEmail('new.rep@example.test');
+    const newRep = tok(user.id, 'rep');
+    const before = (store.Calls || []).length;
+    const res = await invoke('POST', '/hub/sales/leads/LD1/calls', { token: newRep, body: {
+      result: 'Interested', notes: 'Wants the next info meeting', minutes: 12, followUp: '2026-12-15', status: 'Continuing' } });
+    assert.equal(res.statusCode, 201, res.body);
+    const call = store.Calls[before];
+    assert.equal(call.What_Id.id, 'LD1'); assert.equal(call.$se_module, 'Leads');
+    assert.equal(call.Call_Type, 'Outbound'); assert.equal(call.Call_Result, 'Interested'); assert.equal(call.Call_Duration, '12:00');
+    assert.match(call.Description, /Wants the next info meeting[\s\S]*Logged in Symbiz Hub by/);
+    assert.match(call.Call_Start_Time, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/);
+    const lead = store.Leads.find(l => l.id === 'LD1');
+    assert.equal(lead.Lead_Status, 'Continuing'); assert.equal(lead.Lead_Follow_Up_Date, '2026-12-15');
+
+    const calls = J(await invoke('GET', '/hub/sales/leads/LD1/calls', { token: rep }));
+    assert.equal(calls.length, 1); assert.equal(calls[0].by, 'New Sales Rep'); assert.equal(calls[0].inZoho, true);
+    assert.equal(J(await invoke('GET', '/hub/sales/summary', { token: newRep })).calls.mine, 1);
+
+    // Viewers look but do not log; a status nobody uses and a bad result are refused
+    assert.equal((await invoke('POST', '/hub/sales/leads/LD1/calls', { token: rep, body: { result: 'Interested' } })).statusCode, 403);
+    assert.equal((await invoke('POST', '/hub/sales/leads/LD1/calls', { token: newRep, body: { result: 'Great' } })).statusCode, 400);
+    assert.equal((await invoke('POST', '/hub/sales/leads/LD1/calls', { token: newRep, body: { result: 'Interested', status: 'Made Up' } })).statusCode, 400);
+    assert.equal((await invoke('POST', '/hub/sales/leads/NOPE9/calls', { token: newRep, body: { result: 'Interested' } })).statusCode, 404);
+  });
+
+  test('settings are for Sales admins; the Monday email goes to members once switched on', async () => {
+    const user = await db.q.userByEmail('new.rep@example.test');
+    assert.equal((await invoke('PUT', '/hub/sales/settings', { token: tok(user.id, 'rep'), body: { quota: 9 } })).statusCode, 403);
+    assert.equal((await invoke('PUT', '/hub/sales/settings', { token: office, body: { quota: 999 } })).statusCode, 400);
+    const sales = require('../src/hub/sales');
+    assert.deepEqual(await sales.runSalesWeekly({ dryRun: true }), { skipped: 'switched off' });
+    assert.equal((await invoke('PUT', '/hub/sales/settings', { token: office, body: { quota: 8, weeklyEmail: true } })).statusCode, 200);
+    const out = await sales.runSalesWeekly({ dryRun: true });
+    const ids = out.sent.map(s => s.to);
+    assert.ok(ids.includes(user.id) && ids.includes('off1'));
+    assert.ok(!ids.includes('rep1'), 'viewers are not sent it');
+    assert.ok(!ids.includes('adm1'), 'nor the owner, unless added');
+    assert.equal(J(await invoke('GET', '/hub/sales/team', { token: office })).settings.quota, 8);
+    await invoke('PUT', '/hub/sales/settings', { token: office, body: { quota: 5, weeklyEmail: false } });
+    assert.ok(require('fs').readFileSync(`${__dirname}/../netlify.toml`, 'utf8').includes('[functions."sales-weekly"]'));
+  });
+
   test('the hub has its own page fallback, declared before Rep Hub\'s', () => {
     const toml = require('fs').readFileSync(`${__dirname}/../netlify.toml`, 'utf8');
     assert.ok(toml.indexOf('from = "/hub/*"') > 0 && toml.indexOf('from = "/hub/*"') < toml.indexOf('from = "/*"'));

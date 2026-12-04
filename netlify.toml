@@ -49,6 +49,10 @@
 [functions."overdue-nudge"]
   schedule = "0 12 * * 3"
 
+# Symbiz Hub, Sales: each person's week (only once a Sales admin switches it on)
+[functions."sales-weekly"]
+  schedule = "30 12 * * 1"
+
 [functions."office-summary"]
   schedule = "0 11 1 * *"
 
