@@ -2,7 +2,7 @@
    features as the Rep Hub"), each made to fit Sales' work:
    Rep manager, Approvals, Calendar, Summits, Members, Rings, Visits, Coverage. */
 import { useMemo, useState } from 'react';
-import { api, type Lead, type SalesCall, type SalesEvent } from '../api';
+import { api, type Lead, type Meeting, type SalesCall, type SalesEvent } from '../api';
 import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
 import { go } from '../router';
 import { areaFilter, download, toCsv, useLeads, useRings, useTeam, weekStart } from './data';
@@ -129,12 +129,13 @@ export function Approvals() {
 }
 
 /* ── Calendar: events, your follow-ups, calls ── */
-type CalItem = { date: string; time?: string; kind: 'event' | 'summit' | 'follow' | 'call'; text: string; sub?: string; lead?: Lead };
+type CalItem = { date: string; time?: string; kind: 'event' | 'summit' | 'follow' | 'call' | 'meeting'; text: string; sub?: string; lead?: Lead; link?: string };
 export function Calendar() {
   const team = useTeam();
   const leads = useLeads();
   const events = useLoad(() => api<{ events: SalesEvent[] }>('/hub/sales/events'));
   const calls = useLoad(() => api<{ calls: SalesCall[] }>('/hub/sales/calls?days=60'));
+  const meetings = useLoad(() => api<{ meetings: Meeting[] }>(`/hub/ws/sales/meetings?from=${addDaysIso(todayIso(), -60)}&to=${addDaysIso(todayIso(), 90)}`));
   const [past, setPast] = useState(false);
   const [open, setOpen] = useState<Lead | null>(null);
   const today = todayIso();
@@ -147,16 +148,18 @@ export function Calendar() {
       const mine = areaFilter(team, 'mine');
       for (const l of (leads.data?.leads || []).filter(mine)) if (l.followUp) out.push({ date: l.followUp, kind: 'follow', text: `Follow up: ${l.name}`, sub: where(l.city, l.state), lead: l });
     }
+    for (const m of meetings.data?.meetings || []) out.push({ date: new Date(m.startsAt).toLocaleDateString('en-CA'),
+      time: new Date(m.startsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), kind: 'meeting', text: m.title, sub: `${m.minutes} min`, link: m.link });
     for (const c of calls.data?.calls || []) if (!team || c.userId === team.myId) out.push({ date: new Date(c.at).toLocaleDateString('en-CA'), kind: 'call', text: `Call: ${c.lead}`, sub: c.result });
     return out.filter(i => i.date >= from && i.date <= to);
-  }, [events.data, leads.data, calls.data, team, from, to]);
+  }, [events.data, leads.data, calls.data, meetings.data, team, from, to]);
   const days = [...new Set(items.map(i => i.date))].sort((a, b) => past ? b.localeCompare(a) : a.localeCompare(b));
   const overdue = !past && team ? (leads.data?.leads || []).filter(areaFilter(team, 'mine')).filter(l => l.followUp && l.followUp < today).length : 0;
-  const LABEL = { event: 'Event', summit: 'Summit', follow: 'Follow-up', call: 'Call' };
+  const LABEL = { event: 'Event', summit: 'Summit', follow: 'Follow-up', call: 'Call', meeting: 'Meeting' };
   const busy = !events.data || !leads.data || !calls.data;
   return (
     <div className="page">
-      <Head title="Calendar" sub="Symbiz events and summits, your lead follow-ups and the calls you logged."
+      <Head title="Calendar" sub="Symbiz events and summits, Sales meetings, your lead follow-ups and the calls you logged."
         onRefresh={() => { events.reload(); calls.reload(); leads.reload(); }} busy={events.busy || calls.busy}
         extra={<span className="seg" style={{ marginRight: 8 }}><button className={!past ? 'on' : ''} onClick={() => setPast(false)}>Next 90 days</button>
           <button className={past ? 'on' : ''} onClick={() => setPast(true)}>Last 60 days</button></span>} />
@@ -173,6 +176,7 @@ export function Calendar() {
                   <span className={`cal-kind ${i.kind}`}>{LABEL[i.kind]}</span>
                   <div>{i.lead ? <button className="linkish" onClick={() => setOpen(i.lead!)}>{i.text}</button> : <strong>{i.text}</strong>}
                     {i.time && <span className="muted"> · {i.time}</span>}{i.sub && <div className="tiny muted">{i.sub}</div>}</div>
+                  {i.link && !past && <a className="btn small" href={i.link} target="_blank" rel="noreferrer" style={{ marginLeft: 'auto' }}>Join</a>}
                 </div>
               ))}
             </div>

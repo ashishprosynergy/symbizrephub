@@ -535,6 +535,85 @@ CREATE TABLE IF NOT EXISTS sales_handoffs (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_handoffs_lead ON sales_handoffs (lead_id);
+-- Shared tools, one set per workspace. L10 items: rocks, to-dos, issues and headlines
+CREATE TABLE IF NOT EXISTS hub_items (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  ws          TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  notes       TEXT,
+  owner_id    TEXT,
+  due         DATE,
+  status      TEXT,
+  priority    INTEGER,
+  done_at     TIMESTAMPTZ,
+  created_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_items_ws ON hub_items (ws, kind);
+-- The scorecard: weekly measurables and their numbers
+CREATE TABLE IF NOT EXISTS hub_measures (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  ws          TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  owner_id    TEXT,
+  goal        NUMERIC,
+  dir         TEXT NOT NULL DEFAULT 'min',
+  sort        INTEGER NOT NULL DEFAULT 0,
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS hub_measure_values (
+  measure_id  INTEGER NOT NULL,
+  week        DATE NOT NULL,
+  value       NUMERIC,
+  by_user     TEXT,
+  PRIMARY KEY (measure_id, week)
+);
+-- Meetings, including L10 meetings with their start, end and ratings
+CREATE TABLE IF NOT EXISTS hub_meetings (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  ws          TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'meeting',
+  title       TEXT NOT NULL,
+  starts_at   TIMESTAMPTZ NOT NULL,
+  minutes     INTEGER NOT NULL DEFAULT 60,
+  link        TEXT,
+  notes       TEXT,
+  started_at  TIMESTAMPTZ,
+  ended_at    TIMESTAMPTZ,
+  ratings     TEXT,
+  created_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_meetings_ws ON hub_meetings (ws, starts_at);
+-- Team chat, kept with the workspace
+CREATE TABLE IF NOT EXISTS hub_chat (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  ws          TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  deleted     BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_chat_ws ON hub_chat (ws, id);
+-- The bell in the top bar
+CREATE TABLE IF NOT EXISTS hub_notifications (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  ws          TEXT,
+  text        TEXT NOT NULL,
+  link        TEXT,
+  read_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_notes_user ON hub_notifications (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_sales_calls_user ON sales_calls (user_id, called_at);
 CREATE INDEX IF NOT EXISTS idx_sales_calls_lead ON sales_calls (lead_id, called_at);
 CREATE INDEX IF NOT EXISTS idx_token_user ON login_tokens (user_id, created_at);

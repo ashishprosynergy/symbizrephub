@@ -12,6 +12,13 @@ import { Conversions } from './sales/Conversions';
 import { Handoffs, forgetHandoffs } from './sales/Handoffs';
 import { Approvals, Calendar, Coverage, Members, RepManager, Rings, Summits, Visits } from './sales/Tabs';
 import { forgetLeads, forgetRings, forgetTeam } from './sales/data';
+import { L10 } from './tools/L10';
+import { Meetings, WsCalendar } from './tools/Meetings';
+import { Chat } from './tools/Chat';
+import { Directory } from './tools/Directory';
+import { RepHubFrame } from './tools/RepHubFrame';
+import { forgetWsTeams } from './tools/common';
+import { Access, AuditLog, LeadershipOverview } from './leadership/Leadership';
 import { ErrorBox, Icon, Loading } from './ui';
 import { linkProps, usePath } from './router';
 
@@ -29,7 +36,7 @@ export function App() {
   useEffect(() => { whenSignedOut(() => { setMe(null); setSignedIn(false); }); }, []);
   useEffect(() => { if (signedIn) loadMe(); }, [signedIn, loadMe]);
 
-  const signOut = () => { session.token = null; forgetLeads(); forgetTeam(); forgetRings(); forgetHandoffs(); setMe(null); setSignedIn(false); };
+  const signOut = () => { session.token = null; forgetLeads(); forgetTeam(); forgetRings(); forgetHandoffs(); forgetWsTeams(); setMe(null); setSignedIn(false); };
 
   if (!signedIn) return <SignIn onSignedIn={() => setSignedIn(true)} />;
   if (error) return <div className="center"><ErrorBox error={error} retry={loadMe} /></div>;
@@ -38,6 +45,13 @@ export function App() {
   // Which workspace is this page in?
   const wsKey = path === '/' ? null : path.split('/')[1];
   const ws = wsKey ? me.workspaces.find(w => w.key === wsKey) || null : null;
+  // The shared tools, the same in every workspace but showing that workspace's team
+  const tools = (key: string): NavItem[] => [
+    { path: `/${key}/l10`, label: 'L10', icon: 'target', group: 'Team' },
+    { path: `/${key}/meetings`, label: 'Meetings', icon: 'video', group: 'Team' },
+    ...(key === 'sales' ? [] : [{ path: `/${key}/calendar`, label: 'Calendar', icon: 'calendar', group: 'Team' }]),
+    { path: `/${key}/chat`, label: 'Chat', icon: 'chat', group: 'Team' },
+  ];
   // Sales tabs, as Mel listed them on 1 Dec, grouped the same way
   const nav: NavItem[] = ws?.key === 'sales' && ws.role ? [
     { path: '/sales', label: 'Overview', icon: 'chart', group: 'Overview' },
@@ -53,17 +67,40 @@ export function App() {
     { path: '/sales/handoffs', label: 'Onboarding', icon: 'handoff', group: 'Records' },
     { path: '/sales/conversions', label: 'Reports', icon: 'trend', group: 'Reporting' },
     { path: '/sales/coverage', label: 'Coverage', icon: 'map', group: 'Reporting' },
+    ...tools('sales'),
     { path: '/sales/team', label: 'Team & areas', icon: 'grid', group: 'Setup' },
     ...(ws.canManage ? [{ path: '/sales/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
     { path: '/sales/settings', label: 'Settings', icon: 'gear', group: 'Setup' },
+  ] : ws?.key === 'member-support' && ws.role ? [
+    { path: '/member-support', label: 'Rep Hub', icon: 'home', group: 'Member Support' },
+    ...tools('member-support'),
+  ] : ws?.key === 'leadership' && ws.role ? [
+    { path: '/leadership', label: 'Overview', icon: 'chart', group: 'Leadership' },
+    ...tools('leadership'),
+    ...(ws.role === 'admin' ? [
+      { path: '/leadership/access', label: 'People & access', icon: 'shield', group: 'Setup' },
+      { path: '/leadership/audit', label: 'Audit log', icon: 'list', group: 'Setup' },
+    ] : []),
+    ...(ws.canManage ? [{ path: '/leadership/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
   ] : [];
 
   let page;
+  const tool = ws && ws.role ? path.slice(ws.key.length + 2) : '';
   if (path === '/') page = <Launcher me={me} />;
+  else if (path === '/directory') page = <Directory />;
   else if (!ws) page = <NotFound />;
   else if (!ws.role) page = <NoAccess name={ws.name} planned={ws.status === 'planned'} />;
   else if (path === `/${ws.key}/people`) page = ws.role === 'admin' ? <People wsKey={ws.key} meId={me.user.id} /> : <NoAccess name={ws.name} people />;
-  else if (ws.key === 'sales') {
+  else if (tool === 'l10') page = <L10 ws={ws.key} wsName={ws.name} />;
+  else if (tool === 'meetings') page = <Meetings ws={ws.key} wsName={ws.name} />;
+  else if (tool === 'chat') page = <Chat ws={ws.key} wsName={ws.name} />;
+  else if (tool === 'calendar' && ws.key !== 'sales') page = <WsCalendar ws={ws.key} wsName={ws.name} />;
+  else if (path === '/member-support') page = <RepHubFrame />;
+  else if (ws.key === 'leadership') {
+    page = path === '/leadership' ? <LeadershipOverview />
+      : path === '/leadership/access' && ws.role === 'admin' ? <Access />
+        : path === '/leadership/audit' && ws.role === 'admin' ? <AuditLog /> : <NotFound />;
+  } else if (ws.key === 'sales') {
     const SALES: Record<string, () => JSX.Element> = {
       '/sales': () => <SalesDashboard />, '/sales/reps': () => <RepManager />, '/sales/approvals': () => <Approvals />,
       '/sales/calendar': () => <Calendar />, '/sales/summits': () => <Summits />, '/sales/leads': () => <Leads />,

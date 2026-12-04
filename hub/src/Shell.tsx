@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Me, Workspace } from './api';
+import { api, type Me, type Note, type Workspace } from './api';
 import { Icon, Logo } from './ui';
-import { linkProps, workspaceLink } from './router';
+import { go, linkProps, workspaceLink } from './router';
 
 export interface NavItem { path: string; label: string; icon: string; group?: string }
 
@@ -15,6 +15,8 @@ export function Shell({ me, current, nav, path, onSignOut, children }:
         <a className="brand" {...linkProps('/')} aria-label="Symbiz Hub home"><Logo /></a>
         <Switcher me={me} current={current} />
         <span className="grow" />
+        <a className="top-link" {...linkProps('/directory')} title="Directory: everyone at Symbiz"><Icon name="people" /><span>Directory</span></a>
+        <Bell />
         <Account me={me} onSignOut={onSignOut} />
       </header>
       {nav.length > 0 && (
@@ -69,6 +71,40 @@ function Switcher({ me, current }: { me: Me; current: Workspace | null }) {
             </a>
           ))}
           {!mine.length && <div className="menu-empty">You are not in any workspace yet.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The bell: things given to you, mentions, meetings. Checked every minute. */
+function Bell() {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<{ unread: number; notifications: Note[] } | null>(null);
+  const ref = useOutside(open, () => setOpen(false));
+  const load = () => api<{ unread: number; notifications: Note[] }>('/hub/notifications').then(setData).catch(() => {});
+  useEffect(() => {
+    load();
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
+    return () => clearInterval(t);
+  }, []);
+  const read = async (ids?: number[]) => { await api('/hub/notifications/read', { method: 'POST', json: { ids } }).catch(() => {}); load(); };
+  const unread = data?.unread || 0;
+  return (
+    <div className="bell" ref={ref}>
+      <button className="bell-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(o => !o); if (!open) load(); }}
+        aria-label={unread ? `${unread} new notifications` : 'Notifications'} title="Notifications">
+        <Icon name="bell" />{unread > 0 && <span className="bell-count">{unread > 9 ? '9+' : unread}</span>}
+      </button>
+      {open && (
+        <div className="menu right bell-menu" role="menu">
+          <div className="menu-sep bell-head">Notifications{unread > 0 && <button className="linkish tiny" onClick={() => read()}>Mark all read</button>}</div>
+          {!data ? <div className="menu-empty">Loading…</div> : !data.notifications.length ? <div className="menu-empty">Nothing new.</div>
+            : data.notifications.map(n => (
+              <button key={n.id} role="menuitem" className={`bell-item${n.read ? '' : ' unread'}`} onClick={() => { setOpen(false); read([n.id]); if (n.link) go(n.link); }}>
+                <span>{n.text}</span><span className="tiny muted">{new Date(n.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+              </button>
+            ))}
         </div>
       )}
     </div>

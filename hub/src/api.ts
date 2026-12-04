@@ -109,3 +109,45 @@ export interface SalesEvent {
   format: string; status: string; rep: string; registered: number | null; attended: number | null; joinLink: string; onPortal: boolean;
 }
 export interface SalesCall { id: number; leadId: string; lead: string; userId: string; by: string; result: string; notes: string; at: string; inZoho: boolean }
+
+/* ── shared tools (every workspace) ── */
+export interface WsPerson { userId: string; name: string; role: Role; owner?: boolean }
+export interface WsTeam { people: WsPerson[]; myId: string; myRole: Role }
+export type ItemKind = 'rock' | 'todo' | 'issue' | 'headline';
+export interface Item {
+  id: number; kind: ItemKind; title: string; notes: string; ownerId: string | null; due: string | null;
+  status: 'on' | 'off' | 'done' | null; priority: number | null; done: boolean; doneAt: string | null;
+  createdBy: string | null; createdAt: string; updatedAt: string;
+}
+export interface Measure { id: number; name: string; ownerId: string | null; goal: number | null; dir: 'min' | 'max'; sort: number }
+export interface Meeting {
+  id: number; ws: string; kind: 'meeting' | 'l10'; title: string; startsAt: string; minutes: number; link: string; notes: string;
+  startedAt: string | null; endedAt: string | null; ratings: Record<string, number>; createdBy: string | null;
+}
+export interface L10Data {
+  weeks: string[]; thisWeek: string; items: Item[]; measures: Measure[];
+  values: { measureId: number; week: string; value: number | null }[];
+  meetings: Meeting[]; live: Meeting | null; canManage: boolean; canEdit: boolean;
+}
+export interface ChatMsg { id: number; userId: string; name: string; body: string; deleted: boolean; at: string }
+export interface Note { id: number; ws: string | null; text: string; link: string | null; read: boolean; at: string }
+export interface DirPerson {
+  userId: string; name: string; email: string; phone: string; region: string; title: string;
+  workspaces: { key: string; name: string; role: string }[];
+}
+
+/* ── Leadership ── */
+export interface Overview {
+  at: string;
+  sales: { openLeads: number; waiting: number; newThisMonth: number; callsThisWeek: number | null; quota: number; people: number | null;
+    joined: Conversions['months']; totals: Conversions['totals'] | null; error?: string };
+  support: { members: number; rings: number; ringsWithRoom: number; freeSeats: number; notInRing: number; error?: string };
+  handoffs: { open: number; new: number; placed: number };
+  l10: { key: string; name: string; rocks: number; rocksOn: number; rocksDone: number; todosOpen: number; todosLate: number; issuesOpen: number }[];
+}
+export interface AccessData {
+  workspaces: { key: string; name: string; editable: boolean }[];
+  people: { userId: string; name: string; email: string; owner: boolean; roles: Record<string, Role | null> }[];
+  roles: { key: Role; label: string }[]; isOwner: boolean;
+}
+export interface AuditEntry { id: number; userId: string | null; who: string; action: string; detail: unknown; at: string }

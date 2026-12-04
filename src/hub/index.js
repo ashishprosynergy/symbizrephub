@@ -33,12 +33,12 @@ const ORG = { id: 'symbiz', name: 'Symbiz' };
 /* The workspace catalogue. status: live (in use), preview (being tried out),
    planned (shown so people know it is coming; cannot be opened). */
 const CATALOGUE = [
-  { key: 'member-support', name: 'Member Support', status: 'live', sort: 1, url: '/',
+  { key: 'member-support', name: 'Member Support', status: 'live', sort: 1, url: '/hub/member-support',
     blurb: 'Reps, Growth Rings, visits, members and hours. Today\'s Rep Hub.' },
   { key: 'sales', name: 'Sales', status: 'live', sort: 2, url: '/hub/sales',
     blurb: 'Leads, the lead map, logging calls to Zoho, areas and the weekly numbers.' },
-  { key: 'leadership', name: 'Leadership', status: 'planned', sort: 3, url: null,
-    blurb: 'The weekly L10 meeting, rocks, scorecard and issues. Planned for January.' },
+  { key: 'leadership', name: 'Leadership', status: 'live', sort: 3, url: '/hub/leadership',
+    blurb: "Every department's numbers on one page, the L10 meeting, people and access, and the audit log." },
   { key: 'operations', name: 'Operations', status: 'planned', sort: 4, url: null,
     blurb: 'Events, summits and the back office. Planned for 2027.' },
 ];
@@ -283,6 +283,23 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
   }));
 
   require('./sales').mount(r, { need: min => requireWorkspace('sales', min), wrap, kickBackground, netlifySite, recordOwner, siteUrl });
+  require('./tools').mount(r, { wrap, requireWorkspaceParam, requireWorkspace, peopleIn, isOrgOwner, roleIn, rank, byKey, CATALOGUE, wsId, ROLES, ROLE_LABEL, storedRole, seed });
+}
+
+/** Everyone in a workspace, with their role there (the owner counts as admin) */
+async function peopleIn(key) {
+  await seed();
+  const [users, rows, ownerId] = await Promise.all([
+    q.allUsers(),
+    query('SELECT user_id, role FROM memberships WHERE workspace_id = $1', [wsId(key)]),
+    access.ownerId(),
+  ]);
+  const row = new Map(rows.map(x => [x.user_id, x]));
+  const isOwner = u => (ownerId ? u.id === ownerId : u.role === 'admin');
+  return users.filter(u => u.active !== false).map(u => {
+    const role = isOwner(u) ? 'admin' : storedRole(key, u.role, row.get(u.id));
+    return role ? { userId: u.id, name: u.name, email: u.email, role, owner: isOwner(u) } : null;
+  }).filter(Boolean).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 
 async function otherAdmins(key, userId) {
@@ -291,4 +308,4 @@ async function otherAdmins(key, userId) {
   return !!(row && row.c);
 }
 
-module.exports = { mount, CATALOGUE, ROLES, roleIn, isOrgOwner, requireWorkspace, ORG };
+module.exports = { mount, CATALOGUE, ROLES, roleIn, isOrgOwner, requireWorkspace, ORG, peopleIn };

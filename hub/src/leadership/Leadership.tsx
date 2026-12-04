@@ -1,0 +1,166 @@
+/* Leadership: every department's numbers on one page, people and access
+   across workspaces, and the audit log. */
+import { useState } from 'react';
+import { api, type AccessData, type AuditEntry, type Overview as OverviewData, type Role } from '../api';
+import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
+import { linkProps } from '../router';
+
+const monthName = (m: string) => new Date(m + '-15T12:00:00').toLocaleDateString(undefined, { month: 'short' });
+
+export function LeadershipOverview() {
+  const o = useLoad(() => api<OverviewData>('/hub/leadership/overview'));
+  const d = o.data;
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div><h1>Overview</h1><p className="muted">Every department's numbers on one page. Figures come from Zoho and the hub as of now.</p></div>
+        <button className="btn" onClick={o.reload} disabled={o.busy}><Icon name="refresh" size={16} /> Refresh</button>
+      </div>
+      {o.error && <ErrorBox error={o.error} retry={o.reload} />}
+      {!d ? <Loading label="Gathering every department's numbers…" /> : <>
+        <h2 className="section-h">Sales</h2>
+        {d.sales.error ? <ErrorBox error={`Sales numbers could not be read: ${d.sales.error}`} /> : (
+          <div className="stats">
+            <Stat label="Open leads" value={d.sales.openLeads.toLocaleString()} hint={`${d.sales.newThisMonth} new this month`} />
+            <Stat label="Waiting for someone" value={d.sales.waiting} tone={d.sales.waiting ? 'warn' : undefined} hint={<a {...linkProps('/sales/approvals')}>Approvals</a>} />
+            <Stat label="Calls this week" value={d.sales.callsThisWeek ?? '–'} hint={d.sales.people ? `Quota ${d.sales.quota} each, ${d.sales.people} in Sales` : ''} />
+            <Stat label="Joined, last 3 months" value={d.sales.joined.reduce((s, m) => s + (m.joined || 0), 0)}
+              hint={d.sales.joined.map(m => `${monthName(m.month)} ${m.joined}`).join(' · ')} />
+          </div>
+        )}
+        <h2 className="section-h">Member Support</h2>
+        {d.support.error ? <ErrorBox error={`Member Support numbers could not be read: ${d.support.error}`} /> : (
+          <div className="stats">
+            <Stat label="Active members" value={d.support.members.toLocaleString()} />
+            <Stat label="Growth Rings" value={d.support.rings} hint={`${d.support.ringsWithRoom} with room, ${d.support.freeSeats} free seats`} />
+            <Stat label="Not in a ring" value={d.support.notInRing} tone={d.support.notInRing ? 'warn' : undefined} />
+            <Stat label="New members from Sales" value={d.handoffs.new} hint={`${d.handoffs.open} open hand-offs, ${d.handoffs.placed} placed in a ring`} />
+          </div>
+        )}
+        <Card title="L10 across the departments">
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Department</th><th className="right">Rocks on track</th><th className="right">Rocks done</th>
+                <th className="right">Open to-dos</th><th className="right">Late to-dos</th><th className="right">Open issues</th><th /></tr></thead>
+              <tbody>{d.l10.map(x => (
+                <tr key={x.key}>
+                  <td><strong>{x.name}</strong></td>
+                  <td className="right">{x.rocks ? `${x.rocksOn} of ${x.rocks - x.rocksDone}` : '–'}</td>
+                  <td className="right">{x.rocksDone}</td>
+                  <td className="right">{x.todosOpen}</td>
+                  <td className="right">{x.todosLate ? <span className="over">{x.todosLate}</span> : 0}</td>
+                  <td className="right">{x.issuesOpen}</td>
+                  <td className="right"><a {...linkProps(`/${x.key}/l10`)}>Open</a></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </Card>
+        <p className="tiny muted">Read at {new Date(d.at).toLocaleTimeString()}. Money (A/R, hours and expenses) stays in Member Support.</p>
+      </>}
+    </div>
+  );
+}
+
+/** Who is in which workspace, as what */
+export function Access() {
+  const a = useLoad(() => api<AccessData>('/hub/leadership/access'));
+  const [problem, setProblem] = useState('');
+  const [q, setQ] = useState('');
+  async function set(ws: string, userId: string, role: string) {
+    setProblem('');
+    try {
+      if (role) await api(`/hub/workspaces/${ws}/people/${encodeURIComponent(userId)}`, { method: 'PUT', json: { role } });
+      else await api(`/hub/workspaces/${ws}/people/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+      a.reload();
+    } catch (e) { setProblem((e as Error).message); }
+  }
+  const d = a.data;
+  const t = q.trim().toLowerCase();
+  const people = (d?.people || []).filter(p => !t || `${p.name} ${p.email}`.toLowerCase().includes(t));
+  const label = (r: Role | null) => d?.roles.find(x => x.key === r)?.label || '–';
+  return (
+    <div className="page">
+      <div className="page-head"><div><h1>People and access</h1>
+        <p className="muted">Everyone, and their role in each workspace. Each workspace's admins control it; the owner has everything everywhere.</p></div></div>
+      {(a.error || problem) && <ErrorBox error={a.error || problem} />}
+      <div className="filters"><input type="search" placeholder="Search people" value={q} onChange={e => setQ(e.target.value)} aria-label="Search people" /></div>
+      <Card>
+        {!d ? <Loading /> : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Name</th>{d.workspaces.map(w => <th key={w.key}>{w.name}</th>)}</tr></thead>
+              <tbody>{people.map(p => (
+                <tr key={p.userId}>
+                  <td><strong>{p.name}</strong><div className="tiny muted">{p.email}</div></td>
+                  {d.workspaces.map(w => (
+                    <td key={w.key}>{p.owner ? <span className="pill">Owner</span>
+                      : w.editable && d.isOwner
+                        ? <select value={p.roles[w.key] || ''} onChange={e => set(w.key, p.userId, e.target.value)} aria-label={`${p.name} in ${w.name}`}>
+                            <option value="">Not in it</option>{d.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</select>
+                        : <span className={p.roles[w.key] ? '' : 'muted'}>{p.roles[w.key] ? label(p.roles[w.key]) : 'Not in it'}</span>}</td>
+                  ))}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        <p className="tiny muted">{d && !d.isOwner ? 'Only the owner changes roles from here; each workspace\'s admins can also do it on that workspace\'s People page. ' : ''}
+          Member Support follows Rep Hub: change those roles in Rep Hub.</p>
+      </Card>
+    </div>
+  );
+}
+
+const ACTION: Record<string, string> = {
+  'hub.membership.set': 'Changed a role', 'hub.membership.remove': 'Took someone out of a workspace', 'hub.invite': 'Invited someone',
+  'hub.invite.resent': 'Sent an invite again', 'hub.sales.assign': 'Gave a lead to someone', 'handoff.updated': 'Updated a hand-off',
+  'hub.item.add': 'Added an L10 item', 'hub.item.remove': 'Removed an L10 item', 'hub.meeting.add': 'Set up a meeting', 'hub.meeting.remove': 'Removed a meeting',
+};
+
+export function AuditLog() {
+  const [q, setQ] = useState('');
+  const [search, setSearch] = useState('');
+  const [more, setMore] = useState<AuditEntry[]>([]);
+  const [problem, setProblem] = useState('');
+  const log = useLoad(() => { setMore([]); return api<{ entries: AuditEntry[]; more: boolean }>(`/hub/leadership/audit?q=${encodeURIComponent(search)}`); }, [search]);
+  const [hasMore, setHasMore] = useState(true);
+  const rows = [...(log.data?.entries || []), ...more];
+  async function loadMore() {
+    const last = rows[rows.length - 1]; if (!last) return;
+    try {
+      const r = await api<{ entries: AuditEntry[]; more: boolean }>(`/hub/leadership/audit?q=${encodeURIComponent(search)}&before=${last.id}`);
+      setMore(m => [...m, ...r.entries]); setHasMore(r.more);
+    } catch (e) { setProblem((e as Error).message); }
+  }
+  const detail = (d: unknown) => d == null ? '' : typeof d === 'string' ? d
+    : Object.entries(d as Record<string, unknown>).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ');
+  return (
+    <div className="page">
+      <div className="page-head"><div><h1>Audit log</h1><p className="muted">Every change, with who made it and when, newest first.</p></div></div>
+      {(log.error || problem) && <ErrorBox error={log.error || problem} />}
+      <form className="filters" onSubmit={e => { e.preventDefault(); setSearch(q); setHasMore(true); }}>
+        <input type="search" placeholder="Search by person, action or detail" value={q} onChange={e => setQ(e.target.value)} aria-label="Search the log" />
+        <button className="btn">Search</button>
+      </form>
+      <Card>
+        {!log.data ? <Loading /> : !rows.length ? <p className="muted">Nothing found.</p> : <>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead>
+              <tbody>{rows.map(e => (
+                <tr key={e.id}>
+                  <td className="nowrap small">{fmtDate(e.at)} {new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</td>
+                  <td>{e.who}</td>
+                  <td>{ACTION[e.action] || e.action}<div className="tiny muted">{e.action}</div></td>
+                  <td className="small muted audit-detail">{detail(e.detail)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          {(more.length ? hasMore : log.data.more) && <button className="btn" onClick={loadMore}>Show older</button>}
+        </>}
+      </Card>
+    </div>
+  );
+}

@@ -2942,8 +2942,9 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
     assert.equal(ws(me, 'sales').role, 'admin');
     assert.equal(ws(me, 'sales').canManage, true);
     assert.equal(ws(me, 'member-support').canManage, false, 'Member Support people are managed in Rep Hub');
-    assert.equal(ws(me, 'leadership').role, null);
-    assert.equal(ws(me, 'member-support').url, '/', 'Member Support opens Rep Hub');
+    assert.equal(ws(me, 'leadership').role, 'admin', 'Leadership is open, and the owner is in it');
+    assert.equal(ws(me, 'operations').role, null, 'Operations is planned: nobody can open it');
+    assert.equal(ws(me, 'member-support').url, '/hub/member-support', 'Member Support is Rep Hub inside the hub');
   });
 
   test('everyone with a Rep Hub account is in Member Support, and in nothing else until added', async () => {
@@ -3342,6 +3343,154 @@ describe('Sales map: members, rings with room, and conversions', () => {
       await db.query("DELETE FROM sales_assignments WHERE lead_id = 'CL3'");
       await db.query("DELETE FROM memberships WHERE workspace_id = 'symbiz:sales' AND user_id = 'rep1'");
       access.clear();
+    }
+  });
+});
+
+describe('Shared tools (L10, meetings, chat, bell, directory) and Leadership', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const { mondayOf } = require('../src/hub/tools');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
+    rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+  const rep = auth.issue({ id: 'rep1', role: 'rep', name: 'Test Rep' });
+  const office = auth.issue({ id: 'off1', role: 'staff', name: 'Test Office' });
+  const MS = '/hub/ws/member-support';
+
+  before(async () => { await db.q.setSetting('owner_user_id', 'adm1'); access.clear(); });
+  after(async () => {
+    for (const t of ['hub_items', 'hub_measures', 'hub_measure_values', 'hub_meetings', 'hub_chat', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
+    await db.q.setSetting('owner_user_id', ''); access.clear();
+  });
+
+  test('the tools open only in workspaces that have them, for people in that workspace', async () => {
+    assert.equal((await invoke('GET', '/hub/ws/operations/l10', { token: owner })).statusCode, 404);
+    assert.equal((await invoke('GET', '/hub/ws/sales/l10', { token: rep })).statusCode, 403, 'the rep is not in Sales');
+    assert.equal((await invoke('GET', `${MS}/l10`)).statusCode, 401);
+    const l10 = J(await invoke('GET', `${MS}/l10`, { token: rep }));
+    assert.deepEqual([l10.canEdit, l10.canManage, l10.weeks.length, l10.thisWeek], [true, false, 13, mondayOf()]);
+    const team = J(await invoke('GET', `${MS}/team`, { token: rep })).people.map(p => p.userId);
+    assert.ok(['adm1', 'off1', 'rep1'].every(id => team.includes(id)));
+  });
+
+  test('L10 items: members add and change their own, managers change anything; the new owner is told', async () => {
+    const add = body => invoke('POST', `${MS}/items`, { token: rep, body });
+    assert.equal((await add({ kind: 'goal', title: 'x' })).statusCode, 400);
+    assert.equal((await add({ kind: 'todo', title: '  ' })).statusCode, 400);
+    assert.equal((await invoke('POST', '/hub/ws/sales/items', { token: owner, body: { kind: 'todo', title: 'x', ownerId: 'rep1' } })).statusCode, 400, 'rep1 is not in Sales');
+    const todo = J(await add({ kind: 'todo', title: 'Call the sample venue', ownerId: 'off1' }));
+    assert.equal(todo.ownerId, 'off1'); assert.ok(todo.due, 'a to-do is due in a week by default');
+    const notes = J(await invoke('GET', '/hub/notifications', { token: office }));
+    assert.ok(notes.unread >= 1); assert.match(notes.notifications[0].text, /Test Rep gave you a to-do in Member Support: Call the sample venue/);
+    assert.equal(J(await invoke('GET', '/hub/notifications', { token: rep })).notifications.filter(n => /sample venue/.test(n.text)).length, 0, 'not the person who did it');
+
+    const offs = J(await invoke('POST', `${MS}/items`, { token: office, body: { kind: 'rock', title: 'Sample rock' } }));
+    assert.equal(offs.status, 'on');
+    assert.equal((await invoke('PUT', `${MS}/items/${offs.id}`, { token: rep, body: { status: 'off' } })).statusCode, 403, 'not the rep\'s rock');
+    assert.equal(J(await invoke('PUT', `${MS}/items/${offs.id}`, { token: office, body: { status: 'off' } })).status, 'off');
+    assert.equal((await invoke('PUT', `${MS}/items/${todo.id}`, { token: rep, body: { status: 'off' } })).statusCode, 400, 'a to-do has no rock status');
+    assert.equal(J(await invoke('PUT', `${MS}/items/${todo.id}`, { token: office, body: { done: true } })).done, true, 'its owner ticks it off');
+    assert.equal((await invoke('DELETE', `${MS}/items/${offs.id}`, { token: rep })).statusCode, 403);
+    assert.equal((await invoke('DELETE', `${MS}/items/${offs.id}`, { token: owner })).statusCode, 200, 'managers and admins remove anything');
+
+    const issue = J(await add({ kind: 'headline', title: 'Sample news' }));
+    assert.equal(J(await invoke('PUT', `${MS}/items/${issue.id}`, { token: rep, body: { kind: 'issue', priority: 1 } })).kind, 'issue');
+    assert.equal((await invoke('PUT', `${MS}/items/${issue.id}`, { token: rep, body: { kind: 'rock' } })).statusCode, 400);
+  });
+
+  test('the scorecard: managers set it up, owners enter their own weekly numbers', async () => {
+    assert.equal((await invoke('POST', `${MS}/measures`, { token: rep, body: { name: 'Visits' } })).statusCode, 403);
+    const m = J(await invoke('POST', `${MS}/measures`, { token: owner, body: { name: 'Sample visits', ownerId: 'rep1', goal: 5, dir: 'min' } }));
+    const wk = mondayOf();
+    const put = (token, body) => invoke('PUT', `${MS}/measures/${m.id}/values`, { token, body });
+    assert.equal((await put(rep, { week: '2026-12-02', value: 3 })).statusCode, 400, 'weeks start on Monday');
+    assert.equal((await put(rep, { week: wk, value: 'lots' })).statusCode, 400);
+    assert.equal((await put(rep, { week: wk, value: 6 })).statusCode, 200);
+    const l10 = J(await invoke('GET', `${MS}/l10`, { token: rep }));
+    assert.deepEqual(l10.values.filter(v => v.measureId === m.id).map(v => [v.week, v.value]), [[wk, 6]]);
+    await db.query('UPDATE hub_measures SET owner_id = $1 WHERE id = $2', ['off1', m.id]);
+    assert.equal((await put(rep, { week: wk, value: 1 })).statusCode, 403, 'only its owner or a manager');
+    assert.equal(J(await put(office, { week: wk, value: '' })).value, null, 'cleared');
+  });
+
+  test('meetings tell the team; in an L10 anyone may add their rating but nothing else', async () => {
+    const at = new Date(Date.now() + 86400e3).toISOString();
+    assert.equal((await invoke('POST', `${MS}/meetings`, { token: rep, body: { title: 'Huddle', startsAt: at, link: 'http://x' } })).statusCode, 400, 'https only');
+    const mt = J(await invoke('POST', `${MS}/meetings`, { token: rep, body: { title: 'Sample huddle', startsAt: at, link: 'https://meet.google.com/abc-defg-hij' } }));
+    assert.ok(J(await invoke('GET', '/hub/notifications', { token: office })).notifications.some(n => /set up "Sample huddle"/.test(n.text)));
+    const list = J(await invoke('GET', `${MS}/meetings`, { token: office })).meetings;
+    assert.ok(list.some(x => x.id === mt.id && x.link.startsWith('https://meet.google.com/')));
+    assert.equal((await invoke('DELETE', `${MS}/meetings/${mt.id}`, { token: office })).statusCode, 200, 'a manager removes it');
+
+    const l10 = J(await invoke('POST', `${MS}/meetings`, { token: office, body: { kind: 'l10', title: 'L10 meeting', startsAt: new Date().toISOString(), invite: false } }));
+    assert.equal(l10.minutes, 90);
+    assert.ok(J(await invoke('PUT', `${MS}/meetings/${l10.id}`, { token: office, body: { start: true } })).startedAt);
+    assert.equal(J(await invoke('GET', `${MS}/l10`, { token: rep })).live.id, l10.id, 'the meeting is live');
+    assert.equal(J(await invoke('PUT', `${MS}/meetings/${l10.id}`, { token: rep, body: { rating: 8 } })).ratings.rep1, 8);
+    assert.equal((await invoke('PUT', `${MS}/meetings/${l10.id}`, { token: rep, body: { rating: 9, title: 'Mine now' } })).statusCode, 403);
+    assert.equal((await invoke('PUT', `${MS}/meetings/${l10.id}`, { token: rep, body: { rating: 11 } })).statusCode, 400);
+    assert.ok(J(await invoke('PUT', `${MS}/meetings/${l10.id}`, { token: office, body: { end: true } })).endedAt);
+    assert.equal(J(await invoke('GET', `${MS}/l10`, { token: rep })).live, null);
+  });
+
+  test('chat: post, read new messages only, mention someone, remove your own', async () => {
+    const a = J(await invoke('POST', `${MS}/chat`, { token: rep, body: { body: 'Morning @Test Office, see the sample list' } }));
+    assert.equal((await invoke('POST', `${MS}/chat`, { token: rep, body: { body: '   ' } })).statusCode, 400);
+    const b = J(await invoke('POST', `${MS}/chat`, { token: office, body: { body: 'Thanks' } }));
+    assert.deepEqual(J(await invoke('GET', `${MS}/chat?after=${a.id}`, { token: rep })).messages.map(m => m.id), [b.id]);
+    assert.ok(J(await invoke('GET', '/hub/notifications', { token: office })).notifications.some(n => /in Member Support chat: Morning/.test(n.text)));
+    assert.equal((await invoke('DELETE', `${MS}/chat/${b.id}`, { token: rep })).statusCode, 403, 'not the rep\'s message');
+    assert.equal((await invoke('DELETE', `${MS}/chat/${a.id}`, { token: rep })).statusCode, 200);
+    const all = J(await invoke('GET', `${MS}/chat`, { token: office })).messages;
+    assert.deepEqual(all.filter(m => m.id === a.id).map(m => [m.deleted, m.body]), [[true, '']]);
+  });
+
+  test('the bell: read one, then all', async () => {
+    const n = J(await invoke('GET', '/hub/notifications', { token: office }));
+    assert.ok(n.unread >= 2);
+    await invoke('POST', '/hub/notifications/read', { token: office, body: { ids: [n.notifications[0].id] } });
+    assert.equal(J(await invoke('GET', '/hub/notifications', { token: office })).unread, n.unread - 1);
+    await invoke('POST', '/hub/notifications/read', { token: office, body: {} });
+    assert.equal(J(await invoke('GET', '/hub/notifications', { token: office })).unread, 0);
+  });
+
+  test('the directory lists everyone and their departments', async () => {
+    const people = J(await invoke('GET', '/hub/directory', { token: rep })).people;
+    const admin = people.find(p => p.userId === 'adm1'), r = people.find(p => p.userId === 'rep1');
+    assert.ok(admin.workspaces.some(w => w.key === 'leadership' && w.role === 'Owner'));
+    assert.deepEqual(r.workspaces.map(w => w.key), ['member-support']);
+    assert.equal((await invoke('GET', '/hub/directory')).statusCode, 401);
+  });
+
+  test('Leadership: the owner sees every department, people and access, and the audit log; others do not', async () => {
+    assert.equal((await invoke('GET', '/hub/leadership/overview', { token: office })).statusCode, 403, 'not in Leadership');
+    const o = J(await invoke('GET', '/hub/leadership/overview', { token: owner }));
+    assert.deepEqual(o.l10.map(x => x.key), ['member-support', 'sales', 'leadership']);
+    assert.ok('open' in o.handoffs && 'sales' in o && 'support' in o);
+    const acc = J(await invoke('GET', '/hub/leadership/access', { token: owner }));
+    assert.deepEqual(acc.workspaces.map(w => w.key), ['member-support', 'sales', 'leadership']);
+    assert.equal(acc.people.find(p => p.userId === 'off1').roles['member-support'], 'manager');
+    const log = J(await invoke('GET', '/hub/leadership/audit?q=hub.item', { token: owner }));
+    assert.ok(log.entries.length >= 1 && log.entries.every(e => /hub\.item/.test(e.action)));
+
+    // A director given Leadership as a viewer sees the numbers but not access or the log
+    assert.equal((await invoke('PUT', '/hub/workspaces/leadership/people/off1', { token: owner, body: { role: 'viewer' } })).statusCode, 200);
+    access.clear();
+    try {
+      assert.equal((await invoke('GET', '/hub/leadership/overview', { token: office })).statusCode, 200);
+      assert.equal((await invoke('GET', '/hub/leadership/access', { token: office })).statusCode, 403);
+      assert.equal((await invoke('GET', '/hub/leadership/audit', { token: office })).statusCode, 403);
+      assert.equal((await invoke('POST', '/hub/ws/leadership/items', { token: office, body: { kind: 'todo', title: 'x' } })).statusCode, 403, 'viewers change nothing');
+    } finally {
+      await db.query("DELETE FROM memberships WHERE workspace_id = 'symbiz:leadership' AND user_id = 'off1'"); access.clear();
     }
   });
 });

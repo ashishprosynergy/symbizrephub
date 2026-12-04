@@ -510,6 +510,9 @@ function mountTabs(r, { need, wrap }) {
     await query(`INSERT INTO sales_assignments (lead_id, org_id, user_id, by_user, at) VALUES ($1,$2,$3,$4, now())
       ON CONFLICT (lead_id) DO UPDATE SET user_id = EXCLUDED.user_id, by_user = EXCLUDED.by_user, at = now()`, [leadId, ORG, userId, req.user.id]);
     await audit(req.user.id, 'hub.sales.assign', { lead: leadId, to: userId }, req.ip);
+    const l = (await activeLeads()).find(x => String(x.id) === leadId);
+    await require('./tools').notify([userId], { ws: 'sales', by: req.user.id, link: '/sales/leads',
+      text: `${req.user.name} gave you a lead: ${l ? l.name : 'a new lead'}${l && l.state ? ' (' + l.state + ')' : ''}` });
     res.json({ ok: true, assignedTo: userId });
   }));
 }
@@ -591,6 +594,8 @@ function mountSupportHandoffs(r, { auth, wrap }) {
     const [row] = await query(`UPDATE sales_handoffs SET status = $2, reply = $3, replied_by = $4, history = $5, updated_at = now()
       WHERE id = $1 RETURNING *`, [h.id, status, reply || null, req.user.name, JSON.stringify(history.slice(-50))]);
     await audit(req.user.id, 'handoff.updated', { handoff: h.id, from: h.status, to: status }, req.ip);
+    await require('./tools').notify([h.by_user], { ws: 'sales', by: req.user.id, link: '/sales/handoffs',
+      text: `Member Support: ${h.lead_name || 'your hand-off'} is now ${status}${reply ? ' (' + String(reply).slice(0, 100) + ')' : ''}` });
     res.json(handoffOut(row));
   }));
 }
@@ -644,5 +649,5 @@ async function runSalesWeekly({ dryRun = false, site = '' } = {}) {
   return { sent };
 }
 
-module.exports = { mount, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS, HANDOFF_STATUSES, mountSupportHandoffs, membersAndRings, conversions, monthOf, lastMonths };
+module.exports = { mount, allEvents, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS, HANDOFF_STATUSES, mountSupportHandoffs, membersAndRings, conversions, monthOf, lastMonths };
 
