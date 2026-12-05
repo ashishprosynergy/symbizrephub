@@ -369,7 +369,14 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .chat-del { margin-left: 8px; opacity: 0; color: var(--ink-faint); }
 .chat-msg:hover .chat-del, .chat-del:focus-visible { opacity: 1; }
 .chat-compose { display: flex; gap: 10px; padding: 12px; border-top: 1px solid var(--line); background: var(--surface-2); align-items: flex-end; }
-.chat-compose textarea { flex: 1; }
+.chat-compose textarea { flex: 1; width: 100%; }
+.mention-wrap { position: relative; flex: 1; display: flex; }
+.mention-list { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 30; margin: 0; padding: 4px; list-style: none; max-height: 280px; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.14); }
+.mention-list li { padding: 8px 10px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+.mention-list li.on { background: var(--surface-2); }
+.mention-list li.muted { cursor: default; }
+.mention-list li.mention-out { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: default; }
 
 .tag.ws-tag { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-left-width: 4px; margin: 0 4px 3px 0; }
 .tag.ws-tag.ws-member-support { border-left-color: var(--primary); } .tag.ws-tag.ws-sales { border-left-color: var(--accent); }
