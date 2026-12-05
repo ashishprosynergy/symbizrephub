@@ -388,12 +388,12 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .person-find-list li.muted { cursor: default; }
 .person-find-list li.muted:hover { background: none; }
 .top-link .msg-count { position: static; margin-left: 2px; }
-.dm { display: grid; grid-template-columns: 300px 1fr; height: calc(100vh - 170px); min-height: 420px; padding: 0; overflow: hidden; }
+.dm { display: grid; grid-template-columns: 300px 1fr; height: calc(100vh - 215px); min-height: 420px; padding: 0; overflow: hidden; }
 .dm-side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .dm-new { padding: 12px; border-bottom: 1px solid var(--line); }
 .dm-new select { width: 100%; }
 .dm-list { overflow-y: auto; flex: 1; }
-.dm-item { display: block; padding: 11px 14px; border-bottom: 1px solid var(--line); text-decoration: none; color: inherit; }
+.dm-item { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 11px 14px; font: inherit; color: inherit; cursor: pointer; }
 .dm-item:hover { background: var(--surface-2); }
 .dm-item.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--primary); }
 .dm-item .dm-top { display: flex; align-items: baseline; gap: 8px; }
@@ -405,6 +405,25 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .dm-empty { margin: auto; text-align: center; padding: 30px; color: var(--ink-muted); }
 .dm-seen { text-align: right; font-size: 12px; color: var(--ink-faint); margin-top: 4px; }
 .dm-back { display: none; }
+.back-link { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--ink-muted); text-decoration: none; margin-bottom: 6px; }
+.back-link:hover { color: var(--ink); }
+/* The chat box over every page */
+.dock { position: fixed; right: 20px; bottom: 0; width: 360px; height: 520px; max-height: calc(100vh - 80px); z-index: 60; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; box-shadow: 0 10px 40px rgba(0,0,0,.18); overflow: hidden; }
+.dock.min { height: auto; }
+.dock-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 10px 14px; background: var(--primary); color: #fff; cursor: default; flex: none; }
+.dock.min .dock-head { cursor: pointer; }
+.dock-title { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-head .grow { flex: 1; }
+.dock-head .pill { background: #fff; color: var(--primary); }
+.dock-btn { background: none; border: 0; color: inherit; width: 30px; height: 30px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; opacity: .9; }
+.dock-btn:hover, .dock-btn:focus-visible { background: rgba(255,255,255,.16); opacity: 1; }
+.dock-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dock-body .dm-list { flex: 1; overflow-y: auto; }
+.dock-body .chat-list { padding: 10px 14px; }
+.dock-body .chat-compose { padding: 8px; gap: 8px; }
+.dock-body .chat-compose textarea { min-height: 38px; }
+@media (max-width: 600px) { .dock { right: 0; left: 0; width: auto; height: 70vh; border-radius: 12px 12px 0 0; } }
 @media (max-width: 760px) {
   .dm { grid-template-columns: 1fr; height: calc(100vh - 190px); }
   .dm.has-thread .dm-side, .dm:not(.has-thread) .dm-thread { display: none; }

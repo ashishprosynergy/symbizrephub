@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { api, type DirPerson } from '../api';
 import { Card, ErrorBox, Icon, Loading, useLoad } from '../ui';
 import { linkProps } from '../router';
+import { backPath, openChat } from './DirectMessages';
 
 export function Directory({ meId }: { meId?: string }) {
   const dir = useLoad(() => api<{ people: DirPerson[] }>('/hub/directory'));
@@ -18,7 +19,7 @@ export function Directory({ meId }: { meId?: string }) {
   const list = all.filter(p => (!ws || p.workspaces.some(w => w.key === ws)) && (!t || `${p.name} ${p.email} ${p.region} ${p.title}`.toLowerCase().includes(t)));
   return (
     <div className="page">
-      <div className="page-head"><div><h1>Directory</h1><p className="muted">Everyone at Symbiz with a hub account, and the departments they work in.</p></div></div>
+      <div className="page-head"><div><a className="back-link" {...linkProps(backPath())}><Icon name="back" size={16} /> Back</a><h1>Directory</h1><p className="muted">Everyone at Symbiz with a hub account, and the departments they work in.</p></div></div>
       {dir.error && <ErrorBox error={dir.error} retry={dir.reload} />}
       <div className="filters">
         <input type="search" placeholder="Search name, email, region" value={q} onChange={e => setQ(e.target.value)} aria-label="Search people" />
@@ -36,7 +37,7 @@ export function Directory({ meId }: { meId?: string }) {
                   <td>{p.workspaces.map(w => <span key={w.key} className={`tag ws-tag ws-${w.key}`} title={w.role}>{w.name}</span>)}</td>
                   <td><a href={`mailto:${p.email}`}>{p.email}</a></td>
                   <td className="nowrap">{p.phone ? <a href={`tel:${p.phone}`}>{p.phone}</a> : <span className="muted">–</span>}</td>
-                  <td className="nowrap">{p.userId !== meId && <a className="btn small" {...linkProps('/messages/' + p.userId)}><Icon name="chat" size={14} /> Message</a>}</td>
+                  <td className="nowrap">{p.userId !== meId && <button className="btn small" onClick={() => openChat(p.userId)}><Icon name="chat" size={14} /> Message</button>}</td>
                 </tr>
               ))}</tbody>
             </table>

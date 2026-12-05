@@ -61,6 +61,15 @@ export function App() {
   // Which workspace is this page in?
   const wsKey = path === '/' ? null : path.split('/')[1];
   const ws = wsKey ? me.workspaces.find(w => w.key === wsKey) || null : null;
+  // Messages and the Directory sit outside any workspace: keep the menu of the one
+  // you came from, and remember where Back goes
+  const outside = path === '/directory' || path === '/messages' || path.startsWith('/messages/');
+  try {
+    if (ws?.role) sessionStorage.setItem('hub_last_ws', ws.key);
+    if (!outside) sessionStorage.setItem('hub_back', path);
+  } catch { /* private mode */ }
+  const lastWs = (() => { try { return sessionStorage.getItem('hub_last_ws') || ''; } catch { return ''; } })();
+  const navWs = ws || (outside ? me.workspaces.find(w => w.key === lastWs && w.role) || null : null);
   // The shared tools, the same in every workspace but showing that workspace's team
   const tools = (key: string): NavItem[] => [
     { path: `/${key}/l10`, label: 'L10', icon: 'target', group: 'Team' },
@@ -69,7 +78,7 @@ export function App() {
     { path: `/${key}/chat`, label: 'Chat', icon: 'chat', group: 'Team' },
   ];
   // Sales tabs, as Mel listed them on 1 Dec, grouped the same way
-  const nav: NavItem[] = ws?.key === 'sales' && ws.role ? [
+  const nav: NavItem[] = navWs?.key === 'sales' && navWs.role ? [
     { path: '/sales', label: 'Overview', icon: 'chart', group: 'Overview' },
     { path: '/sales/reps', label: 'Rep manager', icon: 'people', group: 'Overview' },
     { path: '/sales/approvals', label: 'Approvals', icon: 'check', group: 'Overview' },
@@ -85,17 +94,17 @@ export function App() {
     { path: '/sales/coverage', label: 'Coverage', icon: 'map', group: 'Reporting' },
     ...tools('sales'),
     { path: '/sales/team', label: 'Team & areas', icon: 'grid', group: 'Setup' },
-    ...(ws.canManage ? [{ path: '/sales/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
+    ...(navWs.canManage ? [{ path: '/sales/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
     { path: '/sales/settings', label: 'Settings', icon: 'gear', group: 'Setup' },
-  ] : ws?.key === 'member-support' && ws.role ? memberSupportNav(repNav, [...tools('member-support'),
-    ...(ws.canManage ? [{ path: '/member-support/people', label: 'People', icon: 'people', group: 'Setup' }] : [])]) : ws?.key === 'leadership' && ws.role ? [
+  ] : navWs?.key === 'member-support' && navWs.role ? memberSupportNav(repNav, [...tools('member-support'),
+    ...(navWs.canManage ? [{ path: '/member-support/people', label: 'People', icon: 'people', group: 'Setup' }] : [])]) : navWs?.key === 'leadership' && navWs.role ? [
     { path: '/leadership', label: 'Overview', icon: 'chart', group: 'Leadership' },
     ...tools('leadership'),
-    ...(ws.role === 'admin' ? [
+    ...(navWs.role === 'admin' ? [
       { path: '/leadership/access', label: 'People & access', icon: 'shield', group: 'Setup' },
       { path: '/leadership/audit', label: 'Audit log', icon: 'list', group: 'Setup' },
     ] : []),
-    ...(ws.canManage ? [{ path: '/leadership/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
+    ...(navWs.canManage ? [{ path: '/leadership/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
   ] : [];
 
   let page;
@@ -133,7 +142,7 @@ export function App() {
     page = <>{<RepHubFrame key="rephub" view={repView} hidden={!onRep} />}{onRep ? null : page}</>;
   }
 
-  return <Shell me={me} current={ws} nav={nav} path={path} onSignOut={signOut}>{page}</Shell>;
+  return <Shell me={me} current={navWs} nav={nav} path={path} onSignOut={signOut}>{page}</Shell>;
 }
 
 function NoAccess({ name, planned, people }: { name: string; planned?: boolean; people?: boolean }) {

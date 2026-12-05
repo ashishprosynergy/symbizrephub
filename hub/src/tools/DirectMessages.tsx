@@ -1,5 +1,6 @@
 /* Private messages: one person writes to another. Only the two of them can read them.
-   The list of conversations is on the left; the one that is open is on the right. */
+   Two ways to see them: a chat box that pops up over any page (minimise, expand,
+   close), and the full Messages page. Both use the same list and conversation. */
 import { useEffect, useRef, useState } from 'react';
 import { api, type Convo, type DirPerson, type DM } from '../api';
 import { ErrorBox, Icon, Loading, useLoad } from '../ui';
@@ -8,43 +9,79 @@ import { timeOf } from './common';
 
 const read = () => window.dispatchEvent(new Event('hub:messages-read'));
 
-export function Messages({ meId, withId }: { meId: string; withId: string }) {
+/** Open the chat box, on one person's conversation or on the list */
+export function openChat(userId = '') {
+  window.dispatchEvent(new CustomEvent('hub:dm-open', { detail: { userId } }));
+}
+
+/** Where to go back to from a page outside any workspace (Messages, Directory) */
+export function backPath() {
+  try { return sessionStorage.getItem('hub_back') || '/'; } catch { return '/'; }
+}
+
+/* ── shared pieces ── */
+
+function useConvos(active: boolean) {
   const [convos, setConvos] = useState<Convo[] | null>(null);
   const [problem, setProblem] = useState('');
-  const dir = useLoad(() => api<{ people: DirPerson[] }>('/hub/directory'));
-  const loadList = () => api<{ conversations: Convo[] }>('/hub/messages').then(r => { setConvos(r.conversations); setProblem(''); }).catch(e => setProblem(e.message));
+  const load = () => api<{ conversations: Convo[] }>('/hub/messages').then(r => { setConvos(r.conversations); setProblem(''); }).catch(e => setProblem(e.message));
   useEffect(() => {
-    loadList();
-    const t = setInterval(() => { if (document.visibilityState === 'visible') loadList(); }, 15000);
+    if (!active) return;
+    load();
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 15000);
     return () => clearInterval(t);
-  }, []);
+  }, [active]);
+  return { convos, problem, reload: load };
+}
+
+function NewMessage({ people, onPick }: { people: DirPerson[]; onPick: (id: string) => void }) {
+  return (
+    <select value="" onChange={e => { if (e.target.value) onPick(e.target.value); }} aria-label="Start a new message">
+      <option value="">New message to…</option>
+      {people.map(p => <option key={p.userId} value={p.userId}>{p.name}{p.title ? ` (${p.title})` : ''}</option>)}
+    </select>
+  );
+}
+
+function ConvoList({ convos, withId, onPick }: { convos: Convo[] | null; withId: string; onPick: (id: string) => void }) {
+  if (!convos) return <Loading />;
+  if (!convos.length) return <p className="muted small" style={{ padding: 14 }}>No messages yet. Pick someone above, or use Message in the Directory.</p>;
+  return <>{convos.map(c => (
+    <button key={c.userId} type="button" onClick={() => onPick(c.userId)} className={`dm-item${c.userId === withId ? ' on' : ''}${c.unread ? ' unread' : ''}`}>
+      <div className="dm-top"><strong>{c.name}</strong>{c.unread > 0 && <span className="pill">{c.unread}</span>}<span className="tiny muted">{whenOf(c.last.at)}</span></div>
+      <div className="dm-last">{c.last.mine ? 'You: ' : ''}{c.last.deleted ? <em>Message removed</em> : c.last.body}</div>
+    </button>
+  ))}</>;
+}
+
+/* ── the full page ── */
+
+export function Messages({ meId, withId }: { meId: string; withId: string }) {
+  const { convos, problem, reload } = useConvos(true);
+  const dir = useLoad(() => api<{ people: DirPerson[] }>('/hub/directory'));
   const people = (dir.data?.people || []).filter(p => p.userId !== meId);
   const nameOf = (id: string) => people.find(p => p.userId === id)?.name || convos?.find(c => c.userId === id)?.name || '';
+  // The full page and the chat box are the same thing: close the box while the page is open
+  useEffect(() => { window.dispatchEvent(new Event('hub:dm-hide')); }, []);
 
   return (
     <div className="page">
-      <div className="page-head"><div><h1>Messages</h1><p className="muted">Write to one person privately. Only the two of you can read it.</p></div></div>
+      <div className="page-head">
+        <div>
+          <a className="back-link" {...linkProps(backPath())}><Icon name="back" size={16} /> Back</a>
+          <h1>Messages</h1><p className="muted">Write to one person privately. Only the two of you can read it.</p>
+        </div>
+        <button className="btn ghost small" onClick={() => { openChat(withId); go(backPath()); }} title="Keep this conversation in a small box while you work">
+          <Icon name="minus" size={14} /> Pop out</button>
+      </div>
       {problem && <ErrorBox error={problem} />}
       <div className={`dm card${withId ? ' has-thread' : ''}`}>
         <aside className="dm-side">
-          <div className="dm-new">
-            <select value="" onChange={e => { if (e.target.value) go('/messages/' + e.target.value); }} aria-label="Start a new message">
-              <option value="">New message to…</option>
-              {people.map(p => <option key={p.userId} value={p.userId}>{p.name}{p.title ? ` (${p.title})` : ''}</option>)}
-            </select>
-          </div>
-          <div className="dm-list">
-            {!convos ? <Loading /> : !convos.length ? <p className="muted small" style={{ padding: 14 }}>No messages yet. Pick someone above, or use Message in the Directory.</p>
-              : convos.map(c => (
-                <a key={c.userId} {...linkProps('/messages/' + c.userId)} className={`dm-item${c.userId === withId ? ' on' : ''}${c.unread ? ' unread' : ''}`}>
-                  <div className="dm-top"><strong>{c.name}</strong>{c.unread > 0 && <span className="pill">{c.unread}</span>}<span className="tiny muted">{whenOf(c.last.at)}</span></div>
-                  <div className="dm-last">{c.last.mine ? 'You: ' : ''}{c.last.deleted ? <em>Message removed</em> : c.last.body}</div>
-                </a>
-              ))}
-          </div>
+          <div className="dm-new"><NewMessage people={people} onPick={id => go('/messages/' + id)} /></div>
+          <div className="dm-list"><ConvoList convos={convos} withId={withId} onPick={id => go('/messages/' + id)} /></div>
         </aside>
         <section className="dm-thread">
-          {withId ? <Thread key={withId} withId={withId} name={nameOf(withId)} onChange={loadList} />
+          {withId ? <Thread key={withId} withId={withId} name={nameOf(withId)} onChange={reload} onBack={() => go('/messages')} />
             : <div className="dm-empty"><Icon name="chat" size={28} /><p>Choose a conversation, or start a new one.</p></div>}
         </section>
       </div>
@@ -52,7 +89,62 @@ export function Messages({ meId, withId }: { meId: string; withId: string }) {
   );
 }
 
-function Thread({ withId, name, onChange }: { withId: string; name: string; onChange: () => void }) {
+/* ── the chat box over every page ── */
+
+interface DockState { open: boolean; min: boolean; withId: string }
+const DOCK_KEY = 'hub_dock';
+const loadDock = (): DockState => { try { return { open: false, min: false, withId: '', ...JSON.parse(sessionStorage.getItem(DOCK_KEY) || '{}') }; } catch { return { open: false, min: false, withId: '' }; } };
+
+export function ChatDock({ meId, path }: { meId: string; path: string }) {
+  const [s, setS] = useState<DockState>(loadDock);
+  const set = (next: Partial<DockState>) => setS(x => { const v = { ...x, ...next }; try { sessionStorage.setItem(DOCK_KEY, JSON.stringify(v)); } catch { /* private mode */ } return v; });
+  useEffect(() => {
+    const open = (e: Event) => {
+      const id = (e as CustomEvent).detail?.userId || '';
+      setS(x => {
+        // A person: open on them. Messages pressed while the box is showing: close it. Otherwise open it.
+        const v = id ? { open: true, min: false, withId: id } : x.open && !x.min ? { ...x, open: false } : { ...x, open: true, min: false };
+        try { sessionStorage.setItem(DOCK_KEY, JSON.stringify(v)); } catch { /* private mode */ }
+        return v;
+      });
+    };
+    const hide = () => set({ open: false });
+    window.addEventListener('hub:dm-open', open); window.addEventListener('hub:dm-hide', hide);
+    return () => { window.removeEventListener('hub:dm-open', open); window.removeEventListener('hub:dm-hide', hide); };
+  }, []);
+  const onPage = path === '/messages' || path.startsWith('/messages/');
+  const live = s.open && !onPage;
+  const { convos, reload } = useConvos(live);
+  const [people, setPeople] = useState<DirPerson[]>([]);
+  useEffect(() => { if (live && !people.length) api<{ people: DirPerson[] }>('/hub/directory').then(r => setPeople(r.people.filter(p => p.userId !== meId))).catch(() => {}); }, [live]);
+  if (!live) return null;
+  const unread = (convos || []).reduce((n, c) => n + c.unread, 0);
+  const who = s.withId ? (people.find(p => p.userId === s.withId)?.name || convos?.find(c => c.userId === s.withId)?.name || 'Message') : 'Messages';
+
+  return (
+    <div className={`dock${s.min ? ' min' : ''}`} role="dialog" aria-label={who}>
+      <div className="dock-head" onClick={() => { if (s.min) set({ min: false }); }}>
+        {s.withId && !s.min && <button className="dock-btn" onClick={e => { e.stopPropagation(); set({ withId: '' }); }} title="All conversations" aria-label="All conversations"><Icon name="back" size={16} /></button>}
+        <strong className="dock-title">{who}</strong>
+        {s.min && unread > 0 && <span className="pill">{unread}</span>}
+        <span className="grow" />
+        <button className="dock-btn" onClick={e => { e.stopPropagation(); set({ open: false }); go(s.withId ? '/messages/' + s.withId : '/messages'); }} title="Open the full page" aria-label="Open the full page"><Icon name="expand" size={15} /></button>
+        <button className="dock-btn" onClick={e => { e.stopPropagation(); set({ min: !s.min }); }} title={s.min ? 'Open' : 'Minimise'} aria-label={s.min ? 'Open' : 'Minimise'}><Icon name={s.min ? 'up' : 'minus'} size={15} /></button>
+        <button className="dock-btn" onClick={e => { e.stopPropagation(); set({ open: false }); }} title="Close" aria-label="Close"><Icon name="x" size={15} /></button>
+      </div>
+      {!s.min && (s.withId
+        ? <div className="dock-body dm-thread"><Thread key={s.withId} withId={s.withId} name={who} onChange={reload} compact /></div>
+        : <div className="dock-body">
+            <div className="dm-new"><NewMessage people={people} onPick={id => set({ withId: id })} /></div>
+            <div className="dm-list"><ConvoList convos={convos} withId="" onPick={id => set({ withId: id })} /></div>
+          </div>)}
+    </div>
+  );
+}
+
+/* ── one conversation ── */
+
+function Thread({ withId, name, onChange, onBack, compact }: { withId: string; name: string; onChange: () => void; onBack?: () => void; compact?: boolean }) {
   const [msgs, setMsgs] = useState<DM[] | null>(null);
   const [me, setMe] = useState('');
   const [who, setWho] = useState(name);
@@ -95,13 +187,14 @@ function Thread({ withId, name, onChange }: { withId: string; name: string; onCh
     catch (e) { setProblem((e as Error).message); }
   }
   const mineLast = msgs && [...msgs].reverse().find(m => m.from === me);
+  const first = (who || name || '').split(' ')[0] || 'them';
   let lastDay = '';
   return (
     <>
-      <div className="dm-head">
-        <a className="btn ghost small dm-back" {...linkProps('/messages')}>Back</a>
+      {!compact && <div className="dm-head">
+        {onBack && <button className="btn ghost small dm-back" onClick={onBack}><Icon name="back" size={14} /> All</button>}
         <strong>{who || name || 'Message'}</strong><span className="tiny muted">Private: only the two of you see this</span>
-      </div>
+      </div>}
       {problem && <ErrorBox error={problem} />}
       <div className="chat-list" aria-live="polite">
         {!msgs ? <Loading /> : !msgs.length ? <p className="muted">No messages yet. Say hello.</p> : msgs.map((m, i) => {
@@ -123,7 +216,7 @@ function Thread({ withId, name, onChange }: { withId: string; name: string; onCh
         <div ref={end} />
       </div>
       <form className="chat-compose" onSubmit={e => { e.preventDefault(); send(); }}>
-        <textarea rows={2} value={text} onChange={e => setText(e.target.value)} placeholder={`Write to ${(who || name || '').split(' ')[0] || 'them'}. Enter sends, Shift+Enter for a new line.`} aria-label="Message"
+        <textarea rows={compact ? 1 : 2} value={text} onChange={e => setText(e.target.value)} placeholder={compact ? `Write to ${first}…` : `Write to ${first}. Enter sends, Shift+Enter for a new line.`} aria-label="Message"
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
         <button className="btn primary" disabled={!text.trim() || sending}>Send</button>
       </form>

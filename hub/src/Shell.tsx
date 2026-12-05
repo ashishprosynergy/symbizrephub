@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type Me, type Note, type Workspace } from './api';
 import { Icon, Logo } from './ui';
 import { go, linkProps, workspaceLink } from './router';
+import { ChatDock, openChat } from './tools/DirectMessages';
 
 export interface NavItem { path: string; label: string; icon: string; group?: string; badge?: number }
 
@@ -31,6 +32,7 @@ export function Shell({ me, current, nav, path, onSignOut, children }:
         </nav>
       )}
       <main className="content">{children}</main>
+      <ChatDock meId={me.user.id} path={path} />
     </div>
   );
 }
@@ -46,7 +48,8 @@ function MessagesLink({ path }: { path: string }) {
     return () => { clearInterval(t); window.removeEventListener('hub:messages-read', load); };
   }, [path]);
   return (
-    <a className={`top-link msg-link${path.startsWith('/messages') ? ' on' : ''}`} {...linkProps('/messages')} title="Messages: write to one person privately"
+    <a className={`top-link msg-link${path.startsWith('/messages') ? ' on' : ''}`} href={linkProps('/messages').href} title="Messages: write to one person privately"
+      onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); if (!path.startsWith('/messages')) openChat(); }}
       aria-label={unread ? `Messages, ${unread} unread` : 'Messages'}>
       <Icon name="chat" /><span>Messages</span>{unread > 0 && <span className="bell-count msg-count">{unread > 9 ? '9+' : unread}</span>}
     </a>
