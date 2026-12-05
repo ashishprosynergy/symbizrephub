@@ -993,7 +993,7 @@
   .banner{font-size:13px;padding:9px 24px;border-bottom:1px solid var(--line);display:flex;gap:9px;align-items:center;}
   .banner.sync{background:var(--info-soft);color:var(--info);}
   .banner.note{background:var(--accent-soft);color:var(--accent);}
-  .content{padding:22px 28px 100px;max-width:1440px;}
+  .content{padding:22px 28px 100px;max-width:none;}
 
   .tabbar{display:none;position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:1px solid var(--line);padding:4px 2px calc(4px + env(safe-area-inset-bottom));justify-content:space-around;z-index:20;}
   .tabbar button{background:none;border:none;color:var(--ink-muted);display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;padding:6px 4px;border-radius:8px;cursor:pointer;position:relative;flex:1;}
@@ -1353,7 +1353,7 @@
      drives the screens, so Rep Hub's menu, tab bar and footer stay hidden */
   html.embed .rail, html.embed .tabbar, html.embed .mobile-help{display:none !important;}
   html.embed .shell{max-width:none;}
-  html.embed .content{padding-bottom:40px;max-width:1120px;}
+  html.embed .content{padding-bottom:40px;max-width:none;}
   @media (max-width:860px){ html.embed .content{padding-bottom:24px;} }
   .brand-mark{display:block;flex:none;object-fit:contain;}
   .login-side .brand-mark{background:#fff;border-radius:50%;padding:3px;box-sizing:content-box;}
