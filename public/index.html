@@ -516,6 +516,13 @@
   .pg-num:hover{border-color:var(--primary);}
   .pg-num.on{background:var(--primary);border-color:var(--primary);color:var(--primary-ink);font-weight:600;cursor:default;}
   .pg-gap{padding:0 4px;color:var(--ink-muted);}
+  /* A long list in a card, rows closer together */
+  .clist{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:2px 16px;}
+  .clist .row{padding:9px 0;align-items:center;}
+  .clist .row:last-child{border-bottom:0;}
+  .clist .row-title{font-size:14px;}
+  .clist .row-sub{margin-top:1px;font-size:12.5px;line-height:1.4;}
+  .clist .av{width:30px;height:30px;font-size:11px;}
   @media (max-width:480px){ .pg-word{display:none;} .pg-num{min-width:32px;padding:0 6px;} }
   .rp-btn{display:flex;align-items:center;gap:9px;min-width:220px;max-width:300px;padding:6px 12px 6px 6px;
     background:var(--surface);border:1px solid var(--line);border-radius:999px;cursor:pointer;
@@ -3002,7 +3009,7 @@ function vPeople(){
   if(ui.filter==='noconf') list=list.filter(m=>!m.confAgreement);
   if(ui.filter!=='all'&&ui.filter!=='never') list=list.filter(m=>m.status==='active');
 
-  const memRows=list.map(m=>{
+  const memRows=pageSlice('people', list).map(m=>{
     const lc=lastContact(m.id), due=currentDue(m.id);
     return `<div class="row clicky" onclick="openMember('${m.id}')">
       <div style="display:flex;gap:10px;align-items:center;flex:1;min-width:0">
@@ -3026,9 +3033,9 @@ function vPeople(){
     ${API.live?`<button class="btn primary" onclick="openAddLead()">Add a lead</button>`:''}</div>
     <input class="srch" id="peopleSearch" placeholder="Search by name or business" value="${esc(ui.q)}" oninput="onSearchInput(this.value)">
     <div class="chips">${['all','overdue','never','renewing','noconf'].map(f=>
-      `<button class="chip ${ui.filter===f?'on':''}" onclick="ui.filter='${f}';renderContent()">${f==='all'?'Everyone':f==='never'?'Never contacted':f==='renewing'?'Renewing soon':f==='noconf'?'No conf. agreement':'Overdue'}</button>`).join('')}</div>
+      `<button class="chip ${ui.filter===f?'on':''}" onclick="ui.filter='${f}';resetPaging();renderContent()">${f==='all'?'Everyone':f==='never'?'Never contacted':f==='renewing'?'Renewing soon':f==='noconf'?'No conf. agreement':'Overdue'}</button>`).join('')}</div>
     <h3 class="sub-h">Facilitators</h3>${facRows}
-    <h3 class="sub-h">Members · ${list.length}</h3>${memRows}`;
+    ${pageTop('people')}<h3 class="sub-h">Members · ${list.length}</h3>${memRows ? `<div class="clist">${memRows}</div>` : ''}${pager('people', list.length)}`;
 }
 
 /* ══════ CONTACT LOG: notes on a member (Keturah & Mel, 17 Nov) ══════
@@ -3627,11 +3634,11 @@ function vCoverage(){
       <div class="stat"><div class="n">${S.rings.filter(r=>r.status==='active'&&!launchDone(r)).length}</div><div class="l">Unfinished launches</div></div>
     </div>
     <h3 class="sub-h">By rep</h3>${cards}
-    <h3 class="sub-h">Members nobody has reached in a while</h3>
-    ${risk.map(x=>`<div class="row clicky" onclick="openMember('${x.m.id}')"><div class="row-main">
+    ${pageTop('risk')}<h3 class="sub-h">Members nobody has reached in a while · ${risk.length}</h3>
+    ${risk.length ? `<div class="clist">${pageSlice('risk', risk).map(x=>`<div class="row clicky" onclick="openMember('${x.m.id}')"><div class="row-main">
       <div class="row-title">${esc(x.m.name)}</div>
       <div class="row-sub">${pname(x.m.repId)} · ${ring(x.m.ringId)?esc(ring(x.m.ringId).name):''} · last spoke ${x.lc?fmt(x.lc.date):'never'}</div>
-    </div><span class="tag overdue">${x.lc?Math.round(x.gap/30)+' mo':'never'}</span></div>`).join('')||`<div class="empty">Everyone has been contacted recently.</div>`}`;
+    </div><span class="tag overdue">${x.lc?Math.round(x.gap/30)+' mo':'never'}</span></div>`).join('')}</div>${pager('risk', risk.length)}` : `<div class="empty">Everyone has been contacted recently.</div>`}`;
 }
 
 /* ─────────── REPORTS ENGINE ─────────── */
@@ -3796,12 +3803,12 @@ function vMembersAll(){
 
     ${pageTop('members')}
     <h3 class="sub-h">Members · ${list.length}</h3>
-    ${shown.map(m=>{const lc=lastContact(m.id);return `<div class="row clicky" onclick="openMember('${m.id}')">
+    ${shown.length ? '<div class="clist">' : ''}${shown.map(m=>{const lc=lastContact(m.id);return `<div class="row clicky" onclick="openMember('${m.id}')">
       <div class="av">${initials(m.name)}</div>
       <div class="row-main"><div class="row-title">${esc(m.name)}${m.tier?` <span class="tag tier tier-${esc(m.tier.toLowerCase().replace(/\s+/g,'-'))}">${esc(m.tier)}</span>`:''}${m.status!=='active'?` <span class="tag later">${m.status}</span>`:''}</div>
       <div class="row-sub">${esc(m.business||'—')}${m.ringNames&&m.ringNames.length?' · '+esc(m.ringNames[0]):''}${ui.filter==='noconf'?' · rep '+esc(pname(m.repId)||'none'):''} · last spoke ${lc?fmt(lc.date):'never'}</div></div>
       ${m.renews&&days(m.renews)<=90&&days(m.renews)>=0?`<span class="tag soon">renews ${fmtShort(m.renews)}</span>`:''}</div>`;}).join('')
-      || (q ? `<div class="empty">Nobody matches that.</div>` : emptyState('members'))}
+      || (q ? `<div class="empty">Nobody matches that.</div>` : emptyState('members'))}${shown.length ? '</div>' : ''}
     ${pager('members', list.length)}`;
 }
 
@@ -11267,20 +11274,19 @@ function vOnboarding(){
     <div class="card" style="padding:12px">
       <div class="onb-bar" role="img" aria-label="How many members are at each stage">${stages.filter(s => counts[s]).map(s =>
         `<span title="${esc(s)}: ${counts[s]}" style="flex:${counts[s]};background:${STAGE_COL[s]}"></span>`).join('') || '<span style="flex:1;background:var(--line)"></span>'}</div>
-      <div class="onb-chips">${['', ...stages].map(s => `<button class="onb-chip ${f === s ? 'on' : ''}" onclick="ui.onbStage='${esc(s)}';renderContent()">
+      <div class="onb-chips">${['', ...stages].map(s => `<button class="onb-chip ${f === s ? 'on' : ''}" onclick="ui.onbStage='${esc(s)}';resetPaging();renderContent()">
         ${s ? `<i style="background:${STAGE_COL[s]}"></i>${esc(s)} · ${counts[s]}` : `All · ${rows.length}`}</button>`).join('')}</div>
-      <div class="onb-tools"><input type="search" placeholder="Search name or business" value="${esc(ui.onbQ || '')}" oninput="ui.onbQ=this.value;clearTimeout(window.__onbT);window.__onbT=setTimeout(renderContent,250)">
-        ${office ? `<select onchange="ui.onbRep=this.value;renderContent()"><option value="">Every rep</option>${reps.map(([id, n]) => `<option value="${esc(id)}" ${repF === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}</div>
+      <div class="onb-tools"><input type="search" placeholder="Search name or business" value="${esc(ui.onbQ || '')}" oninput="ui.onbQ=this.value;resetPaging();clearTimeout(window.__onbT);window.__onbT=setTimeout(renderContent,250)">
+        ${office ? `<select onchange="ui.onbRep=this.value;resetPaging();renderContent()"><option value="">Every rep</option>${reps.map(([id, n]) => `<option value="${esc(id)}" ${repF === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}</div>
     </div>
-    ${shown.length ? `<div class="card" style="padding:2px 14px">${shown.slice(0, 300).map(({ m, s }) => `<div class="row">
+    ${pageTop('onb')}${shown.length ? `<div class="clist">${pageSlice('onb', shown).map(({ m, s }) => `<div class="row">
       <div class="row-main clicky" style="min-width:0" onclick="openMember('${esc(m.id)}')">
         <div class="row-title">${esc(m.name)}</div>
         <div class="row-sub">${esc([m.business, office ? pname(m.repId) : '', m.region].filter(Boolean).join(' · '))}${s.updated_at ? ` · ${esc(s.updated_by || '')} ${fmt(String(s.updated_at).slice(0,10))}` : ''}${s.note ? ` · “${esc(s.note)}”` : ''}</div></div>
       <div class="row-actions">
         <select class="onb-sel" aria-label="Stage for ${esc(m.name)}" onchange="setOnbStage('${esc(m.id)}', this.value, this)" style="border-left:4px solid ${STAGE_COL[s.stage] || '#999'}">
           ${stages.map(st => `<option ${st === s.stage ? 'selected' : ''}>${esc(st)}</option>`).join('')}</select>
-        <button class="btn sm" onclick="openHandoff('${esc(m.id)}')" title="Hand off to Member Development">Hand off</button></div></div>`).join('')}</div>
-      ${shown.length > 300 ? `<div class="row-sub">Showing 300 of ${shown.length}: search to narrow it.</div>` : ''}`
+        <button class="btn sm" onclick="openHandoff('${esc(m.id)}')" title="Hand off to Member Development">Hand off</button></div></div>`).join('')}</div>${pager('onb', shown.length)}`
       : `<div class="empty">${rows.length ? 'Nobody at this stage.' : 'Every member is in a Growth Ring.'}</div>`}`;
 }
 async function setOnbStage(id, stage, sel){
