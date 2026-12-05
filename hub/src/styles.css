@@ -19,7 +19,7 @@ html, body, #root { height: 100%; }
 html { overflow-y: scroll; scrollbar-gutter: stable; }
 /* Netlify's "Powered by Netlify" badge: not part of this product */
 #nl-badge-frame, #nl-hud-frame { display: none !important; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
 h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -.01em; margin: 0; }
 h1 { font-size: 26px; line-height: 1.2; }
 h2 { font-size: 17px; }
