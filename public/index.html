@@ -509,6 +509,14 @@
   /* Rep picker */
   .rp{position:relative;display:inline-block;}
   .more-row{padding:10px 0 8px;text-align:center;}
+  .pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px;}
+  .pg-count{font-size:13px;color:var(--ink-muted);}
+  .pg-btns{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+  .pg-num{min-width:34px;height:32px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px;cursor:pointer;}
+  .pg-num:hover{border-color:var(--primary);}
+  .pg-num.on{background:var(--primary);border-color:var(--primary);color:var(--primary-ink);font-weight:600;cursor:default;}
+  .pg-gap{padding:0 4px;color:var(--ink-muted);}
+  @media (max-width:480px){ .pg-word{display:none;} .pg-num{min-width:32px;padding:0 6px;} }
   .rp-btn{display:flex;align-items:center;gap:9px;min-width:220px;max-width:300px;padding:6px 12px 6px 6px;
     background:var(--surface);border:1px solid var(--line);border-radius:999px;cursor:pointer;
     color:var(--ink);font-size:14px;text-align:left;transition:border-color .15s,box-shadow .15s;}
@@ -1927,20 +1935,39 @@ let loading = false;
  * what made the app feel heavy. Rendering a page at a time keeps every
  * interaction under a frame; "Show more" adds the next page.
  */
-const PAGE = 25;   // a screenful; "Show more" adds another
-let pageSize = {};
-function pageOf(key){ return pageSize[key] || PAGE; }
-function showMore(key, total){
-  pageSize[key] = pageOf(key) + PAGE;
-  if(pageSize[key] > total) pageSize[key] = total;
+const PAGE = 25;   // rows on one page
+let pageNo = {};   // which page each list is on, from 0
+function pageCount(total){ return Math.max(1, Math.ceil(total / PAGE)); }
+function pageAt(key, total){ return Math.min(pageNo[key] || 0, pageCount(total) - 1); }
+/** The rows of the page this list is on */
+function pageSlice(key, rows){ const p = pageAt(key, rows.length); return rows.slice(p * PAGE, p * PAGE + PAGE); }
+function goPage(key, n){
+  pageNo[key] = Math.max(0, n);
   renderContent();
+  // Back to where the list starts, so the new page is read from its top
+  const top = document.getElementById('pg-' + key);
+  if(top) top.scrollIntoView({block:'start'}); else window.scrollTo(0, 0);
 }
-function resetPaging(){ pageSize = {}; }
-function moreButton(key, shown, total){
-  if(shown >= total) return '';
-  return `<div class="btnrow" style="margin-top:12px;justify-content:center">
-    <button class="btn" onclick="showMore('${key}', ${total})">
-      Show ${Math.min(PAGE, total - shown)} more · ${shown} of ${total}</button></div>`;
+function resetPaging(){ pageNo = {}; }
+/** Where a paged list starts: goPage scrolls here */
+function pageTop(key){ return `<span id="pg-${key}" style="display:block;scroll-margin-top:90px"></span>`; }
+/** "26–50 of 586" with Previous, page numbers and Next */
+function pager(key, total){
+  const n = pageCount(total);
+  if(n <= 1) return '';
+  const p = pageAt(key, total);
+  const nums = [...new Set([0, p - 1, p, p + 1, n - 1])].filter(i => i >= 0 && i < n).sort((a, b) => a - b);
+  let last = -1, btns = '';
+  for(const i of nums){
+    if(i - last > 1) btns += '<span class="pg-gap">…</span>';
+    btns += `<button class="pg-num${i === p ? ' on' : ''}" ${i === p ? 'aria-current="page"' : ''} onclick="goPage('${key}', ${i})">${i + 1}</button>`;
+    last = i;
+  }
+  return `<nav class="pager" aria-label="Pages">
+    <span class="pg-count">${p * PAGE + 1}–${Math.min(total, p * PAGE + PAGE)} of ${total}</span>
+    <span class="pg-btns"><button class="btn sm" ${p === 0 ? 'disabled' : ''} onclick="goPage('${key}', ${p - 1})" aria-label="Previous page">‹<span class="pg-word"> Previous</span></button>
+    ${btns}
+    <button class="btn sm" ${p >= n - 1 ? 'disabled' : ''} onclick="goPage('${key}', ${p + 1})" aria-label="Next page"><span class="pg-word">Next </span>›</button></span></nav>`;
 }
 
 /**
@@ -3725,10 +3752,10 @@ function vReports(){
       <div class="btnrow" style="margin-top:10px"><button class="btn primary sm" onclick="exportReport()">Export CSV</button>
       <button class="btn sm" onclick="window.print()">Print</button></div></div>
     <div class="tbl-wrap"><table class="rep"><thead><tr>${r.cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.length?rows.slice(0, pageOf('report')).map(row=>`<tr>${row.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')
+      <tbody>${rows.length?pageSlice('report', rows).map(row=>`<tr>${row.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')
         :`<tr><td colspan="${r.cols.length}" style="color:var(--ink-muted);padding:18px">Nothing to show.</td></tr>`}</tbody></table></div>
-    ${moreButton('report', Math.min(pageOf('report'), rows.length), rows.length)}
-    ${rows.length > pageOf('report') ? `<div class="row-sub" style="margin-top:8px">Export includes all ${rows.length} rows.</div>` : ''}`;
+    ${pager('report', rows.length)}
+    ${rows.length > PAGE ? `<div class="row-sub" style="margin-top:8px">Export includes all ${rows.length} rows.</div>` : ''}`;
 }
 function exportReport(){
   const r=REPORTS[ui.report];
@@ -3748,8 +3775,8 @@ function vMembersAll(){
   if(ui.filter==='renewing') list=list.filter(m=>m.renews&&days(m.renews)<=90&&days(m.renews)>=0&&m.status==='active');
 
   const facs = S.facilitators.filter(f=>!q||f.name.toLowerCase().includes(q));
-  const facShown = facs.slice(0, pageOf('facs'));
-  const shown = list.slice(0, pageOf('members'));
+  const facShown = pageSlice('facs', facs);
+  const shown = pageSlice('members', list);
 
   return `<div class="section-head"><div><h2>Members</h2><div class="sub">Everyone in the network, across all reps.</div></div>
     <button class="btn" onclick="ui.report=ui.filter==='noconf'?'conf-missing':'member-directory';exportReport()">Export CSV</button></div>
@@ -3765,8 +3792,9 @@ function vMembersAll(){
       <div class="row-main"><div class="row-title">${esc(f.name)}</div>
       <div class="row-sub">${esc(f.business||'—')}</div></div></div>`).join('')
       || emptyState('facilitators')}
-    ${moreButton('facs', facShown.length, facs.length)}</details>
+    ${pager('facs', facs.length)}</details>
 
+    ${pageTop('members')}
     <h3 class="sub-h">Members · ${list.length}</h3>
     ${shown.map(m=>{const lc=lastContact(m.id);return `<div class="row clicky" onclick="openMember('${m.id}')">
       <div class="av">${initials(m.name)}</div>
@@ -3774,7 +3802,7 @@ function vMembersAll(){
       <div class="row-sub">${esc(m.business||'—')}${m.ringNames&&m.ringNames.length?' · '+esc(m.ringNames[0]):''}${ui.filter==='noconf'?' · rep '+esc(pname(m.repId)||'none'):''} · last spoke ${lc?fmt(lc.date):'never'}</div></div>
       ${m.renews&&days(m.renews)<=90&&days(m.renews)>=0?`<span class="tag soon">renews ${fmtShort(m.renews)}</span>`:''}</div>`;}).join('')
       || (q ? `<div class="empty">Nobody matches that.</div>` : emptyState('members'))}
-    ${moreButton('members', shown.length, list.length)}`;
+    ${pager('members', list.length)}`;
 }
 
 /* ── selecting rings for a bulk edit ── */
@@ -3889,7 +3917,7 @@ function vAllRings(){
       <span class="btnrow"><button class="btn sm primary" onclick="openBulkEdit()">Set details</button>
       <button class="btn sm" onclick="bulkClear()">Clear</button></span></div>`:''}</div>
     ${listed.length ? '' : `<div class="empty">No rings in this group.</div>`}
-    ${listed.slice(0, pageOf('rings')).map(r=>{
+    ${pageSlice('rings', listed).map(r=>{
       const h = ringHealth(r);
       const picked = bulkPick.has(r.id);
       return `<div class="row">
@@ -3905,7 +3933,7 @@ function vAllRings(){
         </div>
       </div>`;
     }).join('')}
-    ${moreButton('rings', Math.min(pageOf('rings'), listed.length), listed.length)}`;
+    ${pager('rings', listed.length)}`;
 }
 
 /* Retention, worked out on the server from Zoho Memberships (see /stats/retention) */
