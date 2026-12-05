@@ -508,6 +508,7 @@
 
   /* Rep picker */
   .rp{position:relative;display:inline-block;}
+  .more-row{padding:10px 0 8px;text-align:center;}
   .rp-btn{display:flex;align-items:center;gap:9px;min-width:220px;max-width:300px;padding:6px 12px 6px 6px;
     background:var(--surface);border:1px solid var(--line);border-radius:999px;cursor:pointer;
     color:var(--ink);font-size:14px;text-align:left;transition:border-color .15s,box-shadow .15s;}
@@ -2220,6 +2221,11 @@ function toggleRepPicker(btn){
   pop.hidden = !opening;
   btn.parentNode.classList.toggle('open', opening);
   if(opening){
+    // Open toward the side with room: a picker at the left edge must not hang off the screen
+    pop.style.left = pop.style.right = '';
+    const r = pop.getBoundingClientRect();
+    if(r.left < 8){ pop.style.left = '0'; pop.style.right = 'auto'; }
+    else if(r.right > window.innerWidth - 8){ pop.style.right = '0'; pop.style.left = 'auto'; }
     const s = pop.querySelector('.rp-search');
     if(s){ s.value=''; filterRepPicker(s); s.focus({preventScroll:true}); }
     const on = pop.querySelector('.rp-item.on'); if(on) on.scrollIntoView({block:'nearest'});
@@ -3968,6 +3974,13 @@ function attritionTile(){
     + (q ? `<div class="stat click" onclick="${go}">
     <div class="n" style="color:var(--rust)">${q.rate == null ? '—' : q.rate + '%'}</div><div class="l">Attrition this quarter<br><span style="font-size:10px;opacity:.7">${q.lost} left since ${esc(fmtShort(q.from))}</span></div></div>` : '');
 }
+/** A long list cut to the first few, with a button to see the rest (and fold it again) */
+function shortList(key, rows, n = 5){
+  ui.more = ui.more || {};
+  const all = !!ui.more[key], shown = all ? rows : rows.slice(0, n);
+  const btn = rows.length > n ? `<div class="more-row"><button class="btn sm ghost" onclick="ui.more['${key}']=${!all};renderContent()">${all ? 'Show fewer' : 'Show all ' + rows.length}</button></div>` : '';
+  return shown.join('') + btn;
+}
 function vInsights(){
   const exits=exitInterviews();
   const counts={}; exits.forEach(e=>{const k=e.exitReason||'Not recorded'; counts[k]=(counts[k]||0)+1;});
@@ -3995,15 +4008,15 @@ function vInsights(){
       <em>Retained</em> is, of everyone whose membership was running on 1 January, how many still have one.
       ${R.leftNoDate ? `<br><strong style="display:inline">${R.leftNoDate} inactive membership${R.leftNoDate===1?' has':'s have'} no end date</strong> in Zoho, so ${R.leftNoDate===1?'it is':'they are'} not counted in a month — filling those in makes Left exact.` : ''}</div>
     <h3 class="sub-h" id="leftList">Who left in ${R.year} · ${R.left}</h3>
-    ${R.leftList.length ? `<div class="card" style="padding:4px 15px">${R.leftList.map(l => `<div class="row ${S.members.some(m=>m.id===l.id)?'clicky':''}" ${S.members.some(m=>m.id===l.id)?`onclick="openMember('${l.id}')"`:''}>
+    ${R.leftList.length ? `<div class="card" style="padding:4px 15px">${shortList('left', R.leftList.map(l => `<div class="row ${S.members.some(m=>m.id===l.id)?'clicky':''}" ${S.members.some(m=>m.id===l.id)?`onclick="openMember('${l.id}')"`:''}>
       <div class="row-main"><div class="row-title">${esc(l.name)} ${l.tier?`<span class="tag tier tier-${esc(l.tier.toLowerCase().replace(/\s+/g,'-'))}">${esc(l.tier)}</span>`:''}</div>
-        <div class="row-sub">Membership ended ${fmt(l.ended)}${l.reason?' · reason: '+esc(l.reason):''}</div></div></div>`).join('')}</div>`
+        <div class="row-sub">Membership ended ${fmt(l.ended)}${l.reason?' · reason: '+esc(l.reason):''}</div></div></div>`))}</div>`
       : `<div class="empty">Nobody has left this year.</div>`}
     <h3 class="sub-h" id="joinedList">Who joined in ${R.year} · ${R.joined}</h3>
-    ${(R.joinedList || []).length ? `<div class="card" style="padding:4px 15px">${R.joinedList.map(j => { const here = S.members.some(m => m.id === j.id);
+    ${(R.joinedList || []).length ? `<div class="card" style="padding:4px 15px">${shortList('joined', R.joinedList.map(j => { const here = S.members.some(m => m.id === j.id);
       return `<div class="row ${here?'clicky':''}" ${here?`onclick="openMember('${j.id}')"`:''}>
       <div class="row-main"><div class="row-title">${esc(j.name)} ${j.tier?`<span class="tag tier tier-${esc(j.tier.toLowerCase().replace(/\s+/g,'-'))}">${esc(j.tier)}</span>`:''}</div>
-        <div class="row-sub">Paid membership started ${fmt(j.joined)}</div></div></div>`; }).join('')}</div>`
+        <div class="row-sub">Paid membership started ${fmt(j.joined)}</div></div></div>`; }))}</div>`
       : (R.joinedList ? `<div class="empty">Nobody has joined yet this year.</div>` : `<div class="row-sub">Refresh to see the list.</div>`)}`;
   return head + top + `
     <h3 class="sub-h">Reasons given for leaving</h3>
@@ -4012,9 +4025,9 @@ function vInsights(){
       <div style="display:flex;justify-content:space-between;font-size:13.5px"><span>${esc(k)}</span><strong>${v}</strong></div>
       <div class="bar"><span style="width:${(v/max)*100}%"></span></div></div>`).join('')||`<div class="empty">No exit interviews recorded yet.</div>`}
     ${exits.length ? `<h3 class="sub-h">Each exit interview</h3>` : ''}
-    ${exits.map(e=>`<div class="row"><div class="row-main"><div class="row-title">${esc(e.who)}</div>
+    ${shortList('exits', exits.map(e=>`<div class="row"><div class="row-main"><div class="row-title">${esc(e.who)}</div>
       <div class="row-sub">${esc(exitBy(e))} · ${fmt(e.date)} · would return: ${esc(e.wouldReturn||'—')}${e.notes?' · '+esc(e.notes):''}</div></div>
-      <span class="tag later">${esc(e.exitReason||'—')}</span></div>`).join('')}`;
+      <span class="tag later">${esc(e.exitReason||'—')}</span></div>`))}`;
 }
 
 /**
