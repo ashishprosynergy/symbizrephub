@@ -116,6 +116,9 @@ const ACTION: Record<string, string> = {
   'hub.membership.set': 'Changed a role', 'hub.membership.remove': 'Took someone out of a workspace', 'hub.invite': 'Invited someone',
   'hub.invite.resent': 'Sent an invite again', 'hub.sales.assign': 'Gave a lead to someone', 'handoff.updated': 'Updated a hand-off',
   'hub.item.add': 'Added an L10 item', 'hub.item.remove': 'Removed an L10 item', 'hub.meeting.add': 'Set up a meeting', 'hub.meeting.remove': 'Removed a meeting',
+  'hub.item.cascade': 'Passed an L10 message to another team', 'hub.l10.agenda': 'Changed the L10 agenda', 'hub.l10.schedule': 'Changed the L10 day, time or link',
+  'hub.l10.start': 'Started an L10 meeting', 'hub.l10.end': 'Ended an L10 meeting', 'hub.sales.area': 'Changed a sales area', 'hub.sales.call': 'Logged a call',
+  'hub.sales.handoff': 'Handed a member to Member Support', 'hub.sales.settings': 'Changed Sales settings',
 };
 
 export function AuditLog() {

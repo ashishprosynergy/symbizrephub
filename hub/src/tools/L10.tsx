@@ -112,7 +112,7 @@ function Items({ ws, kind, d, team, act, compact }: { ws: string; kind: ItemKind
           {d.canManage && anyVotes && <button className="btn ghost small" onClick={() => { if (confirm("Clear everyone's votes for a fresh round?")) act(() => api(`/hub/ws/${ws}/l10/votes/clear`, { method: 'POST' })); }}>Clear votes</button>}</div>
       )}
       <Card title={compact ? undefined : `${list.length} ${kind === 'issue' ? (term === 'long' ? 'long-term ' : 'short-term ') : ''}${KIND_LABEL[kind]}${list.length === 1 ? '' : 's'}`}
-        action={compact ? undefined : <span className="nowrap">
+        action={compact ? undefined : <span className="card-acts">
           <label className="small check"><input type="checkbox" checked={mineOnly} onChange={e => setMineOnly(e.target.checked)} /> Only mine</label>{' '}
           {kind !== 'rock' && doneCount > 0 && <label className="small check"><input type="checkbox" checked={showDone} onChange={e => setShowDone(e.target.checked)} /> Show done ({doneCount})</label>}
         </span>}>
@@ -535,8 +535,8 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
                 <div className="l10-when-big">Every {DAYS[s.day]} at {clockOf(s.time)}</div>
                 <div className="muted small">{s.minutes} minutes{next ? ` · next on ${next.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}</div>
               </div>
-              <div className="nowrap">
-                {s.link && <a className="btn" href={s.link} target="_blank" rel="noreferrer"><Icon name="video" size={16} /> Join the video call</a>}{' '}
+              <div className="l10-when-btns">
+                {s.link && <a className="btn" href={s.link} target="_blank" rel="noreferrer"><Icon name="video" size={16} /> Join the video call</a>}
                 {d.canEdit ? <button className="btn primary" onClick={() => act(() => api(`/hub/ws/${ws}/l10/start`, { method: 'POST' }))}>Start the L10 meeting</button>
                   : <span className="muted small">Members of this workspace start the meeting.</span>}
               </div>
@@ -616,7 +616,7 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
       </div>
       {paused && <div className="l10-paused"><strong>Paused</strong> since {new Date(live.pausedAt!).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.
         It picks up at {a.label} when {runner ? 'you resume it' : `${firstName(nameOf(team, presenter) || 'the presenter')} resumes it`}. Lists can still be changed meanwhile.</div>}
-      <Card title={`${step + 1}. ${a.label}`} action={runner && !paused ? <span className="nowrap">
+      <Card title={`${step + 1}. ${a.label}`} action={runner && !paused ? <span className="card-acts">
         {step > 0 && <button className="btn ghost small" onClick={() => go(step - 1)}>Back</button>}{' '}
         {step < AG.length - 1 && <button className="btn primary small" onClick={() => go(step + 1)}>Next: {AG[step + 1].label}</button>}</span> : undefined}>
         <p className="muted">{hintOf(a)}</p>

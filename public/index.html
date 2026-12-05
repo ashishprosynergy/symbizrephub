@@ -4939,7 +4939,8 @@ function loadAccessBits(){
   if(accessBusy) return;
   accessBusy = true;
   Promise.all([
-    API.accessStatus().then(v => { accessStatus = v; }).catch(e => { accessStatus = { error: e.message }; }),
+    // Reps only see their own account here: the admin status call would just be refused
+    (isRep() ? Promise.resolve({}) : API.accessStatus()).then(v => { accessStatus = v; }).catch(e => { accessStatus = { error: e.message }; }),
     API.devices().then(v => { myDevices = v; }).catch(() => { myDevices = []; }),
   ]).finally(() => { accessBusy = false; refreshAccessScreen(); });
 }
@@ -7310,6 +7311,7 @@ function vMemberMap(){
   if(!API.live) return head + `<div class="empty">The map needs the live server.</div>`;
   loadMapData();            // once per visit, behind whatever is showing
   if(!mapData){ return head + `<div class="card skel-card" style="height:60vh"></div>`; }
+  if(mapData.error && /not linked to a Zoho contact/i.test(mapData.error)) return head + `<div class="empty">Your map fills in once the office links your login to your Zoho record. Ask them to do it from Team in Rep Hub.</div>`;
   if(mapData.error) return head + `<div class="callout rust"><strong>Could not load the map</strong>${esc(mapData.error)}
     <div class="btnrow" style="margin-top:9px"><button class="btn sm" onclick="mapData=null;renderContent()">Try again</button></div></div>`;
   const reps = [...new Map((mapData.members||[]).filter(m=>m.repId).map(m=>[m.repId,{id:m.repId,name:m.rep}])).values()];
