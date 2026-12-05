@@ -6,6 +6,7 @@ import { api, type Convo, type DirPerson, type DM } from '../api';
 import { ErrorBox, Icon, Loading, useLoad } from '../ui';
 import { go, linkProps } from '../router';
 import { timeOf } from './common';
+import { PhoneAlerts } from './PhoneAlerts';
 
 const read = () => window.dispatchEvent(new Event('hub:messages-read'));
 
@@ -106,6 +107,7 @@ export function Messages({ meId, withId }: { meId: string; withId: string }) {
       {problem && <ErrorBox error={problem} />}
       <div className={`dm card${withId ? ' has-thread' : ''}`}>
         <aside className="dm-side">
+          <PhoneAlerts />
           <div className="dm-new"><NewMessage people={people} onPick={id => go('/messages/' + id)} /></div>
           <div className="dm-list"><ConvoList convos={convos} withId={withId} onPick={id => go('/messages/' + id)} /></div>
         </aside>
@@ -164,6 +166,7 @@ export function ChatDock({ meId, path }: { meId: string; path: string }) {
       {!s.min && (s.withId
         ? <div className="dock-body dm-thread"><Thread key={s.withId} withId={s.withId} name={who} onChange={reload} compact /></div>
         : <div className="dock-body">
+            <PhoneAlerts compact />
             <div className="dm-new"><NewMessage people={people} onPick={id => set({ withId: id })} /></div>
             <div className="dm-list"><ConvoList convos={convos} withId="" onPick={id => set({ withId: id })} /></div>
           </div>)}
@@ -187,13 +190,12 @@ function Thread({ withId, name, onChange, onBack, compact }: { withId: string; n
     let stop = false;
     const pull = async () => {
       try {
-        const after = last.current;
+        const after = 0;   // the whole conversation each time: edits and removals show on both sides
         const r = await api<{ myId: string; other: { name: string }; messages: DM[] }>(`/hub/messages/with/${encodeURIComponent(withId)}${after ? `?after=${after}` : ''}`);
         if (stop) return;
         setMe(r.myId); setWho(r.other.name); setProblem('');
         if (r.messages.length) last.current = Math.max(last.current, r.messages[r.messages.length - 1].id);
-        setMsgs(m => !after || !m ? r.messages : [...m, ...r.messages.filter(x => !m.some(y => y.id === x.id))]);
-        if (r.messages.some(x => x.to === r.myId)) { read(); onChange(); }
+        setMsgs(m => { const fresh = r.messages.some(x => !m || !m.some(y => y.id === x.id)); if (fresh && r.messages.some(x => x.to === r.myId && !x.read)) { read(); onChange(); } return r.messages; });
       } catch (e) { if (!stop) setProblem((e as Error).message); }
     };
     pull();
@@ -211,7 +213,15 @@ function Thread({ withId, name, onChange, onBack, compact }: { withId: string; n
     } catch (e) { setProblem((e as Error).message); }
     setSending(false);
   }
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState('');
+  async function saveEdit(m: DM) {
+    const body = draft.trim(); if (!body) return;
+    try { const n = await api<DM>(`/hub/messages/${m.id}`, { method: 'PUT', json: { body } }); setMsgs(x => (x || []).map(y => y.id === m.id ? n : y)); setEditing(null); onChange(); }
+    catch (e) { setProblem((e as Error).message); }
+  }
   async function remove(m: DM) {
+    if (!confirm('Delete this message? It is removed for both of you.')) return;
     try { await api(`/hub/messages/${m.id}`, { method: 'DELETE' }); setMsgs(x => (x || []).map(y => y.id === m.id ? { ...y, deleted: true, body: '' } : y)); onChange(); }
     catch (e) { setProblem((e as Error).message); }
   }
@@ -235,8 +245,21 @@ function Thread({ withId, name, onChange, onBack, compact }: { withId: string; n
               {head && <div className="chat-day">{day}</div>}
               <div className={`chat-msg${m.from === me ? ' mine' : ''}${same ? ' same' : ''}`}>
                 {!same && <div className="chat-who"><strong>{m.from === me ? 'You' : who}</strong> <span className="tiny muted">{timeOf(m.at)}</span></div>}
-                <div className="chat-body">{m.deleted ? <em className="muted">Message removed</em> : m.body}
-                  {m.from === me && !m.deleted && <button className="linkish tiny chat-del" onClick={() => remove(m)} aria-label="Remove message">remove</button>}</div>
+                {editing === m.id ? (
+                  <div className="dm-edit">
+                    <textarea rows={2} value={draft} onChange={e => setDraft(e.target.value)} aria-label="Change your message" autoFocus
+                      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(m); } if (e.key === 'Escape') setEditing(null); }} />
+                    <div className="dm-edit-btns"><button type="button" className="btn ghost small" onClick={() => setEditing(null)}>Cancel</button>
+                      <button type="button" className="btn primary small" disabled={!draft.trim()} onClick={() => saveEdit(m)}>Save</button></div>
+                  </div>
+                ) : (
+                  <div className="chat-body">{m.deleted ? <em className="muted">Message deleted</em> : m.body}
+                    {m.edited && <span className="tiny muted"> (edited)</span>}
+                    {m.from === me && !m.deleted && <span className="dm-acts">
+                      <button type="button" className="dm-act" onClick={() => { setEditing(m.id); setDraft(m.body); }} title="Edit" aria-label="Edit this message"><Icon name="edit" size={13} /> Edit</button>
+                      <button type="button" className="dm-act" onClick={() => remove(m)} title="Delete" aria-label="Delete this message"><Icon name="trash" size={13} /> Delete</button>
+                    </span>}</div>
+                )}
               </div>
             </div>
           );

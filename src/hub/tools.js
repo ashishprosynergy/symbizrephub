@@ -761,7 +761,9 @@ function mount(r, deps) {
 
   /* ── private messages: one person to another. Only the two of them can read them;
         nobody else, the owner included, is shown them. ── */
-  const dmOut = m => ({ id: m.id, from: m.from_id, to: m.to_id, body: m.deleted ? '' : m.body, deleted: !!m.deleted, read: !!m.read_at, at: m.created_at });
+  const dmOut = m => ({ id: m.id, from: m.from_id, to: m.to_id, body: m.deleted ? '' : m.body, deleted: !!m.deleted, read: !!m.read_at, at: m.created_at,
+    edited: !m.deleted && !!m.edited_at });
+  const dmNotify = require('./dmnotify');
   const otherPerson = async (req, res) => {
     const id = String(req.params.userId || '');
     if (id === req.user.id) { res.status(400).json({ error: 'That is you' }); return null; }
@@ -804,6 +806,7 @@ function mount(r, deps) {
       ? await query(`SELECT * FROM hub_dm WHERE ${pair} AND id > $4 ORDER BY id LIMIT 200`, [ORG, me, other.id, after])
       : (await query(`SELECT * FROM hub_dm WHERE ${pair} ORDER BY id DESC LIMIT 200`, [ORG, me, other.id])).reverse();
     await query('UPDATE hub_dm SET read_at = now() WHERE org_id = $1 AND to_id = $2 AND from_id = $3 AND read_at IS NULL', [ORG, me, other.id]);
+    await dmNotify.onRead(me, other.id).catch(() => {});
     res.set('Cache-Control', 'no-store');
     res.json({ myId: me, other: { userId: other.id, name: other.name }, messages: rows.map(dmOut) });
   }));
@@ -813,7 +816,40 @@ function mount(r, deps) {
     const body = String(req.body?.body || '').trim().slice(0, 4000);
     if (!body) return res.status(400).json({ error: 'Write a message' });
     const [row] = await query('INSERT INTO hub_dm (org_id, from_id, to_id, body) VALUES ($1,$2,$3,$4) RETURNING *', [ORG, req.user.id, other.id, body]);
+    // The bell and their phone. A failure there never loses the message itself.
+    const me = await require('../db').q.userById(req.user.id).catch(() => null);
+    await dmNotify.onNewMessage(row, (me && me.name) || 'Someone').catch(e => console.error('[dm notify]', e.message));
     res.status(201).json(dmOut(row));
+  }));
+
+  /** Change the words of a message I sent */
+  r.put('/hub/messages/:id', auth.authRequired, wrap(async (req, res) => {
+    const m = await one('SELECT * FROM hub_dm WHERE id = $1 AND org_id = $2', [Number(req.params.id) || 0, ORG]);
+    if (!m || (m.from_id !== req.user.id && m.to_id !== req.user.id)) return res.status(404).json({ error: 'Not found' });
+    if (m.from_id !== req.user.id) return res.status(403).json({ error: 'You can only change your own messages' });
+    if (m.deleted) return res.status(400).json({ error: 'That message was removed' });
+    const body = String(req.body?.body || '').trim().slice(0, 4000);
+    if (!body) return res.status(400).json({ error: 'Write a message, or remove it instead' });
+    const [row] = await query('UPDATE hub_dm SET body = $2, edited_at = now() WHERE id = $1 RETURNING *', [m.id, body]);
+    res.json(dmOut(row));
+  }));
+
+  /* ── phone notifications for private messages (Web Push) ── */
+  r.get('/hub/push', auth.authRequired, wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ publicKey: await dmNotify.publicKey(), devices: await dmNotify.devices(req.user.id) });
+  }));
+  r.post('/hub/push', auth.authRequired, wrap(async (req, res) => {
+    await dmNotify.subscribe(req.user.id, req.body && req.body.subscription);
+    res.json({ ok: true, devices: await dmNotify.devices(req.user.id) });
+  }));
+  r.delete('/hub/push', auth.authRequired, wrap(async (req, res) => {
+    await dmNotify.unsubscribe(req.user.id, req.body && req.body.endpoint);
+    res.json({ ok: true, devices: await dmNotify.devices(req.user.id) });
+  }));
+  r.post('/hub/push/test', auth.authRequired, wrap(async (req, res) => {
+    const sent = await dmNotify.pushTo(req.user.id, { title: 'Symbiz Hub', body: 'Phone notifications are on. Private messages will show up here.', url: '/hub/messages', tag: 'dm-test' });
+    res.json({ sent });
   }));
 
   r.delete('/hub/messages/:id', auth.authRequired, wrap(async (req, res) => {

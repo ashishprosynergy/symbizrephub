@@ -145,7 +145,7 @@ export interface L10Data {
   agenda: AgendaSection[]; votesEach: number;
 }
 export interface ChatMsg { id: number; userId: string; name: string; body: string; deleted: boolean; at: string }
-export interface DM { id: number; from: string; to: string; body: string; deleted: boolean; read: boolean; at: string }
+export interface DM { id: number; from: string; to: string; body: string; deleted: boolean; read: boolean; at: string; edited?: boolean }
 export interface Convo { userId: string; name: string; unread: number; last: { body: string; deleted: boolean; at: string; mine: boolean } }
 export interface Note { id: number; ws: string | null; text: string; link: string | null; read: boolean; at: string }
 export interface DirPerson {

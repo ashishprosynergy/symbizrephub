@@ -8,7 +8,7 @@
  *   - fonts and map libraries: saved copy first, refreshed in the background
  *   - the API: never cached here (the app keeps its own data)
  */
-const VERSION = 'rephub-v2';
+const VERSION = 'rephub-v3';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', e => {
@@ -47,5 +47,25 @@ self.addEventListener('fetch', e => {
     const hit = await c.match(req);
     const fresh = fetch(req).then(res => { if (res.ok || res.type === 'opaque') c.put(req, res.clone()); return res; }).catch(() => hit);
     return hit || fresh;
+  }));
+});
+
+/* Symbiz Hub: a notification for a new private message (sent by the server
+   with Web Push), and opening the conversation when it is tapped */
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Symbiz Hub', {
+    body: d.body || 'You have a new message', tag: d.tag || 'symbiz-hub', renotify: true,
+    icon: '/symbiz-mark.png', badge: '/symbiz-mark.png', data: { url: d.url || '/hub/messages' },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || '/hub/messages', self.location.origin).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const hub = list.find(c => new URL(c.url).pathname.startsWith('/hub'));
+    if (hub) return hub.navigate(url).then(c => (c || hub).focus()).catch(() => hub.focus());
+    return self.clients.openWindow(url);
   }));
 });

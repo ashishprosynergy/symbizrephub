@@ -25,7 +25,8 @@
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^6.9.14",
     "pg": "^8.12.0",
-    "serverless-http": "^3.2.0"
+    "serverless-http": "^3.2.0",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.23",

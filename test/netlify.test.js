@@ -3891,3 +3891,76 @@ describe('Private messages between two people, and ending an L10 early', () => {
     await db.q.setSetting('owner_user_id', ''); require('../src/access').clear();
   });
 });
+
+describe('Private messages: edit, the bell, the unread email and phone notifications', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`, rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  let a, b, c;
+
+  before(async () => {
+    const users = (await db.q.allUsers()).slice(0, 3);
+    [a, b, c] = users.map(u => ({ id: u.id, token: auth.issue({ id: u.id, role: u.role, name: u.name }) }));
+    await db.query('DELETE FROM hub_dm');
+  });
+  after(async () => { await db.query('DELETE FROM hub_dm'); await db.query('DELETE FROM hub_push'); await db.query("DELETE FROM hub_notifications WHERE link LIKE '/messages/%'"); });
+
+  test('the writer can change a message; nobody else can', async () => {
+    const m = J(await invoke('POST', `/hub/messages/with/${b.id}`, { token: a.token, body: { body: 'Sample first try' } }));
+    assert.equal((await invoke('PUT', `/hub/messages/${m.id}`, { token: b.token, body: { body: 'not mine' } })).statusCode, 403);
+    assert.equal((await invoke('PUT', `/hub/messages/${m.id}`, { token: c.token, body: { body: 'not mine' } })).statusCode, 404);
+    assert.equal((await invoke('PUT', `/hub/messages/${m.id}`, { token: a.token, body: { body: '  ' } })).statusCode, 400);
+    const changed = await invoke('PUT', `/hub/messages/${m.id}`, { token: a.token, body: { body: 'Sample fixed' } });
+    assert.equal(changed.statusCode, 200);
+    assert.equal(J(changed).edited, true);
+    const seen = J(await invoke('GET', `/hub/messages/with/${a.id}`, { token: b.token })).messages.find(x => x.id === m.id);
+    assert.equal(seen.body, 'Sample fixed');
+    assert.equal(seen.edited, true, 'the reader sees it was changed');
+    await invoke('DELETE', `/hub/messages/${m.id}`, { token: a.token });
+    assert.equal((await invoke('PUT', `/hub/messages/${m.id}`, { token: a.token, body: { body: 'back' } })).statusCode, 400, 'a deleted message stays deleted');
+  });
+
+  test('the bell: one line per conversation, cleared when it is read', async () => {
+    await invoke('POST', `/hub/messages/with/${c.id}`, { token: a.token, body: { body: 'Sample one' } });
+    await invoke('POST', `/hub/messages/with/${c.id}`, { token: a.token, body: { body: 'Sample two' } });
+    const notes = () => db.query('SELECT * FROM hub_notifications WHERE user_id = $1 AND link = $2 AND read_at IS NULL', [c.id, '/messages/' + a.id]);
+    const before = await notes();
+    assert.equal(before.length, 1, 'two messages, one bell line');
+    assert.match(before[0].text, /sent you a message/);
+    assert.doesNotMatch(before[0].text, /Sample/, 'the bell does not show the message itself');
+    await invoke('GET', `/hub/messages/with/${a.id}`, { token: c.token });
+    assert.equal((await notes()).length, 0, 'reading the conversation clears it');
+  });
+
+  test('a message still unread after 10 minutes is counted in one email, once', async () => {
+    const dm = require('../src/hub/dmnotify');
+    await db.query('DELETE FROM hub_dm');
+    const fresh = J(await invoke('POST', `/hub/messages/with/${b.id}`, { token: a.token, body: { body: 'Sample unread' } }));
+    assert.equal((await dm.runDmNudge({ dryRun: true })).emails, 0, 'not before 10 minutes');
+    await db.query("UPDATE hub_dm SET created_at = now() - interval '20 minutes' WHERE id = $1", [fresh.id]);
+    assert.equal((await dm.runDmNudge({ dryRun: true })).emails, 1);
+    assert.equal((await dm.runDmNudge({ dryRun: true })).emails, 0, 'never twice for the same message');
+    const read = J(await invoke('POST', `/hub/messages/with/${c.id}`, { token: a.token, body: { body: 'Sample read in time' } }));
+    await invoke('GET', `/hub/messages/with/${a.id}`, { token: c.token });
+    await db.query("UPDATE hub_dm SET created_at = now() - interval '20 minutes' WHERE id = $1", [read.id]);
+    assert.equal((await dm.runDmNudge({ dryRun: true })).emails, 0, 'nothing for a message already read');
+  });
+
+  test('a device can be switched on and off for phone notifications', async () => {
+    const key = J(await invoke('GET', '/hub/push', { token: a.token }));
+    assert.ok(key.publicKey && key.publicKey.length > 40, 'the site has a push key');
+    assert.equal(J(await invoke('GET', '/hub/push', { token: b.token })).publicKey, key.publicKey, 'the same key for everyone');
+    assert.equal((await invoke('POST', '/hub/push', { token: a.token, body: { subscription: { endpoint: 'not a url' } } })).statusCode, 400);
+    const sub = { endpoint: 'https://push.example.test/sample-device', keys: { p256dh: 'BSampleKey', auth: 'SampleAuth' } };
+    assert.equal(J(await invoke('POST', '/hub/push', { token: a.token, body: { subscription: sub } })).devices, 1);
+    assert.equal(J(await invoke('POST', '/hub/push', { token: a.token, body: { subscription: sub } })).devices, 1, 'the same device counted once');
+    assert.equal(J(await invoke('DELETE', '/hub/push', { token: a.token, body: { endpoint: sub.endpoint } })).devices, 0);
+    assert.equal((await invoke('GET', '/hub/push')).statusCode, 401);
+  });
+});

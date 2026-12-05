@@ -637,6 +637,19 @@ CREATE TABLE IF NOT EXISTS hub_dm (
 );
 CREATE INDEX IF NOT EXISTS idx_hub_dm_to ON hub_dm (to_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_hub_dm_from ON hub_dm (from_id, id);
+ALTER TABLE hub_dm ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
+ALTER TABLE hub_dm ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ;
+-- Devices that get a phone notification for a new private message (Web Push)
+CREATE TABLE IF NOT EXISTS hub_push (
+  id          SERIAL PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  user_id     TEXT NOT NULL,
+  endpoint    TEXT NOT NULL,
+  p256dh      TEXT NOT NULL,
+  auth        TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_push_user ON hub_push (user_id);
 -- The bell in the top bar
 CREATE TABLE IF NOT EXISTS hub_notifications (
   id          SERIAL PRIMARY KEY,

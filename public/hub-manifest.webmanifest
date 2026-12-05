@@ -1,0 +1,24 @@
+{
+  "name": "Symbiz Hub",
+  "short_name": "Symbiz Hub",
+  "description": "Every Symbiz department in one place.",
+  "start_url": "/hub/",
+  "scope": "/hub/",
+  "display": "standalone",
+  "background_color": "#F2F5EC",
+  "theme_color": "#2E5132",
+  "icons": [
+    {
+      "src": "/symbiz-mark.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
