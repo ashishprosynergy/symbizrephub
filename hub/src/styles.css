@@ -399,7 +399,12 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .dm { display: grid; grid-template-columns: 300px 1fr; height: calc(100vh - 215px); min-height: 420px; padding: 0; overflow: hidden; }
 .dm-side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .dm-new { padding: 12px; border-bottom: 1px solid var(--line); }
-.dm-new select { width: 100%; }
+.dm-new select, .person-pick input { width: 100%; }
+.person-pick-list { list-style: none; margin: 8px 0 0; padding: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.person-pick-list li { padding: 8px 10px; border-radius: 6px; font-size: 14px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-pick-list li.on { background: var(--surface-2); }
+.person-pick-list li.none { cursor: default; white-space: normal; }
+.dock-body .person-pick-list { max-height: 200px; }
 .dm-list { overflow-y: auto; flex: 1; }
 .dm-item { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 11px 14px; font: inherit; color: inherit; cursor: pointer; }
 .dm-item:hover { background: var(--surface-2); }

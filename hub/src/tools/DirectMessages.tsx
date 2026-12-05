@@ -34,12 +34,41 @@ function useConvos(active: boolean) {
   return { convos, problem, reload: load };
 }
 
+/** Type a name to start a conversation. The matches stay inside the box, however many people there are. */
 function NewMessage({ people, onPick }: { people: DirPerson[]; onPick: (id: string) => void }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = people.filter(p => {
+    const hay = [p.name, p.title, p.email].filter(Boolean).join(' ').toLowerCase();
+    return words.every(w => hay.includes(w));
+  }).slice(0, 30);
+  const pick = (id: string) => { setQ(''); setOpen(false); onPick(id); };
   return (
-    <select value="" onChange={e => { if (e.target.value) onPick(e.target.value); }} aria-label="Start a new message">
-      <option value="">New message to…</option>
-      {people.map(p => <option key={p.userId} value={p.userId}>{p.name}{p.title ? ` (${p.title})` : ''}</option>)}
-    </select>
+    <div className="person-pick">
+      <input type="search" value={q} placeholder="New message: type a name…" aria-label="Start a new message: type a name" autoComplete="off"
+        role="combobox" aria-expanded={open} aria-controls="dm-pick-list"
+        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={e => { setQ(e.target.value); setOpen(true); setHi(0); }}
+        onKeyDown={e => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(h + 1, hits.length - 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
+          else if (e.key === 'Enter' && hits[hi]) { e.preventDefault(); pick(hits[hi].userId); }
+          else if (e.key === 'Escape') { setQ(''); setOpen(false); }
+        }} />
+      {open && (
+        <ul className="person-pick-list" id="dm-pick-list" role="listbox">
+          {hits.map((p, i) => (
+            <li key={p.userId} role="option" aria-selected={i === hi} className={i === hi ? 'on' : ''}
+              onMouseDown={e => { e.preventDefault(); pick(p.userId); }} onMouseEnter={() => setHi(i)}>
+              <strong>{p.name}</strong>{p.title && <span className="muted"> · {p.title}</span>}
+            </li>
+          ))}
+          {!hits.length && <li className="muted none">{people.length ? 'Nobody by that name.' : 'Loading people…'}</li>}
+        </ul>
+      )}
+    </div>
   );
 }
 
