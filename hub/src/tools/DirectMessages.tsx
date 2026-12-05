@@ -45,10 +45,13 @@ function NewMessage({ people, onPick }: { people: DirPerson[]; onPick: (id: stri
     const hay = [p.name, p.title, p.email].filter(Boolean).join(' ').toLowerCase();
     return words.every(w => hay.includes(w));
   }).slice(0, 30);
+  const box = useRef<HTMLInputElement>(null);
   const pick = (id: string) => { setQ(''); setOpen(false); onPick(id); };
+  const close = () => { setQ(''); setOpen(false); box.current?.blur(); };
   return (
     <div className="person-pick">
-      <input type="search" value={q} placeholder="New message: type a name…" aria-label="Start a new message: type a name" autoComplete="off"
+      <div className="person-pick-row">
+      <input ref={box} type="search" value={q} placeholder="New message: type a name…" aria-label="Start a new message: type a name" autoComplete="off"
         role="combobox" aria-expanded={open} aria-controls="dm-pick-list"
         onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onChange={e => { setQ(e.target.value); setOpen(true); setHi(0); }}
@@ -56,8 +59,10 @@ function NewMessage({ people, onPick }: { people: DirPerson[]; onPick: (id: stri
           if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(h + 1, hits.length - 1)); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
           else if (e.key === 'Enter' && hits[hi]) { e.preventDefault(); pick(hits[hi].userId); }
-          else if (e.key === 'Escape') { setQ(''); setOpen(false); }
+          else if (e.key === 'Escape') close();
         }} />
+      {(open || q) && <button type="button" className="pick-x" onMouseDown={e => { e.preventDefault(); close(); }} aria-label="Close the list" title="Close"><Icon name="x" size={14} /></button>}
+      </div>
       {open && (
         <ul className="person-pick-list" id="dm-pick-list" role="listbox">
           {hits.map((p, i) => (

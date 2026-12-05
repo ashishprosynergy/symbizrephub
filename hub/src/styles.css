@@ -414,6 +414,11 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .dm-side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .dm-new { padding: 12px; border-bottom: 1px solid var(--line); }
 .dm-new select, .person-pick input { width: 100%; }
+.person-pick-row { position: relative; }
+.person-pick-row input { padding-right: 40px; }
+.person-pick-row input::-webkit-search-cancel-button { display: none; }
+.pick-x { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 6px; background: none; color: var(--ink-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.pick-x:hover, .pick-x:focus-visible { background: var(--surface-2); color: var(--ink); }
 .person-pick-list { list-style: none; margin: 8px 0 0; padding: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .person-pick-list li { padding: 8px 10px; border-radius: 6px; font-size: 14px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-pick-list li.on { background: var(--surface-2); }
