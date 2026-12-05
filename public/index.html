@@ -52,6 +52,7 @@
   /* Always reserve the scrollbar's space, so moving between a short page and
      a long one doesn't nudge the whole layout sideways. */
   html{overflow-y:scroll;scrollbar-gutter:stable;}
+  @media (hover:hover) and (pointer:fine){ html,body{overscroll-behavior:none;} }
   :root{--serif:'Fraunces',Georgia,serif;--sans:'Work Sans',system-ui,sans-serif}
   body{background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;min-height:100vh;font-size:15px;overflow-x:clip;}
   h1,h2,h3,.wordmark{font-family:var(--serif);font-weight:500;letter-spacing:-.012em;margin:0;}

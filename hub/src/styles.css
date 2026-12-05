@@ -17,6 +17,7 @@
 html, body, #root { height: 100%; }
 /* Always keep the scrollbar's space, so short and long pages line up and nothing slides sideways */
 html { overflow-y: scroll; scrollbar-gutter: stable; }
+@media (hover: hover) and (pointer: fine) { html, body { overscroll-behavior: none; } }
 /* Netlify's "Powered by Netlify" badge: not part of this product */
 #nl-badge-frame, #nl-hud-frame { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
