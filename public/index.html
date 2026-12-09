@@ -6168,7 +6168,11 @@ function vManager(){
     ${emptyState('reps', 'No rings are assigned to anyone yet.')}`;
 
   const totalRings  = cards.reduce((n,c)=>n+c.rings,0);
-  const totalMembers= cards.reduce((n,c)=>n+c.members,0);
+  // Active members, each counted once: Zoho's own count, the same as the
+  // Overview. Adding up ring sizes counted people in two rings twice and left
+  // out members with no ring (416 against 419, 9 Dec).
+  const totalMembers= (S.stats && typeof S.stats.activeMembers === 'number')
+    ? S.stats.activeMembers : S.members.filter(m=>m.status==='active').length;
   const avg         = totalRings / cards.length;
   const totalOverdue= cards.reduce((n,c)=>n+c.overdue,0);
   const totalLogged = cards.reduce((n,c)=>n+c.logged,0);
