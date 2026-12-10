@@ -10102,7 +10102,7 @@ function renderContentInner(el){
   if(v==='unaffiliated'){ el.innerHTML=vUnaffiliated(); return; }
   if(v==='resources'){ el.innerHTML=vResources(); return; }
   if(v==='doc'){ el.innerHTML=vDoc(); return; }
-  if(v==='timesheet'){ el.innerHTML=(isOffice() && !can('accounting'))?noAccess('Hours and expenses'):vTimesheet(); return; }
+  if(v==='timesheet'){ el.innerHTML=(isOffice() && !can('accounting'))?noAccess('Hours and expenses'):vTimesheet(); freshTimesheets(); return; }
   if(v==='visits'){ el.innerHTML=vVisits(); return; }
   if(v==='events'){ el.innerHTML=vEvents(); return; }
   if(v==='ar'){ el.innerHTML=vAR(); return; }
@@ -11595,6 +11595,33 @@ function vResources() {
 }
 
 /* ══════════════════ TIME AND EXPENSES ══════════════════ */
+/**
+ * Hours and expenses were read once at sign-in, so items another admin
+ * approved after that stayed "Submitted" here: the banner said 0 approved
+ * while Send (which asks the server) sent 8 (10 Dec). Read them again each
+ * time the page is shown, at most every 20 seconds, and redraw if they changed.
+ */
+let tsFetchedAt = 0, tsFetching = false;
+function freshTimesheets(){
+  if(!API.live || tsFetching || Date.now() - tsFetchedAt < 20000) return;
+  tsFetching = true;
+  Promise.all([API.time(), API.expenses(), isOffice() && can('accounting') ? API.accountingBatches().catch(() => null) : null])
+    .then(([t, x, b]) => {
+      tsFetchedAt = Date.now();
+      const nt = (t || []).map(adapt.timeEntry), nx = (x || []).map(adapt.expense);
+      const sig = (a, c) => JSON.stringify(a.map(r => [r.id, r.status])) + JSON.stringify(c.map(r => [r.id, r.status]));
+      const changed = sig(nt, nx) !== sig(S.timeEntries, S.expenses) || nt.length !== S.timeEntries.length || nx.length !== S.expenses.length;
+      S.timeEntries = nt; S.expenses = nx;
+      if(b) S.acctBatches = b;
+      save();
+      if(changed && ui.view === 'timesheet' && !document.documentElement.classList.contains('modal-open')) renderContent();
+    })
+    .catch(() => {})
+    .finally(() => { tsFetching = false; });
+}
+// While the page is open and the tab is in view, keep it current
+setInterval(() => { if(ui && ui.me && ui.view === 'timesheet' && document.visibilityState === 'visible') freshTimesheets(); }, 60000);
+
 function vTimesheet() {
   const repId = isRep() ? ui.me : (ui.tsRep || null);
   const time = S.timeEntries.filter(t => !repId || t.repId === repId).sort((a, b) => b.date.localeCompare(a.date));
