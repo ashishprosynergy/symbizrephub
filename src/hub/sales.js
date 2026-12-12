@@ -397,9 +397,9 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
     const settle = p => p.then(v => v, () => null);
     const [leadRows, calls, notes, meetings, hub] = await Promise.all([
       settle(zoho.coql(`select id, Full_Name, Internal_Notes, Lead_Notes from Leads where id = '${leadId}' limit 1`)),
-      settle(zoho.coqlPaged(`select id, Subject, Call_Start_Time, Call_Result, Call_Type, Call_Duration, Description, Owner, What_Id from Calls where What_Id = '${leadId}' limit 200`)),
-      settle(zoho.coqlPaged(`select id, Note_Title, Note_Content, Parent_Id, Created_Time, Created_By from Notes where Parent_Id = '${leadId}' limit 200`)),
-      settle(zoho.coqlPaged(`select id, Event_Title, Start_DateTime, Venue, Description, Owner, What_Id from Events where What_Id = '${leadId}' limit 200`)),
+      settle(zoho.coql(`select id, Subject, Call_Start_Time, Call_Result, Call_Type, Call_Duration, Description, Owner, What_Id from Calls where What_Id = '${leadId}' limit 200`)),
+      settle(zoho.coql(`select id, Note_Title, Note_Content, Parent_Id, Created_Time, Created_By from Notes where Parent_Id = '${leadId}' limit 200`)),
+      settle(zoho.coql(`select id, Event_Title, Start_DateTime, Venue, Description, Owner, What_Id from Events where What_Id = '${leadId}' limit 200`)),
       query(`SELECT c.kind, c.result, c.notes, c.called_at, c.zoho_id, u.name AS by_name FROM sales_calls c
         LEFT JOIN users u ON u.id = c.user_id WHERE c.lead_id = $1`, [leadId]),
     ]);
@@ -590,7 +590,7 @@ function mountTabs(r, { need, wrap }) {
   /** Mel, 10 Dec: members who are no longer active, for Sales to see. Same
       details as the Members tab (no phone numbers or payments). */
   r.get('/hub/sales/members/inactive', ...need('viewer'), wrap(async (req, res) => {
-    const rows = await zoho.coqlPaged(queries.inactiveMembers());
+    const rows = await zoho.coql(queries.inactiveMembers());
     res.json({ members: rows.filter(c => c.Active === false).map(fromZoho.member).map(m => ({
       id: m.id, name: m.name, business: m.business, city: m.city, state: stateCode(m.region), status: m.status,
       memberSince: m.memberSince, joined: m.joined })).sort((a, b) => a.name.localeCompare(b.name)), at: new Date().toISOString() });
