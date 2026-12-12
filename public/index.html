@@ -160,6 +160,7 @@
   .chk-row.done .chk-title{text-decoration:line-through;color:var(--ink-faint);}
   .chk-late{color:var(--rust);font-weight:600;}
   a.rail-link{text-decoration:none;color:inherit}
+  a.menu-tile{text-decoration:none;color:inherit}
   .map-item.on{background:var(--primary-soft);outline:2px solid var(--primary);outline-offset:-2px}
   .map-here{animation:mapHere 1.4s ease-out 2}
   @keyframes mapHere{0%{stroke-opacity:1}100%{stroke-opacity:.15}}
@@ -2467,6 +2468,8 @@ function openMoreMenu(){
       <div class="menu-grid">${items.map(([id, label]) => { const b = badgeFor(id);
         return `<button class="menu-tile ${ui.view===id?'on':''}" ontouchstart="prefetchView('${id}')" onclick="closeModal();setView('${id}')">
           ${icon(id, 20)}<span>${esc(label)}</span>${b ? `<span class="pill">${b}</span>` : ''}</button>`; }).join('')}</div>`).join('')}
+    ${hubLinkSpaces().length ? `<div class="menu-grp">Symbiz Hub</div><div class="menu-grid">
+      <a class="menu-tile" href="/hub/">${icon('trend',20)}<span>Open ${esc(hubLinkLabel())}</span></a></div>` : ''}
     <div class="menu-grp">Account</div>
     <div class="menu-grid">
       ${API.live ? `<button class="menu-tile" onclick="closeModal();openChangePassword()">${icon('key',20)}<span>Change password</span></button>` : ''}
@@ -8672,7 +8675,7 @@ function logout(){ placeByScreen = {};
   mgrData = null; myGoal = undefined; onboard = null; repMail = null; repMailP = null; arData = null;
   serverUsers = null; zohoReps = null; usersLoadedAt = 0;
   try{ localStorage.removeItem('rephub_mode'); }catch(e){}
-  API.setToken(null); ui.me=null; previewRepId=null; officeIdBeforePreview=null; selfRepView=false; render(); }
+  API.setToken(null); hubSpaces=undefined; ui.me=null; previewRepId=null; officeIdBeforePreview=null; selfRepView=false; render(); }
 
 /**
  * Office/director only: look at the app exactly as one rep sees it.
@@ -10195,13 +10198,35 @@ function setPart(id, html){
   const el = document.getElementById(id);
   if(el){ el.innerHTML = html; partCache[id] = html; }
 }
+/* ── A way into Symbiz Hub, for people who also work in a hub workspace
+   (Sales, Leadership…). Same sign-in, so it opens already signed in.
+   Reps who only do rep work never see it. Not shown inside the hub. ── */
+var hubSpaces;      // undefined: not asked yet; []: none
+function hubLinkSpaces(){
+  if(EMBED || !API.live || !ui.me) return [];
+  if(hubSpaces === undefined){
+    hubSpaces = [];
+    API.call('/hub/me').then(v => {
+      hubSpaces = ((v && v.workspaces) || []).filter(w => w.role && w.status !== 'planned' && w.key !== 'member-support');
+      if(hubSpaces.length) render();
+    }).catch(() => {});
+  }
+  return hubSpaces;
+}
+function hubLinkLabel(){ const w = hubLinkSpaces(); return w.length === 1 ? w[0].name : 'Symbiz Hub'; }
+function hubRailLink(){
+  if(!hubLinkSpaces().length) return '';
+  return `<div class="nav-grp">Symbiz Hub</div><a class="rail-link" href="/hub/" title="${esc(hubSpaces.map(w => w.name).join(', '))}">
+    <span class="rl-l">${icon('trend',17)}<span>Open ${esc(hubLinkLabel())}</span></span><span aria-hidden="true">↗</span></a>`;
+}
 function railNavHTML(){
-  return navGroups().map(([g,items])=>
+  return hubRailLinkAfter(navGroups().map(([g,items])=>
     (g?`<div class="nav-grp">${g}</div>`:'')+items.map(([id,label])=>{
       const b=badgeFor(id);
       return `<button class="rail-link ${ui.view===id?'active':''}" onmouseenter="prefetchView('${id}')" onfocus="prefetchView('${id}')" onclick="setView('${id}')"><span class="rl-l">${icon(id,17)}<span>${label}</span></span>${b?`<span class="pill ${id==='today'||id==='approvals'||id==='dash'?'':'muted'}">${b}</span>`:''}</button>`;
-    }).join('')).join('');
+    }).join('')).join(''));
 }
+function hubRailLinkAfter(html){ return html + hubRailLink(); }
 function bannersHTML(){
   return `${previewRepId?`<div class="banner note" style="background:var(--info-soft);color:var(--info);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <span>${selfRepView
