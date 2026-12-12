@@ -603,14 +603,14 @@ describe('netlify function handler', () => {
       const exitAnswers = { joined: '2024-02-24', reasonJoining: 'Meeting structure', value: 'Accountability', reasonCategory: 'Time commitment',
         reasonLeaving: 'Busy season', suggestions: '', wouldReturn: 'Yes', wouldReturnWhy: 'next winter', other: 'Thanks' };
       const res = await invoke('POST', '/activities', { token: repToken,
-        body: { ringId: ring.id, memberId: 'C77', memberName: 'Sheldon Martin #0714', type: 'Exit Interview', date: '2026-10-28', outcome: 'Connected',
+        body: { ringId: ring.id, memberId: 'C77', memberName: 'Sheldon Testwell #0714', type: 'Exit Interview', date: '2026-10-28', outcome: 'Connected',
           notes: 'Reason for leaving: Time commitment. Would consider returning: Yes', exit: exitAnswers } });
       assert.equal(res.statusCode, 201, res.body);
       // The form, as a PDF, on the member in Zoho and in the Drive folder
       assert.equal(store.attachments.length, 1);
       assert.deepEqual([store.attachments[0].module, store.attachments[0].id], ['Contacts', 'C77']);
       assert.match(store.attachments[0].type, /multipart\/form-data/);
-      assert.match(store.attachments[0].body, /Exit Interview - Sheldon Martin #0714\.pdf/);
+      assert.match(store.attachments[0].body, /Exit Interview - Sheldon Testwell #0714\.pdf/);
       assert.equal(store.driveFiles.length, 1);
       assert.equal(store.driveFiles[0].folderId, '1v_TESTFOLDER_abc');
       const pdf = Buffer.from(store.driveFiles[0].data, 'base64').toString('latin1');
@@ -624,7 +624,7 @@ describe('netlify function handler', () => {
       assert.match(exit[0].html, /Exit Ring/);
       assert.match(exit[0].html, /Busy season/);
       assert.match(exit[0].html, /attached to the member in Zoho/);
-      assert.equal(exit[0].attachments[0].filename, 'Exit Interview - Sheldon Martin #0714.pdf');
+      assert.equal(exit[0].attachments[0].filename, 'Exit Interview - Sheldon Testwell #0714.pdf');
       const rows = await db.query("SELECT status FROM exit_forms");
       assert.ok(rows.every(r => r.status === 'done'), JSON.stringify(rows));
       // An empty second exit interview for the same member and day (Log a call,
@@ -660,9 +660,9 @@ describe('netlify function handler', () => {
     await db.q.setSetting('emailLinks', 'app');
     // Dave: his own choice, Gmail as his Symbiz address, whatever the office default
     assert.equal((await invoke('PUT', '/auth/email-prefs', { token: repToken, body: { mode: 'gmail', from: 'not an email' } })).statusCode, 400);
-    const saved = J(await invoke('PUT', '/auth/email-prefs', { token: repToken, body: { mode: 'gmail', from: 'DaveM@symbiz.org' } }));
-    assert.deepEqual([saved.myEmailLinks, saved.emailFrom], ['gmail', 'davem@symbiz.org']);
-    assert.deepEqual([(await prefs()).myEmailLinks, (await prefs()).emailFrom], ['gmail', 'davem@symbiz.org']);
+    const saved = J(await invoke('PUT', '/auth/email-prefs', { token: repToken, body: { mode: 'gmail', from: 'DaveM@sample.test' } }));
+    assert.deepEqual([saved.myEmailLinks, saved.emailFrom], ['gmail', 'davem@sample.test']);
+    assert.deepEqual([(await prefs()).myEmailLinks, (await prefs()).emailFrom], ['gmail', 'davem@sample.test']);
     await invoke('PUT', '/auth/email-prefs', { token: repToken, body: { mode: '' } });
     assert.equal((await prefs()).myEmailLinks, 'app', 'back to the usual setting');
     // Signed in with a Symbiz address: Gmail in that account without anyone setting it
@@ -705,22 +705,22 @@ describe('netlify function handler', () => {
   test('reps without the app get the week by email: calls due with phone numbers, a report to reply with', async () => {
     const keep = {}; ['Growth_Ring_Groups', 'Group_Members', 'Contacts', 'Rep_Visit_Trackings', 'Growth_Ring_Meetings_N'].forEach(k => { keep[k] = store[k]; });
     await db.q.setSetting('calendarZoho', 'off');
-    store.Growth_Ring_Groups = [{ id: 'R9', Name: 'Group 9', Active: true, Regional_Rep: { id: '555', name: 'Larry Weaver' }, Facilitator: { id: 'F9', name: 'Fac Nine' } }];
-    store.Group_Members = [{ id: 'GM9', Members: { id: 'C9', name: 'Amos Zook #0901' }, Growth_Ring_Groups: { id: 'R9', name: 'Group 9' } }];
-    store.Contacts = [{ id: 'C9', Full_Name: 'Amos Zook #0901', Phone: '717-555-0101', Active: true },
-      { id: '555', Full_Name: 'Larry Weaver', Email: 'larry@example.test' }];
+    store.Growth_Ring_Groups = [{ id: 'R9', Name: 'Group 9', Active: true, Regional_Rep: { id: '555', name: 'Larry Sample' }, Facilitator: { id: 'F9', name: 'Fac Nine' } }];
+    store.Group_Members = [{ id: 'GM9', Members: { id: 'C9', name: 'Amos Sampler #0901' }, Growth_Ring_Groups: { id: 'R9', name: 'Group 9' } }];
+    store.Contacts = [{ id: 'C9', Full_Name: 'Amos Sampler #0901', Phone: '717-555-0101', Active: true },
+      { id: '555', Full_Name: 'Larry Sample', Email: 'larry@example.test' }];
     store.Rep_Visit_Trackings = [{ id: 'A9', Visit_Type: 'Member Call', Visit_Date: '2026-10-01', Visit_Notes: 'Asked about the summit',
-      Growth_Ring_Group: { id: 'R9', name: 'Group 9' }, Member: { id: 'C9', name: 'Amos Zook #0901' }, Next_Due_Date: '2026-10-20' }];
+      Growth_Ring_Group: { id: 'R9', name: 'Group 9' }, Member: { id: 'C9', name: 'Amos Sampler #0901' }, Next_Due_Date: '2026-10-20' }];
     store.Growth_Ring_Meetings_N = [];
     try {
       assert.equal((await invoke('GET', '/admin/snapshot', { token: repToken })).statusCode, 403, 'reps cannot see or change it');
       const got = J(await invoke('GET', '/admin/snapshot', { token: officeToken }));
       assert.deepEqual(got.reps.map(r => [r.id, r.email]), [['555', 'larry@example.test']]);
-      const put = await invoke('PUT', '/admin/snapshot', { token: officeToken, body: { replyTo: 'mel@office.test', reps: [{ id: '555', name: 'Larry Weaver', email: 'larry@example.test' }] } });
+      const put = await invoke('PUT', '/admin/snapshot', { token: officeToken, body: { replyTo: 'mel@office.test', reps: [{ id: '555', name: 'Larry Sample', email: 'larry@example.test' }] } });
       assert.equal(put.statusCode, 200, put.body);
-      const m = J(await invoke('POST', '/admin/snapshot/preview', { token: officeToken, body: { id: '555', name: 'Larry Weaver' } }));
+      const m = J(await invoke('POST', '/admin/snapshot/preview', { token: officeToken, body: { id: '555', name: 'Larry Sample' } }));
       assert.match(m.subject, /1 call to make, 1 overdue/);
-      assert.match(m.html, /Amos Zook #0901/);
+      assert.match(m.html, /Amos Sampler #0901/);
       assert.match(m.html, /717-555-0101/);
       assert.match(m.html, /Asked about the summit/);
       assert.match(m.html, /Press <strong>Reply<\/strong>/);
@@ -897,12 +897,12 @@ describe('netlify function handler', () => {
 
   test("Jeremy's requests: onboarding stages, rep candidates, hand-offs, offboarding and coaches", async () => {
     const keepContacts = store.Contacts;
-    store.Contacts = [{ id: '8801', Full_Name: 'Amos Zook #0901', Status: 'Active', Active: true, Life_Stage: 'Mighty Oak', Phone: '555' }];
+    store.Contacts = [{ id: '8801', Full_Name: 'Amos Sampler #0901', Status: 'Active', Active: true, Life_Stage: 'Mighty Oak', Phone: '555' }];
     store.notes = [];
     try {
       // 1. Onboarding: a rep moves their member along; they only get back what they ask for
       assert.equal((await invoke('PUT', '/onboarding/8801', { token: repToken, body: { stage: 'Somewhere' } })).statusCode, 400);
-      const st = J(await invoke('PUT', '/onboarding/8801', { token: repToken, body: { stage: 'Visiting a group', memberName: 'Amos Zook #0901', note: 'Group 12 on Tuesday' } }));
+      const st = J(await invoke('PUT', '/onboarding/8801', { token: repToken, body: { stage: 'Visiting a group', memberName: 'Amos Sampler #0901', note: 'Group 12 on Tuesday' } }));
       assert.equal(st.stage, 'Visiting a group');
       assert.deepEqual(J(await invoke('GET', '/onboarding', { token: repToken })).rows, [], 'a rep must say which members');
       const mine = J(await handler({ httpMethod: 'GET', path: '/.netlify/functions/api/onboarding', rawUrl: 'https://example.netlify.app/.netlify/functions/api/onboarding',
@@ -918,7 +918,7 @@ describe('netlify function handler', () => {
       assert.ok(people.some(p => p.id === rep.id), 'reps can be chosen too (Elvin may be a rep)');
       await invoke('PUT', '/admin/team-access', { token: officeToken, body: { candidatePeople: [office.id], devPeople: [rep.id] } });
       assert.equal(J(await invoke('GET', '/team-access', { token: repToken })).candidates, true, 'Member Development sees candidates too');
-      const c = J(await invoke('POST', '/candidates', { token: officeToken, body: { name: 'Levi Stoltzfus', region: 'PA', note: 'Met at summit' } }));
+      const c = J(await invoke('POST', '/candidates', { token: officeToken, body: { name: 'Levi Samplefus', region: 'PA', note: 'Met at summit' } }));
       assert.equal(c.stage, 'Lead');
       const c2 = J(await invoke('PATCH', `/candidates/${c.id}`, { token: officeToken, body: { stage: 'Interviewing', note: 'Call Friday' } }));
       assert.deepEqual(c2.notes.map(n => n.text), ['Met at summit', 'Moved to Interviewing', 'Call Friday']);
@@ -927,7 +927,7 @@ describe('netlify function handler', () => {
 
       // 3. Hand-off from a rep, call notes into Zoho, offboarding
       assert.equal((await invoke('POST', '/handoffs', { token: repToken, body: { memberId: '8801' } })).statusCode, 400, 'a reason is needed');
-      const h = J(await invoke('POST', '/handoffs', { token: repToken, body: { memberId: '8801', memberName: 'Amos Zook #0901', reason: 'Thinking of leaving' } }));
+      const h = J(await invoke('POST', '/handoffs', { token: repToken, body: { memberId: '8801', memberName: 'Amos Sampler #0901', reason: 'Thinking of leaving' } }));
       assert.equal((await invoke('POST', '/handoffs', { token: repToken, body: { memberId: '8801', reason: 'again' } })).statusCode, 409, 'not twice');
       const noted = J(await invoke('PATCH', `/handoffs/${h.id}`, { token: repToken, body: { note: 'Spoke for 20 minutes, staying for now' } }));
       assert.equal(noted.status, 'in progress');
@@ -939,7 +939,7 @@ describe('netlify function handler', () => {
       assert.equal(J(await invoke('GET', '/handoffs', { token: repToken })).find(x => x.id === h.id).status, 'done');
 
       // Coaches: Mighty Oak members, with willingness and strengths kept in Rep Hub
-      await invoke('PUT', '/coaches/8801', { token: repToken, body: { name: 'Amos Zook #0901', willing: true, strengths: 'Hiring, succession' } });
+      await invoke('PUT', '/coaches/8801', { token: repToken, body: { name: 'Amos Sampler #0901', willing: true, strengths: 'Hiring, succession' } });
       const coaches = J(await invoke('GET', '/coaches', { token: repToken }));
       assert.deepEqual([coaches[0].willing, coaches[0].strengths], [true, 'Hiring, succession']);
       // Someone not chosen cannot reach Member Development
@@ -952,28 +952,28 @@ describe('netlify function handler', () => {
   });
 
   test('a rep edits a registration straight into Zoho; the change is noted and the approvers are told', async () => {
-    await db.q.setSetting('registrationApprovers', 'jeanetta@office.test');
+    await db.q.setSetting('registrationApprovers', 'jenna@office.test');
     await db.query("DELETE FROM mail_outbox");
     const cfg = require('../src/config'), reminders = require('../src/reminders');
     const realMail = { ...cfg.mail }, realSend = reminders.sendEmail;
     cfg.mail.enabled = true; cfg.mail.host = 'smtp.test'; reminders.sendEmail = async () => ({ ok: true });
-    store.Event_Registrations = [{ id: '7001', Name: '1400', Event: { id: '997', name: 'OH Summit' }, Registrant_Name: { id: 'C1', name: 'Amos Zook #0901' },
+    store.Event_Registrations = [{ id: '7001', Name: '1400', Event: { id: '997', name: 'OH Summit' }, Registrant_Name: { id: 'C1', name: 'Amos Sampler #0901' },
       Registration_Status: 'Attending', Phone: '111', Email: 'amos@example.test', Registration_Notes: null,
-      Guests: [{ id: 'G1', Guest_First_Name: 'Ruth', Guest_Last_Name: 'Zook', Guest_Type: 'Spouse', Registration_Status: 'Attending' }] }];
+      Guests: [{ id: 'G1', Guest_First_Name: 'Ruth', Guest_Last_Name: 'Sampler', Guest_Type: 'Spouse', Registration_Status: 'Attending' }] }];
     try {
       assert.equal((await invoke('PATCH', '/events/996/registrations/7001', { token: repToken, body: { status: 'Canceled' } })).statusCode, 404, 'only on its own event');
       assert.equal((await invoke('PATCH', '/events/997/registrations/7001', { token: repToken, body: { status: 'Maybe' } })).statusCode, 400);
       const res = await invoke('PATCH', '/events/997/registrations/7001', { token: repToken, body: {
-        status: 'Tentative', phone: '222', guests: [{ id: 'G1', first: 'Ruth', last: 'Zook', type: 'Spouse' }, { first: 'Levi', last: 'Zook', type: 'Other Guest' }] } });
+        status: 'Tentative', phone: '222', guests: [{ id: 'G1', first: 'Ruth', last: 'Sampler', type: 'Spouse' }, { first: 'Levi', last: 'Sampler', type: 'Other Guest' }] } });
       assert.equal(res.statusCode, 200, res.body);
       const z = store.Event_Registrations[0];
       assert.equal(z.Registration_Status, 'Tentative');
       assert.equal(z.Phone, '222');
       assert.deepEqual(z.Guests.map(g => [g.id || 'new', g.Guest_First_Name]), [['G1', 'Ruth'], ['new', 'Levi']]);
       assert.equal(z.Number_of_Guests, 2);
-      assert.match(z.Registration_Notes, /\(Rep Hub\): Status: Attending → Tentative; Phone: 111 → 222; Guests: Ruth Zook → Levi Zook, Ruth Zook/);
+      assert.match(z.Registration_Notes, /\(Rep Hub\): Status: Attending → Tentative; Phone: 111 → 222; Guests: Ruth Sampler → Levi Sampler, Ruth Sampler/);
       const mail = await db.query("SELECT to_addr, subject FROM mail_outbox WHERE subject LIKE 'Registration changed%'");
-      assert.deepEqual(mail.map(m => m.to_addr), ['jeanetta@office.test']);
+      assert.deepEqual(mail.map(m => m.to_addr), ['jenna@office.test']);
       // Nothing changed: nothing written, nobody emailed
       const again = JSON.parse((await invoke('PATCH', '/events/997/registrations/7001', { token: repToken, body: { status: 'Tentative' } })).body);
       assert.deepEqual(again.changed, []);
@@ -985,19 +985,19 @@ describe('netlify function handler', () => {
   });
 
   test('a lead registrant (Registrant_Lead) is the registrant, and a spouse sharing their details stays a guest', async () => {
-    // As Zoho holds it: Brad Nisly registered as a lead; Rosa, his wife, is ticked "Same as main registrant"
+    // As Zoho holds it: Brad Testcase registered as a lead; Rosa, his wife, is ticked "Same as main registrant"
     store.Event_Registrations = [{ id: 'REG2', Name: '1340', Event: { id: '998', name: 'KS Regional Summit' }, Registrant: 'Lead',
-      Registrant_Name: null, Registrant_Name1: null, Registrant_Lead: { id: 'L2392', name: 'Brad Nisly #2392' },
-      Email: 'brad.rosa.nisly@example.test', Bringing_Guest: 'Yes', Registration_Status: 'Attending' }];
-    store.Guests = [{ id: 'G3', Parent_Id: { id: 'REG2', name: '1340' }, Guest_First_Name: 'Rosa', Guest_Last_Name: 'Nisly',
-      Guest_Type: 'Spouse', Same_As_Main_Registrant: true, Guest_Email: 'brad.rosa.nisly@example.test' }];
+      Registrant_Name: null, Registrant_Name1: null, Registrant_Lead: { id: 'L2392', name: 'Brad Testcase #2392' },
+      Email: 'brad.rosa.testcase@example.test', Bringing_Guest: 'Yes', Registration_Status: 'Attending' }];
+    store.Guests = [{ id: 'G3', Parent_Id: { id: 'REG2', name: '1340' }, Guest_First_Name: 'Rosa', Guest_Last_Name: 'Testcase',
+      Guest_Type: 'Spouse', Same_As_Main_Registrant: true, Guest_Email: 'brad.rosa.testcase@example.test' }];
     try {
       const res = await invoke('GET', '/events/998/registrations', { token: repToken });
       assert.equal(res.statusCode, 200, res.body);
       const [reg] = JSON.parse(res.body);
-      assert.equal(reg.name, 'Brad Nisly #2392');
+      assert.equal(reg.name, 'Brad Testcase #2392');
       assert.equal(reg.leadId, 'L2392');
-      assert.deepEqual(reg.guests.map(g => [g.name, g.type]), [['Rosa Nisly', 'Spouse']]);
+      assert.deepEqual(reg.guests.map(g => [g.name, g.type]), [['Rosa Testcase', 'Spouse']]);
     } finally {
       delete store.Event_Registrations; delete store.Guests;
     }
@@ -1481,29 +1481,29 @@ describe('hours and expenses', () => {
       assert.ok(rows.some(x => x.vendor === 'SHEETZ #0421'));
 
       // A bill typed by hand with the same number, for another rep, is not taken as this one's
-      booksStore.bills.push({ bill_id: 'HAND1', bill_number: 'RH-990', vendor_name: 'Dave Mullet', line_items: [{}] });
-      await assert.rejects(books.billFor({ id: 990, rep_name: 'Lewis Yoder', category: 'Other', amount: 65.09, entry_date: '2026-11-05' },
-        { fallbackAccount: 'Rep Reimbursements' }), /already has a bill RH-990 for Dave Mullet, not Lewis Yoder/);
-      assert.equal((await books.billFor({ id: 990, rep_name: 'Dave Mullet #1405', category: 'Other', amount: 1, entry_date: '2026-11-05' },
+      booksStore.bills.push({ bill_id: 'HAND1', bill_number: 'RH-990', vendor_name: 'Dave Sampleton', line_items: [{}] });
+      await assert.rejects(books.billFor({ id: 990, rep_name: 'Lewis Testerman', category: 'Other', amount: 65.09, entry_date: '2026-11-05' },
+        { fallbackAccount: 'Rep Reimbursements' }), /already has a bill RH-990 for Dave Sampleton, not Lewis Testerman/);
+      assert.equal((await books.billFor({ id: 990, rep_name: 'Dave Sampleton #1405', category: 'Other', amount: 1, entry_date: '2026-11-05' },
         { fallbackAccount: 'Rep Reimbursements' })).billId, 'HAND1', 'the same rep: it is the bill already made');
 
       // Books also sends customers; a member with the rep's name is not the rep's vendor.
-      // "David Mullet" in Rep Hub is the vendor "Dave Mullet", found by email or by nickname.
+      // "David Sampleton" in Rep Hub is the vendor "Dave Sampleton", found by email or by nickname.
       books._resetForTests();
-      booksStore.contacts.push({ contact_id: 'CUST1', contact_name: 'David Mullet #1405', contact_type: 'customer', email: 'davem@symbiz.org' },
-        { contact_id: 'VDAVE', contact_name: 'Dave Mullet', contact_type: 'vendor', email: 'davem@symbiz.org' },
-        { contact_id: 'CUST2', contact_name: 'Lewis Yoder #1911', contact_type: 'customer' });
-      const one = await books.billFor({ id: 991, rep_name: 'David Mullet #1405', category: 'Other', amount: 5, entry_date: '2026-11-05' },
+      booksStore.contacts.push({ contact_id: 'CUST1', contact_name: 'David Sampleton #1405', contact_type: 'customer', email: 'davem@sample.test' },
+        { contact_id: 'VDAVE', contact_name: 'Dave Sampleton', contact_type: 'vendor', email: 'davem@sample.test' },
+        { contact_id: 'CUST2', contact_name: 'Lewis Testerman #1911', contact_type: 'customer' });
+      const one = await books.billFor({ id: 991, rep_name: 'David Sampleton #1405', category: 'Other', amount: 5, entry_date: '2026-11-05' },
         { fallbackAccount: 'Rep Reimbursements', email: 'DaveM@symbiz.org' });
       assert.equal(booksStore.bills.find(b => b.bill_id === one.billId).vendor_id, 'VDAVE', 'by email');
-      const two = await books.billFor({ id: 992, rep_name: 'David Mullet', category: 'Other', amount: 5, entry_date: '2026-11-05' },
+      const two = await books.billFor({ id: 992, rep_name: 'David Sampleton', category: 'Other', amount: 5, entry_date: '2026-11-05' },
         { fallbackAccount: 'Rep Reimbursements', email: 'wana@gmail.test' });
       assert.equal(booksStore.bills.find(b => b.bill_id === two.billId).vendor_id, 'VDAVE', 'by nickname');
-      const lewis = await books.billFor({ id: 993, rep_name: 'Lewis Yoder', category: 'Other', amount: 65.09, entry_date: '2026-11-05' },
+      const lewis = await books.billFor({ id: 993, rep_name: 'Lewis Testerman', category: 'Other', amount: 65.09, entry_date: '2026-11-05' },
         { fallbackAccount: 'Rep Reimbursements' });
       const lv = booksStore.contacts.find(c => c.contact_id === booksStore.bills.find(b => b.bill_id === lewis.billId).vendor_id);
       assert.equal(lv.contact_type, 'vendor', 'a new vendor, not the member');
-      assert.equal(lv.contact_name, 'Lewis Yoder');
+      assert.equal(lv.contact_name, 'Lewis Testerman');
 
       // Paid on a bill made by hand: the office skips it and it is never billed
       const xs = JSON.parse((await invoke('GET', '/expenses', { token: officeToken })).body);
@@ -2253,7 +2253,7 @@ describe('self-registration for summits and events', () => {
     assert.equal((await invoke('POST', '/public/events/882/register', { body })).statusCode, 404, 'tests cannot be registered for');
   });
 
-  test('the people named in Settings are emailed each new registration to approve (Jeanetta)', async () => {
+  test('the people named in Settings are emailed each new registration to approve (Jenna)', async () => {
     const cfg = require('../src/config'), reminders = require('../src/reminders');
     const realSend = reminders.sendEmail, realMail = { ...cfg.mail }, sent = [];
     cfg.mail.enabled = true; cfg.mail.host = 'smtp.test';
@@ -2280,12 +2280,12 @@ describe('summit checklist from a Google Sheet', () => {
   test("Mel's sheet layout becomes tasks counted back from the summit", () => {
     const routes = require('../src/routes');
     const csv = ['Regional Summit Planning,,,,', 'Date,11/4/2025,,,10/19/2026', ',,,,', 'Status,Deadline,Action,Action Owner,Note',
-      ',7/7/2025,Schedule facility,,', ',,Sponsorships,,', ',8/26/2025,Create Invitations & Tickets,Keturah,',
+      ',7/7/2025,Schedule facility,,', ',,Sponsorships,,', ',8/26/2025,Create Invitations & Tickets,Kate,',
       ',10/20/2025,Sound System,,"Record audio, compile slides"'].join(String.fromCharCode(10));
     const list = routes._checklistFromCsv(csv);
     assert.deepEqual(list.map(t => t.dueOffset), [-120, null, -70, -15]);
     assert.equal(list[0].stage, '4–6 months prior');
-    assert.equal(list[2].owner, 'Keturah');
+    assert.equal(list[2].owner, 'Kate');
     assert.equal(list[3].title, 'Sound System — Record audio, compile slides');
     assert.throws(() => routes._checklistFromCsv('a,b' + String.fromCharCode(10) + 'c,d'), /Deadline/);
   });
@@ -2444,6 +2444,41 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
     assert.equal(act.Rep.id, 'REPM');
     assert.equal(g.Last_Rep_Visit, '2026-11-04');
     assert.equal(g.Next_Rep_Visit, null, 'the booked visit is done, so it is cleared');
+  });
+
+  test('a rep books a call with a member or facilitator; it is theirs alone, and the office books for a rep (Dave, 7 Dec)', async () => {
+    const day = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    assert.equal((await invoke('POST', '/appointments', { token: rep, body: { withName: '', date: day } })).statusCode, 400, 'who it is with');
+    assert.equal((await invoke('POST', '/appointments', { token: rep, body: { withName: 'Sample Member', date: 'soon' } })).statusCode, 400, 'a date');
+    const made = await invoke('POST', '/appointments', { token: rep, body: { kind: 'call', withKind: 'member', withId: 'C9',
+      withName: 'Sample Member', ringId: 'R9', date: day, time: '10:00 AM', notes: 'Renewal' } });
+    assert.equal(made.statusCode, 201);
+    const a = J(made);
+    assert.equal(a.repZohoId, 'CONTACT_REP_1', 'booked on the rep\'s own calendar');
+    assert.deepEqual([a.kind, a.withKind, a.withId, a.date, a.time, a.done], ['call', 'member', 'C9', day, '10:00 AM', false]);
+    // Someone not in Zoho is just a name
+    const other = J(await invoke('POST', '/appointments', { token: rep, body: { kind: 'meeting', withKind: 'facilitator', withName: 'Sample Visitor', date: day, location: 'Sample Hall' } }));
+    assert.equal(other.withKind, 'facilitator'); assert.equal(other.kind, 'meeting');
+
+    const mine = J(await invoke('GET', '/appointments', { token: rep }));
+    assert.deepEqual(mine.map(x => x.id).sort(), [a.id, other.id].sort());
+    // The office books one for a rep, and sees everyone's
+    const forRep = J(await invoke('POST', '/appointments', { token: office, body: { repZohoId: 'REPM', withKind: 'other', withName: 'Sample Caller', date: day } }));
+    assert.equal(forRep.repZohoId, 'REPM');
+    const all = J(await invoke('GET', '/appointments', { token: office }));
+    assert.ok([a.id, other.id, forRep.id].every(id => all.some(x => x.id === id)));
+    assert.ok(!J(await invoke('GET', '/appointments', { token: rep })).some(x => x.id === forRep.id), 'a rep sees only their own');
+    // Moved, then done once the call is logged; another rep's booking cannot be touched
+    const moved = J(await invoke('PUT', `/appointments/${a.id}`, { token: rep, body: { time: '2:00 PM' } }));
+    assert.equal(moved.time, '2:00 PM'); assert.equal(moved.withName, 'Sample Member'); assert.equal(moved.done, false);
+    assert.equal(J(await invoke('PUT', `/appointments/${a.id}`, { token: rep, body: { done: true } })).done, true);
+    assert.equal((await invoke('PUT', `/appointments/${forRep.id}`, { token: rep, body: { done: true } })).statusCode, 403);
+    assert.equal((await invoke('DELETE', `/appointments/${forRep.id}`, { token: rep })).statusCode, 403);
+    // Cancelled
+    assert.equal((await invoke('DELETE', `/appointments/${other.id}`, { token: rep })).statusCode, 200);
+    assert.equal((await invoke('DELETE', `/appointments/${other.id}`, { token: rep })).statusCode, 404);
+    await invoke('DELETE', `/appointments/${forRep.id}`, { token: office });
+    await invoke('DELETE', `/appointments/${a.id}`, { token: rep });
   });
 
   test('messaging reps needs a subject and body, and never claims success when mail is off', async () => {
@@ -2679,8 +2714,8 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
   test('office and rep in one sign-in: an office account links to its rep record; a rep can be given office access', async () => {
     const auth = require('../src/auth');
     const admin = J(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).token;
-    await db.q.insertUser({ id: 'mel_off', email: 'mel@office.test', name: 'Mel Beiler', phone: null, role: 'staff', region: null, password_hash: auth.hash('mel-pass'), zoho_owner_id: null });
-    await db.q.insertUser({ id: 'mel_rep', email: 'mel@rep.test', name: 'Melvin Beiler #0700', phone: null, role: 'rep', region: null, password_hash: auth.hash('x'), zoho_owner_id: '700' });
+    await db.q.insertUser({ id: 'mel_off', email: 'mel@office.test', name: 'Mel Sampleby', phone: null, role: 'staff', region: null, password_hash: auth.hash('mel-pass'), zoho_owner_id: null });
+    await db.q.insertUser({ id: 'mel_rep', email: 'mel@rep.test', name: 'Melvin Sampleby #0700', phone: null, role: 'rep', region: null, password_hash: auth.hash('x'), zoho_owner_id: '700' });
     // His rep login exists: asked first, then merged into the office one
     const ask = await invoke('POST', '/admin/users/mel_off/rep-link', { token: admin, body: { contactId: '700' } });
     assert.equal(ask.statusCode, 409); assert.equal(J(ask).conflict.email, 'mel@rep.test');
@@ -2692,7 +2727,7 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
     assert.ok(!(await db.q.everyUser()).some(u => u.id === 'mel_rep'), 'one sign-in, not two');
 
     // Dale: a rep given office access keeps his rep link
-    await db.q.insertUser({ id: 'dale', email: 'dale@test.org', name: 'Dale Savage #0842', phone: null, role: 'rep', region: null, password_hash: auth.hash('d'), zoho_owner_id: '842' });
+    await db.q.insertUser({ id: 'dale', email: 'dale@test.org', name: 'Dale Testley #0842', phone: null, role: 'rep', region: null, password_hash: auth.hash('d'), zoho_owner_id: '842' });
     assert.equal((await invoke('POST', '/admin/users/dale/office-access', { token: office, body: { on: true } })).statusCode, 403, 'office staff cannot hand out office access');
     const given = await invoke('POST', '/admin/users/dale/office-access', { token: admin, body: { on: true } });
     assert.equal(given.statusCode, 200, given.body);
@@ -2726,7 +2761,7 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
 
   test('a sign-in email can be changed (Dave: his Symbiz address); the password stays', async () => {
     const auth = require('../src/auth');
-    await db.q.insertUser({ id: 'dave', email: 'dave@business.test', name: 'Dave Mullet #0412', phone: null, role: 'rep', region: null, password_hash: auth.hash('dave-pass'), zoho_owner_id: '412' });
+    await db.q.insertUser({ id: 'dave', email: 'dave@business.test', name: 'Dave Sampleton #0412', phone: null, role: 'rep', region: null, password_hash: auth.hash('dave-pass'), zoho_owner_id: '412' });
     const admin = J(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).token;
     assert.equal((await invoke('PUT', '/admin/users/dave/email', { token: rep, body: { email: 'dave@symbiz.test' } })).statusCode, 403);
     assert.equal((await invoke('PUT', '/admin/users/dave/email', { token: admin, body: { email: 'admin@test.org' } })).statusCode, 409, 'not one already in use');
@@ -2742,15 +2777,15 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
     // (The test Zoho ignores search conditions, so the "already a lead?" check is tested with no leads in it)
     store.Leads = [];
     const out = await invoke('POST', '/events/7701/leads', { token: office, body: { people: [
-      { name: 'Jonas Fisher', business: 'Fisher Lumber', phone: '717-555-0909', type: 'Other Guest', guestOf: 'Elam Stoltzfus' }] } });
+      { name: 'Jonas Testfield', business: 'Testfield Lumber', phone: '717-555-0909', type: 'Other Guest', guestOf: 'Elam Samplefus' }] } });
     assert.equal(out.statusCode, 200, out.body);
     assert.equal(J(out).created.length, 1, out.body);
-    const made = store.Leads.find(l => l.Last_Name === 'Fisher');
+    const made = store.Leads.find(l => l.Last_Name === 'Testfield');
     assert.ok(made, 'the guest is a lead now');
-    assert.equal(made.First_Name, 'Jonas'); assert.equal(made.Company, 'Fisher Lumber');
-    assert.match(made.Description, /Met at PA Regional Summit .*Other Guest of Elam Stoltzfus/);
+    assert.equal(made.First_Name, 'Jonas'); assert.equal(made.Company, 'Testfield Lumber');
+    assert.match(made.Description, /Met at PA Regional Summit .*Other Guest of Elam Samplefus/);
     // Somebody already a lead is skipped, not doubled
-    const again = J(await invoke('POST', '/events/7701/leads', { token: office, body: { people: [{ name: 'Jonas Fisher', type: 'Other Guest', guestOf: 'Elam Stoltzfus' }] } }));
+    const again = J(await invoke('POST', '/events/7701/leads', { token: office, body: { people: [{ name: 'Jonas Testfield', type: 'Other Guest', guestOf: 'Elam Samplefus' }] } }));
     assert.equal(again.created.length, 0); assert.equal(again.skipped.length, 1);
   });
 
@@ -2784,34 +2819,34 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
 
   test('a rep who signed up with a second email is merged into one account, keeping their hours', async () => {
     const auth = require('../src/auth');
-    await db.q.insertUser({ id: 'gm_zoho', email: 'glenden@zoho-email.test', name: 'Glenden Martin #0627', phone: null, role: 'rep',
+    await db.q.insertUser({ id: 'gm_zoho', email: 'glen@zoho-email.test', name: 'Glen Tester #0627', phone: null, role: 'rep',
       region: null, password_hash: auth.hash('never-used'), zoho_owner_id: 'CONTACT_GM' });
-    await db.q.insertUser({ id: 'gm_self', email: 'glenden@personal.test', name: 'Glenden Martin', phone: null, role: 'rep',
+    await db.q.insertUser({ id: 'gm_self', email: 'glen@personal.test', name: 'Glen Tester', phone: null, role: 'rep',
       region: null, password_hash: auth.hash('his-own-pass'), zoho_owner_id: null });
-    const self = J(await invoke('POST', '/auth/login', { body: { email: 'glenden@personal.test', password: 'his-own-pass' } })).token;
+    const self = J(await invoke('POST', '/auth/login', { body: { email: 'glen@personal.test', password: 'his-own-pass' } })).token;
     assert.ok(self, 'he can sign in with the email he used');
     await invoke('POST', '/time', { token: self, body: { date: '2026-10-20', hours: 2, category: 'Admin', description: 'Before the merge' } });
 
     assert.equal((await invoke('POST', '/admin/users/gm_self/link', { token: rep, body: { contactId: 'CONTACT_GM' } })).statusCode, 403, 'reps cannot');
     const admin = J(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).token;
-    const out = await invoke('POST', '/admin/users/gm_self/link', { token: admin, body: { contactId: 'CONTACT_GM', keep: 'this', name: 'Glenden Martin #0627' } });
+    const out = await invoke('POST', '/admin/users/gm_self/link', { token: admin, body: { contactId: 'CONTACT_GM', keep: 'this', name: 'Glen Tester #0627' } });
     assert.equal(out.statusCode, 200, out.body);
-    assert.equal(J(out).merged.email, 'glenden@zoho-email.test');
+    assert.equal(J(out).merged.email, 'glen@zoho-email.test');
 
     const users = await db.q.everyUser();
     assert.ok(!users.some(u => u.id === 'gm_zoho'), 'the second account is gone');
     assert.equal(users.find(u => u.id === 'gm_self').zoho_owner_id, 'CONTACT_GM', 'the kept one is linked to Zoho');
     // Same password, same hours, now with his Zoho name
-    const again = J(await invoke('POST', '/auth/login', { body: { email: 'glenden@personal.test', password: 'his-own-pass' } })).token;
+    const again = J(await invoke('POST', '/auth/login', { body: { email: 'glen@personal.test', password: 'his-own-pass' } })).token;
     const mine = J(await invoke('GET', '/time', { token: again }));
-    assert.ok(mine.some(t => t.description === 'Before the merge' && t.rep_name === 'Glenden Martin #0627'));
-    assert.equal((await invoke('POST', '/auth/login', { body: { email: 'glenden@zoho-email.test', password: 'never-used' } })).statusCode, 401);
+    assert.ok(mine.some(t => t.description === 'Before the merge' && t.rep_name === 'Glen Tester #0627'));
+    assert.equal((await invoke('POST', '/auth/login', { body: { email: 'glen@zoho-email.test', password: 'never-used' } })).statusCode, 401);
   });
 
   test('a rep asks for a new ring; it reaches Zoho only when the office approves', async () => {
     assert.equal((await invoke('POST', '/pending/ring', { token: rep, body: { name: '' } })).statusCode, 400, 'a name is needed');
     const before = store.Growth_Ring_Groups.length;
-    const made = await invoke('POST', '/pending/ring', { token: rep, body: { name: 'Harvest Table', facName: 'Amos Zook',
+    const made = await invoke('POST', '/pending/ring', { token: rep, body: { name: 'Harvest Table', facName: 'Amos Sampler',
       facPhone: '717-555-0100', meetingRhythm: 'Monthly', capacity: '9' } });
     assert.equal(made.statusCode, 201, made.body);
     assert.equal(store.Growth_Ring_Groups.length, before, 'nothing in Zoho yet');
@@ -2823,22 +2858,22 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
     assert.ok(ringRec, 'the ring is in Zoho');
     assert.equal(ringRec.Active, true);
     assert.equal(ringRec.Target_Group_Size, 9);
-    assert.match(ringRec.Group_Description, /Amos Zook, 717-555-0100/);
+    assert.match(ringRec.Group_Description, /Amos Sampler, 717-555-0100/);
   });
 
-  test('a registration for someone not in Zoho is linked to a new Lead, so the registrant is named (Jeanetta, 13 Nov)', async () => {
+  test('a registration for someone not in Zoho is linked to a new Lead, so the registrant is named (Jenna, 13 Nov)', async () => {
     const keep = { c: store.Contacts, l: store.Leads, r: store.Event_Registrations, e: store.Symbiz_Events };
     store.Contacts = []; store.Leads = []; store.Event_Registrations = [];
     store.Symbiz_Events = [...(store.Symbiz_Events || []), { id: '8899', Name: 'IL Regional Summit', Event_Type: 'Regional Summit' }];
     try {
-      const made = await invoke('POST', '/pending/registration', { token: rep, body: { eventId: '8899', firstName: 'Jeanetta', lastName: 'Wanner',
-        name: 'Jeanetta Wanner', email: 'jw@example.test', registrantType: 'Member', bringingGuest: true, guestFirstName: 'Sam', guestLastName: 'Wanner', guestType: 'Spouse' } });
+      const made = await invoke('POST', '/pending/registration', { token: rep, body: { eventId: '8899', firstName: 'Jenna', lastName: 'Testwood',
+        name: 'Jenna Testwood', email: 'jw@example.test', registrantType: 'Member', bringingGuest: true, guestFirstName: 'Sam', guestLastName: 'Testwood', guestType: 'Spouse' } });
       assert.equal(made.statusCode, 201, made.body);
       const ok = await invoke('POST', `/pending/${J(made).id}/approve`, { token: office });
       assert.equal(ok.statusCode, 200, ok.body);
       const lead = store.Leads.find(l => l.Email === 'jw@example.test');
       assert.ok(lead, 'a Lead was made');
-      assert.deepEqual([lead.First_Name, lead.Last_Name, lead.Lead_Source], ['Jeanetta', 'Wanner', 'Regional Summit']);
+      assert.deepEqual([lead.First_Name, lead.Last_Name, lead.Lead_Source], ['Jenna', 'Testwood', 'Regional Summit']);
       const reg = store.Event_Registrations.find(x => x.Registrant_Lead);
       assert.equal(reg.Registrant_Lead.id, lead.id);
       assert.equal(reg.Registrant, 'Lead', 'not marked a member when no member was found');

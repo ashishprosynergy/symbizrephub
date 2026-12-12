@@ -4909,6 +4909,71 @@ r.post('/visits/report', auth.authRequired, writesAllowed, wrap(async (req, res)
   res.status(201).json({ ok: true, id, ringId: ring.id, date: b.date });
 }));
 
+/* Calls and meetings a rep books with a member or facilitator (Dave, 7 Dec).
+   Kept in Rep Hub and shown on the calendar; the call itself goes to Zoho
+   when it is logged, as every call does. */
+const apptAll = u => u.role !== 'rep' && !!(u.perms?.manager || u.perms?.visits);
+const dayOf = d => d instanceof Date ? d.toISOString().slice(0, 10) : String(d || '').slice(0, 10);
+const apptOut = a => ({
+  id: a.id, repZohoId: a.rep_zoho_id, kind: a.kind, withKind: a.with_kind || 'other', withId: a.with_id || null,
+  withName: a.with_name, ringId: a.ring_id || null, date: dayOf(a.appt_date), time: a.appt_time || '',
+  location: a.location || '', notes: a.notes || '', done: !!a.done_at,
+});
+function apptFields(b) {
+  const kind = b.kind === 'meeting' ? 'meeting' : 'call';
+  const withKind = ['member', 'facilitator'].includes(b.withKind) ? b.withKind : 'other';
+  const withName = String(b.withName || '').trim().slice(0, 200);
+  if (!withName) return { error: 'Who is the call or meeting with?' };
+  if (!isDate(b.date)) return { error: 'Pick a date' };
+  return { kind, withKind, withName, withId: withKind === 'other' ? null : String(b.withId || '').slice(0, 40) || null,
+    ringId: String(b.ringId || '').slice(0, 40) || null, date: b.date, time: String(b.time || '').slice(0, 40),
+    location: String(b.location || '').slice(0, 300), notes: String(b.notes || '').slice(0, 2000) };
+}
+/** The appointment, if this person may change it; otherwise answers and returns null */
+async function apptFor(req, res) {
+  const a = await q.appointment(Number(req.params.id) || 0);
+  if (!a) { res.status(404).json({ error: 'That booking is gone' }); return null; }
+  if (!apptAll(req.user) && a.rep_zoho_id !== req.user.zoho_owner_id) { res.status(403).json({ error: 'Not your booking' }); return null; }
+  return a;
+}
+
+r.get('/appointments', auth.authRequired, wrap(async (req, res) => {
+  const since = addDays(today(), -120);
+  const who = apptAll(req.user) ? (req.query.as ? String(req.query.as) : null) : req.user.zoho_owner_id;
+  if (!apptAll(req.user) && !who) return res.json([]);
+  res.json((await q.appointments(who, since)).map(apptOut));
+}));
+
+r.post('/appointments', auth.authRequired, writesAllowed, wrap(async (req, res) => {
+  const f = apptFields(req.body || {});
+  if (f.error) return res.status(400).json({ error: f.error });
+  // A rep books for themself; the office for the rep whose calendar it is
+  const repZohoId = req.user.role === 'rep' || !apptAll(req.user)
+    ? req.user.zoho_owner_id
+    : String(req.body.repZohoId || req.user.zoho_owner_id || '').slice(0, 40);
+  if (!repZohoId) return res.status(400).json({ error: 'Which rep is this for?' });
+  const a = await q.addAppointment({ ...f, repZohoId, by: req.user.name || req.user.email });
+  await audit(req.user.id, 'appointment.booked', { id: a.id, kind: f.kind, date: f.date, forRep: repZohoId }, req.ip);
+  res.status(201).json(apptOut(a));
+}));
+
+r.put('/appointments/:id', auth.authRequired, writesAllowed, wrap(async (req, res) => {
+  const a = await apptFor(req, res); if (!a) return;
+  const cur = apptOut(a), b = req.body || {};
+  const f = apptFields({ ...cur, ...b });
+  if (f.error) return res.status(400).json({ error: f.error });
+  const doneAt = 'done' in b ? (b.done ? (a.done_at || new Date()) : null) : a.done_at;
+  const out = await q.updateAppointment(a.id, { ...f, doneAt });
+  res.json(apptOut(out));
+}));
+
+r.delete('/appointments/:id', auth.authRequired, writesAllowed, wrap(async (req, res) => {
+  const a = await apptFor(req, res); if (!a) return;
+  await q.dropAppointment(a.id);
+  await audit(req.user.id, 'appointment.cancelled', { id: a.id, date: dayOf(a.appt_date) }, req.ip);
+  res.json({ ok: true });
+}));
+
 /* ═══════════ REMINDERS (manual trigger / preview) ═══════════ */
 r.post('/reminders/run', auth.authRequired, auth.requireOffice, access.requirePerm('reminders'), wrap(async (req, res) => {
   const kind = req.body?.kind || 'weekly';

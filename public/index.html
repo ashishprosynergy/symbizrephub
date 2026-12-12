@@ -973,6 +973,8 @@
   .ag-item.k-event{border-left-color:var(--rust)}
   .ag-item.k-visit{border-left-color:var(--info)}
   .ag-item.k-call{border-left-color:var(--accent)}
+  .ag-item.k-appt{border-left-color:var(--info);border-left-style:dashed}
+  .cal-chip.k-appt{background:var(--surface);color:var(--info);border:1px dashed var(--info)}
   .cal-chip.k-call{background:var(--accent-soft);color:var(--accent)}
   .ag-time{min-width:64px;font-size:12.5px;font-weight:600;color:var(--ink-muted);padding-top:2px}
   .ag-body{flex:1;min-width:0}
@@ -1931,7 +1933,7 @@ const CALL_PROMPTS = {
 function seed(){
   return {
     facilitators:[], rings:[], members:[], membersNoRing:[], activities:[], meetings:[],
-    events:[], registrations:[], visits:[], timeEntries:[], expenses:[],
+    events:[], registrations:[], visits:[], appts:[], timeEntries:[], expenses:[],
     requests:[], announcements:[], audit:[], syncQueue:[],
     settings:{
       defaultFacFreq:'Quarterly', defaultMemFreq:'Annual', defaultCapacity:8,
@@ -3061,6 +3063,8 @@ function vPeople(){
   if(ui.filter==='noconf') list=list.filter(m=>!m.confAgreement);
   if(ui.filter!=='all'&&ui.filter!=='never') list=list.filter(m=>m.status==='active');
 
+  printPick = { members: list.map(m => m.id), facs: facs.filter(f=>!q||f.name.toLowerCase().includes(q)).map(f => f.id),
+    title: 'Member list · ' + splitRepName(pname(ui.me)).name, filter: ui.filter, q: ui.q };
   const memRows=pageSlice('people', list).map(m=>{
     const lc=lastContact(m.id), due=currentDue(m.id);
     return `<div class="row clicky" onclick="openMember('${m.id}')">
@@ -3082,7 +3086,8 @@ function vPeople(){
   }).join('')||`<div class="row-sub" style="padding:9px 0">No facilitators yet.</div>`;
 
   return `<div class="section-head"><div><h2>My people</h2><div class="sub">Members and facilitators across your rings.</div></div>
-    ${API.live?`<button class="btn primary" onclick="openAddLead()">Add a lead</button>`:''}</div>
+    <div class="btnrow" style="margin:0"><button class="btn" onclick="printMemberList()">Print list</button>
+    ${API.live?`<button class="btn primary" onclick="openAddLead()">Add a lead</button>`:''}</div></div>
     <input class="srch" id="peopleSearch" placeholder="Search by name or business" value="${esc(ui.q)}" oninput="onSearchInput(this.value)">
     <div class="chips">${['all','overdue','never','renewing','noconf'].map(f=>
       `<button class="chip ${ui.filter===f?'on':''}" onclick="ui.filter='${f}';resetPaging();renderContent()">${f==='all'?'Everyone':f==='never'?'Never contacted':f==='renewing'?'Renewing soon':f==='noconf'?'No conf. agreement':'Overdue'}</button>`).join('')}</div>
@@ -3185,6 +3190,7 @@ function vMemberDetail(){
     ${m.status==='active'&&mine?`<div class="btnrow" style="margin-bottom:8px;">
       <a class="btn" target="_blank" rel="noopener" href="${esc(mailHref(m.email))}">Email</a>
       <button class="btn primary" onclick='openLog(${JSON.stringify({ringId:m.ringId,who:m.name,type:"Member Call",memberId:m.id})})'>Log a call</button>
+      <button class="btn" onclick="openAppt(null,{withKind:'member',withId:'${esc(m.id)}'})">Book a call</button>
       <button class="btn danger" onclick="openExit('${m.id}')">Exit interview</button></div>`:''}
     ${API.live && m.status==='active' ? `<div class="btnrow" style="margin-bottom:8px"><button class="btn" onclick="openHandoff('${m.id}')">Hand off to Member Development</button></div>` : ''}
     ${notesSection(m.id)}
@@ -3836,9 +3842,11 @@ function vMembersAll(){
   const facs = S.facilitators.filter(f=>!q||f.name.toLowerCase().includes(q));
   const facShown = pageSlice('facs', facs);
   const shown = pageSlice('members', list);
+  printPick = { members: list.map(m => m.id), facs: [], title: 'Member list', filter: ui.filter, q: ui.q };
 
   return `<div class="section-head"><div><h2>Members</h2><div class="sub">Everyone in the network, across all reps.</div></div>
-    <button class="btn" onclick="ui.report=ui.filter==='noconf'?'conf-missing':'member-directory';exportReport()">Export CSV</button></div>
+    <div class="btnrow" style="margin:0"><button class="btn" onclick="printMemberList()">Print list</button>
+    <button class="btn" onclick="ui.report=ui.filter==='noconf'?'conf-missing':'member-directory';exportReport()">Export CSV</button></div></div>
     <input class="srch" id="memberSearch" placeholder="Search members" value="${esc(ui.q)}"
            oninput="onSearchInput(this.value)">
     <div class="chips">${['all','active','joined','renewing','discontinued','noconf'].map(f=>
@@ -8048,6 +8056,7 @@ function fv(f,n){ const el=f.elements.namedItem(n); return el?el.value:''; }
 let logOutcome='Connected', logType='Member Call';
 function openLog(o){
   o=o||{};
+  logFromAppt = o.apptId || null;
   // An exit interview has its own form (every answer, the office told, the
   // membership ended). Logged here it was saved empty (Mel, 19 Nov).
   if(/exit/i.test(o.type||'') && o.memberId && member(o.memberId)) return openExit(o.memberId);
@@ -8188,7 +8197,7 @@ async function submitLog(e,memberId,facId){
     const localRep = byMe ? (selfRep || g.repId) : picked ? owner : ui.me;
     try{
       const how = await sendActivity(body, { ringId: g.id, repId: localRep, memberId: contact, type, who, date, nextDue: null, outcome: logOutcome, notes }, `the ${type.toLowerCase()} with ${who}`);
-      closeModal();
+      closeModal(); apptLogged();
       toast(how === 'sent' ? 'Logged and saved to Zoho' : 'No signal: saved on this phone, and it will be sent when you have signal');
     }catch(ex){ toast(ex.message || 'Could not log that'); }
     return;
@@ -8204,7 +8213,7 @@ async function submitLog(e,memberId,facId){
     type,who,date,nextDue,outcome:logOutcome,notes:[fv(f,'notes').trim(), isGuideType(type)&&logOutcome==='Connected'?guideNotes(f):''].filter(Boolean).join('\n\n'),enteredBy:isOffice()?ui.me:undefined});
   if(type==='Launch Meeting'&&!g.launchSteps.includes(4)) g.launchSteps.push(4);
   save(); queueWrite('activity');
-  logAudit(isOffice()?`Logged ${type} with ${who} for ${pname(owner)}`:`Logged ${type} with ${who}`); closeModal();
+  logAudit(isOffice()?`Logged ${type} with ${who} for ${pname(owner)}`:`Logged ${type} with ${who}`); closeModal(); apptLogged();
   toast(ui.offline?'Saved — will sync when online':'Logged and saved to Zoho'); render();
 }
 
@@ -9840,6 +9849,7 @@ async function loadFromServer(){
     isOffice() ? settle(API.call('/stats'), v => { if(v && typeof v.activeMembers === 'number') S.stats = v; }) : Promise.resolve(),
     settle(API.activities(asRep),   v => S.activities  = withWaiting((v||[]).map(adapt.activity))),
     settle(API.visits(asRep),       v => S.visits      = (v||[]).map(adapt.visit)),
+    settle(API.call('/appointments' + (asRep ? '?as=' + encodeURIComponent(asRep) : '')), v => { if(Array.isArray(v)) S.appts = v; }),
     settle(API.events(),            v => S.events      = (v||[]).map(adapt.event).filter(e=>e.date)),
     settle(API.time(),              v => S.timeEntries = (v||[]).map(adapt.timeEntry)),
     settle(API.expenses(),          v => S.expenses    = (v||[]).map(adapt.expense)),
@@ -10538,6 +10548,12 @@ function calendarItems(repId, range) {
                sub: '', where: v.location, id: v.id, repId: v.repId || (g ? g.repId : null), ringId: v.ringId,
                go: g ? `openRing('${g.id}')` : '' });
   });
+  // Calls and meetings booked with a member or facilitator (Dave, 7 Dec)
+  (S.appts || []).filter(a => !a.done && (!repId || a.repZohoId === repId)).forEach(a => out.push({
+    kind: 'appt', date: a.date, time: a.time, id: String(a.id), repId: a.repZohoId, ringId: a.ringId,
+    title: (a.kind === 'meeting' ? 'Meeting with ' : 'Call with ') + a.withName,
+    sub: a.withKind === 'facilitator' ? 'Facilitator' : a.withKind === 'member' ? 'Member' : '', where: a.location,
+  }));
   // Meetings a rep has actually recorded. These were being saved and then
   // never shown, so the calendar looked empty even after logging one.
   // Ring meetings from Zoho's GR Meetings: held, planned or cancelled. The same
@@ -10640,6 +10656,13 @@ function openCalItem(key){
       <a class="btn" href="${esc(addToCalendarLink(i.title, i.date, i.time, e.address || e.location, durationMinutes(e.duration)))}" target="_blank" rel="noopener">Add to my calendar</a>
       <button class="btn" onclick="closeModal();openEvent('${esc(i.id)}')">Registrations</button>`;
     setTimeout(() => loadEventFiles(i.id), 0);
+  } else if(i.kind === 'appt'){
+    const a = apptById(i.id) || {}, p = apptPerson(a);
+    body = kv('When', when) + kv('With', esc(a.withName || '') + (i.sub ? ' · ' + esc(i.sub) : '') + (p && (p.phone || p.mobile) ? ' · ' + phoneLink(p.phone || p.mobile) : ''))
+      + kv('Where', i.where ? mapLink(i.where) : '') + kv('Notes', a.notes ? esc(a.notes).replace(/\n/g, '<br>') : '')
+      + kv('Rep', a.repZohoId ? esc(pname(a.repZohoId)) : '');
+    buttons = apptButtons(a, false)
+      + `<a class="btn" href="${esc(addToCalendarLink(i.title, i.date, i.time, i.where, 60))}" target="_blank" rel="noopener">Add to my calendar</a>`;
   } else if(i.kind === 'call'){
     body = kv('When', when) + kv('Where', i.where ? mapLink(i.where) : i.link ? 'Online' : '') + kv('About', esc(i.sub || ''));
     buttons = join || '<span class="row-sub">No meeting link in the calendar</span>';
@@ -10786,6 +10809,7 @@ function vCalendar() {
       : new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday:'long', month:'short', day:'numeric' }); };
   const actions = i => {
     if (i.kind === 'call') return i.link ? `<a class="btn sm primary" href="${esc(i.link)}" target="_blank" rel="noopener">Join${/zoom/i.test(i.link) ? ' on Zoom' : /zoho/i.test(i.link) ? ' on Zoho' : ''}</a>` : '<span class="row-sub">No meeting link in the calendar</span>';
+    if (i.kind === 'appt') return apptButtons(apptById(i.id) || {}, true);
     if (i.kind === 'event') return `<button class="btn sm" onclick="openEvent('${i.id}')">Details${i.regs?` · ${i.regs} registered`:''}</button>
       <button class="btn sm" onclick="printSignInSheet('${i.id}')">Sign-in sheet</button>`;
     if (i.kind === 'visit') return `${i.repId === ui.me ? `<button class="btn sm primary" onclick="completeVisit('${i.id}')">Mark visited</button>` : ''}
@@ -10810,15 +10834,16 @@ function vCalendar() {
     : `<div class="empty">Nothing in the next 30 days.</div>`;
 
   return `<div class="section-head"><div><h2>Calendar</h2>
-    <div class="sub">Local events, ring visits, Symbiz calls, and when each of your groups meets.</div></div>
+    <div class="sub">Local events, ring visits, Symbiz calls, calls and meetings you've booked, and when each of your groups meets.</div></div>
     <div class="btnrow" style="margin:0">
       ${isRep()?`<button class="btn sm primary" onclick="openVisit()">Schedule a visit</button>`:''}
+      ${isRep()||(isOffice()&&API.live)?`<button class="btn sm" onclick="openAppt()">Book a call or meeting</button>`:''}
       ${isOffice()?repPicker('calRep', PEOPLE.filter(p=>p.role==='rep'), ui.calRep, 'All reps'):''}</div></div>
 
     ${summary}
 
     ${symbizCalls.errors && symbizCalls.errors.length && isOffice() ? `<div class="callout rust" style="padding:9px 13px;font-size:12.5px"><strong>The Symbiz calendar could not be read</strong>${esc(symbizCalls.errors.join('; '))}</div>` : ''}
-    <div class="chips">${[['all','Everything'],['call','Symbiz calls'],['event','Local events'],['visit','Ring visits'],['meeting','Group meetings']]
+    <div class="chips">${[['all','Everything'],['call','Symbiz calls'],['event','Local events'],['visit','Ring visits'],['appt','My calls & meetings'],['meeting','Group meetings']]
       .map(([k,l])=>`<button class="chip ${((ui.calFilter||'all')===k)?'on':''}" onclick="ui.calFilter='${k}';renderContent()">${l}</button>`).join('')}</div>
 
     <div class="cal-head">
@@ -12309,6 +12334,110 @@ async function submitVisit(e) {
 /* Marking a visit done is filing its report */
 function completeVisit(id) { openVisitReport(id); }
 
+/* ── Book a call or meeting with a member or facilitator (Dave, 7 Dec).
+   Kept in Rep Hub and shown on the calendar; "Log it" opens the usual
+   call log, and saving that ticks the booking off. ── */
+var logFromAppt = null;
+const apptById = id => (S.appts || []).find(a => String(a.id) === String(id));
+function apptPerson(a){
+  if(!a || !a.withId) return null;
+  return a.withKind === 'facilitator' ? facById(a.withId) : a.withKind === 'member' ? member(a.withId) : null;
+}
+/** The people a booking can be with: this rep's active members, then facilitators */
+function apptPeople(repId){
+  const rings = new Map(S.rings.filter(r => !repId || r.repId === repId).map(r => [r.id, r]));
+  const people = [];
+  (repId ? S.members : lookupMembers()).filter(m => m.status === 'active' && (!repId || rings.has(m.ringId))).forEach(m => {
+    const g = ring(m.ringId);
+    people.push({ kind: 'member', id: m.id, name: m.name, ringId: m.ringId || '', label: m.name + (m.memberNo ? ' #' + m.memberNo : '') + ' · Member' + (g ? ' · ' + g.name : '') });
+  });
+  const facRing = new Map();
+  S.rings.forEach(r => { if(r.facId && !facRing.has(r.facId) && (!repId || r.repId === repId)) facRing.set(r.facId, r); });
+  S.facilitators.filter(fc => !repId || facRing.has(fc.id)).forEach(fc => {
+    const g = facRing.get(fc.id);
+    people.push({ kind: 'facilitator', id: fc.id, name: fc.name, ringId: g ? g.id : '', label: fc.name + ' · Facilitator' + (g ? ' · ' + g.name : '') });
+  });
+  return people.sort((a, b) => a.name.localeCompare(b.name));
+}
+function apptButtons(a, small){
+  if(!a || !a.id) return '';
+  const sm = small ? ' sm' : '', p = apptPerson(a);
+  const log = { apptId: a.id, ringId: a.ringId || (p && p.ringId) || '', who: a.withName,
+    type: a.withKind === 'facilitator' ? 'Facilitator Call' : 'Member Call',
+    memberId: a.withKind === 'member' ? a.withId || '' : '', facId: a.withKind === 'facilitator' ? a.withId || '' : '' };
+  const open = a.withKind === 'member' && a.withId ? `openMember('${esc(a.withId)}')` : a.withKind === 'facilitator' && a.withId ? `openFac('${esc(a.withId)}')` : '';
+  return `${days(a.date) <= 0 ? `<button class="btn${sm} primary" onclick='closeModal();openLog(${esc(JSON.stringify(log))})'>Log it</button>` : ''}
+    <button class="btn${sm}" onclick="closeModal();openAppt('${esc(String(a.id))}')">Change</button>
+    ${open ? `<button class="btn${sm}" onclick="closeModal();${open}">Open ${a.withKind}</button>` : ''}
+    <button class="btn${sm}" onclick="cancelAppt('${esc(String(a.id))}')">Cancel it</button>`;
+}
+function openAppt(id, preset){
+  if(!API.live) return toast('Booking calls needs a connection to the server');
+  const a = id ? apptById(id) : null, o = Object.assign({ kind: 'call', withKind: 'member' }, a || {}, preset || {});
+  // A rep books for themself; the office for the rep whose calendar is open (or their own rep record)
+  const repId = isRep() ? ui.me : (a ? a.repZohoId : (ui.calRep || (myRepSelf() || {}).id || ''));
+  const people = apptPeople(isRep() ? ui.me : null);
+  const picked = o.withId ? people.find(p => p.kind === o.withKind && p.id === o.withId) : null;
+  window._apptPeople = people;
+  openModal(`<h3>${a ? 'Change the booking' : 'Book a call or meeting'}</h3>
+    <p class="lead">With a member, a facilitator or anyone else. It goes on ${isRep() ? 'your' : 'the rep\'s'} calendar; when it's done, <strong>Log it</strong> saves the call to Zoho as usual.</p>
+    <form onsubmit="submitAppt(event,'${a ? esc(String(a.id)) : ''}')">
+      ${isOffice() && !a ? `<div class="field"><label>Whose calendar</label><select name="repZohoId" required><option value="">Choose a rep…</option>
+        ${PEOPLE.filter(p => p.role === 'rep').map(p => `<option value="${esc(p.id)}" ${p.id === repId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>` : ''}
+      <div class="two">
+        <div class="field"><label>What</label><select name="kind">
+          <option value="call" ${o.kind !== 'meeting' ? 'selected' : ''}>A call</option>
+          <option value="meeting" ${o.kind === 'meeting' ? 'selected' : ''}>A meeting in person</option></select></div>
+        <div class="field"><label>With</label><select name="withKind">
+          <option value="member" ${o.withKind === 'member' ? 'selected' : ''}>A member</option>
+          <option value="facilitator" ${o.withKind === 'facilitator' ? 'selected' : ''}>A facilitator</option>
+          <option value="other" ${o.withKind === 'other' ? 'selected' : ''}>Someone else</option></select></div>
+      </div>
+      <div class="field"><label>Who</label><input name="who" list="apptWho" required autocomplete="off" value="${esc(picked ? picked.label : (o.withName || ''))}"
+          placeholder="Start typing a name or member number">
+        <datalist id="apptWho">${people.map(p => `<option value="${esc(p.label)}"></option>`).join('')}</datalist>
+        <div class="hint">Pick from the list to link the booking to their record, or type any name.</div></div>
+      <div class="two">
+        <div class="field"><label>Date</label><input type="date" name="date" required value="${esc(o.date || '')}" ${a ? '' : `min="${TODAY_S}"`}></div>
+        <div class="field"><label>Time</label><input name="time" placeholder="10:00 AM" value="${esc(o.time || '')}"></div>
+      </div>
+      ${placeField('location', o.location || '', 'Where (for a meeting)', o.ringId || '')}
+      <div class="field"><label>Notes</label><textarea name="notes" placeholder="What it's about">${esc(o.notes || '')}</textarea></div>
+      <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn primary">${a ? 'Save' : 'Book it'}</button></div></form>`);
+}
+async function submitAppt(e, id){
+  e.preventDefault(); const f = e.target;
+  const who = fv(f, 'who').trim(), kindSel = fv(f, 'withKind');
+  const hit = (window._apptPeople || []).find(p => p.label === who);
+  const body = { kind: fv(f, 'kind'), withKind: hit ? hit.kind : (kindSel === 'other' ? 'other' : kindSel), withId: hit ? hit.id : null,
+    withName: hit ? hit.name : who, ringId: hit ? hit.ringId : null, date: fv(f, 'date'), time: fv(f, 'time'),
+    location: fv(f, 'location'), notes: fv(f, 'notes') };
+  if(!hit && body.withKind !== 'other') body.withKind = 'other';
+  if(!id && isOffice()) body.repZohoId = fv(f, 'repZohoId');
+  const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
+  try{
+    const out = await API.call('/appointments' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    S.appts = (S.appts || []).filter(x => String(x.id) !== String(out.id)).concat([out]);
+    save(); closeModal(); toast(id ? 'Booking changed' : 'Booked: it is on the calendar'); render();
+  }catch(ex){ btn.disabled = false; btn.textContent = id ? 'Save' : 'Book it'; toast(ex.message || 'Could not book it'); }
+}
+async function cancelAppt(id){
+  const a = apptById(id); if(!a) return;
+  if(!confirm(`Cancel the ${a.kind} with ${a.withName} on ${fmt(a.date)}?`)) return;
+  try{ await API.call('/appointments/' + id, { method: 'DELETE' });
+    S.appts = S.appts.filter(x => String(x.id) !== String(id)); save(); closeModal(); toast('Booking cancelled'); render(); }
+  catch(ex){ toast(ex.message || 'Could not cancel it'); }
+}
+/** The call log was opened from a booking and saved: the booking is done */
+function apptLogged(){
+  const id = logFromAppt; logFromAppt = null;
+  if(!id) return;
+  const a = apptById(id); if(a) a.done = true;
+  save();
+  API.call('/appointments/' + id, { method: 'PUT', body: JSON.stringify({ done: true }) }).catch(() => {});
+}
+
 function openEventForm(_unused, onDate) {
   // Clicking + on a day pre-fills that date, so the common case is one less step
   openModal(`<h3>Add a local event${onDate?` on ${fmt(onDate)}`:''}</h3>
@@ -12675,6 +12804,46 @@ function submitTimerStart(e) {
  * every browser and tablet can "Save as PDF" from the print dialog, it
  * works offline, and nothing breaks if a CDN is blocked.
  */
+/* ── A member list to print (Mel, 10 Dec): what the screen shows, with
+   its search and filter, grouped by ring with each ring's facilitator. ── */
+var printPick = null;
+function printMemberList(){
+  const p = printPick || { members: [], facs: [] };
+  const mems = p.members.map(member).filter(Boolean);
+  if(!mems.length) return toast('Nobody on the list to print');
+  const phoneOf = x => [x.mobile, x.phone, x.phone2].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join('<br>');
+  const groups = new Map();
+  mems.forEach(m => { const k = m.ringId || ''; if(!groups.has(k)) groups.set(k, []); groups.get(k).push(m); });
+  const keys = [...groups.keys()].sort((a, b) => !a ? 1 : !b ? -1
+    : String((ring(a) || {}).name || '').localeCompare(String((ring(b) || {}).name || ''), undefined, { numeric: true }));
+  const filterName = { overdue: 'Overdue', never: 'Never contacted', renewing: 'Renewing soon', noconf: 'No conf. agreement',
+    active: 'Active', joined: 'Joined this year', discontinued: 'Inactive' }[p.filter] || '';
+  const sub = [fmt(TODAY_S), mems.length + ' member' + (mems.length === 1 ? '' : 's'), filterName, p.q ? 'Search: ' + esc(p.q) : ''].filter(Boolean).join(' · ');
+  const body = keys.map(k => {
+    const g = ring(k), fc = g && g.facId ? facById(g.facId) : null;
+    const rows = groups.get(k).sort((a, b) => a.name.localeCompare(b.name)).map(m => `<tr>
+      <td><strong>${esc(m.name)}</strong>${m.memberNo ? ` <span style="color:#5A6455">#${esc(String(m.memberNo))}</span>` : ''}
+        ${m.status !== 'active' ? `<br><span style="font-size:10.5px;color:#8a3b1e">${esc(m.status)}</span>` : ''}</td>
+      <td>${esc(m.business && m.business !== '—' ? m.business : '')}</td>
+      <td class="num">${phoneOf(m)}</td>
+      <td style="word-break:break-all">${esc(m.email || '')}</td>
+      <td class="num">${m.renews ? fmt(m.renews) : ''}</td></tr>`).join('');
+    return `<h2 style="font-size:14px;margin:16px 0 2px">${g ? esc(g.name) : 'No ring'}</h2>
+      ${g ? `<div style="font-size:11.5px;color:#5A6455;margin-bottom:6px">${[g.meetDay ? 'Meets ' + esc(g.meetDay) : '', g.meetPlace ? esc(g.meetPlace) : '',
+        g.facName ? 'Facilitator ' + esc(g.facName) + (fc && fc.phone ? ' · ' + esc(fc.phone) : '') : ''].filter(Boolean).join(' · ')}</div>` : ''}
+      <table><thead><tr><th>Member</th><th>Business</th><th class="num">Phone</th><th>Email</th><th class="num">Renews</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  }).join('');
+  // Facilitators with no member on the list still get a line, so the sheet has every number a rep needs
+  const shownFac = new Set(keys.map(k => (ring(k) || {}).facId).filter(Boolean));
+  const otherFacs = (p.facs || []).filter(id => !shownFac.has(id)).map(facById).filter(Boolean);
+  const facBlock = otherFacs.length ? `<h2 style="font-size:14px;margin:16px 0 6px">Facilitators</h2>
+    <table><thead><tr><th>Facilitator</th><th>Business</th><th class="num">Phone</th><th>Email</th></tr></thead><tbody>
+    ${otherFacs.map(fc => `<tr><td><strong>${esc(fc.name)}</strong></td><td>${esc(fc.business && fc.business !== '—' ? fc.business : '')}</td>
+      <td class="num">${esc(fc.phone || '')}</td><td>${esc(fc.email || '')}</td></tr>`).join('')}</tbody></table>` : '';
+  openPrintable(esc(p.title || 'Member list'), orgHeader(esc(p.title || 'Member list'), sub) + body + facBlock
+    + `<div class="note">Private: member contact details. Please keep this sheet safe and shred it when you're done with it.</div>`);
+}
 function openPrintable(title, bodyHTML) {
   const w = window.open('', '_blank');
   if (!w) { toast('Allow pop-ups to produce the PDF'); return; }

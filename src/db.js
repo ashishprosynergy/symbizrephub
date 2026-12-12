@@ -300,6 +300,25 @@ ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS books_error TEXT;
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS decline_note TEXT;
 CREATE TABLE IF NOT EXISTS zoho_cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS visit_plans (ring_id TEXT PRIMARY KEY, visit_date DATE NOT NULL, visit_time TEXT, location TEXT, notes TEXT, set_by TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+/* A call or meeting a rep books with a member or facilitator (Dave, 7 Dec): on their calendar, not in Zoho until it is logged */
+CREATE TABLE IF NOT EXISTS rep_appointments (
+  id          SERIAL PRIMARY KEY,
+  rep_zoho_id TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'call',
+  with_kind   TEXT,
+  with_id     TEXT,
+  with_name   TEXT NOT NULL,
+  ring_id     TEXT,
+  appt_date   DATE NOT NULL,
+  appt_time   TEXT,
+  location    TEXT,
+  notes       TEXT,
+  done_at     TIMESTAMPTZ,
+  created_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_rep_appts_rep ON rep_appointments (rep_zoho_id, appt_date);
+
 CREATE TABLE IF NOT EXISTS rep_messages (
   id          SERIAL PRIMARY KEY,
   sent_by     TEXT,
@@ -855,6 +874,21 @@ const q = {
        notes = EXCLUDED.notes, set_by = EXCLUDED.set_by, updated_at = now()`,
     [ringId, f.date, f.time || null, f.location || null, f.notes || null, by || null]),
   dropVisitPlan: ringId => query('DELETE FROM visit_plans WHERE ring_id = $1', [ringId]),
+  /** Booked calls and meetings, from four months back; one rep's, or everyone's */
+  appointments: (repZohoId, since) => repZohoId
+    ? query('SELECT * FROM rep_appointments WHERE rep_zoho_id = $1 AND appt_date >= $2 ORDER BY appt_date, id', [repZohoId, since])
+    : query('SELECT * FROM rep_appointments WHERE appt_date >= $1 ORDER BY appt_date, id', [since]),
+  appointment: id => one('SELECT * FROM rep_appointments WHERE id = $1', [id]),
+  addAppointment: a => one(
+    `INSERT INTO rep_appointments (rep_zoho_id, kind, with_kind, with_id, with_name, ring_id, appt_date, appt_time, location, notes, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+    [a.repZohoId, a.kind, a.withKind || null, a.withId || null, a.withName, a.ringId || null, a.date, a.time || null, a.location || null, a.notes || null, a.by || null]),
+  updateAppointment: (id, a) => one(
+    `UPDATE rep_appointments SET kind = $2, with_kind = $3, with_id = $4, with_name = $5, ring_id = $6, appt_date = $7, appt_time = $8,
+       location = $9, notes = $10, done_at = $11 WHERE id = $1 RETURNING *`,
+    [id, a.kind, a.withKind || null, a.withId || null, a.withName, a.ringId || null, a.date, a.time || null, a.location || null, a.notes || null, a.doneAt || null]),
+  dropAppointment: id => query('DELETE FROM rep_appointments WHERE id = $1', [id]),
+
   summitTaskCounts: () => query('SELECT event_id, count(*)::int AS total, sum(CASE WHEN done THEN 1 ELSE 0 END)::int AS done FROM summit_tasks GROUP BY event_id'),
   addSummitTask: t => query(
     `INSERT INTO summit_tasks (event_id,title,stage,due_offset,owner,owner_id,position) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
