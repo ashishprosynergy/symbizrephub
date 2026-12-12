@@ -77,11 +77,13 @@ export function SalesDashboard() {
 
       {l && (
         <Card title="Gaps in the lead data" className="gaps">
-          <p className="muted small">Leads missing these cannot be placed on the map or given to a rep. Fix them in Zoho.</p>
+          <p className="muted small">Leads missing a phone or email cannot be reached; without a state or address they cannot be placed on the map or given to a rep. Click one to see the leads, then fix them in Zoho.</p>
           <div className="stats">
-            <Stat label="No state" value={l.noState} tone={l.noState ? 'warn' : undefined} />
-            <Stat label="No address" value={l.noAddress} tone={l.noAddress ? 'warn' : undefined} />
-            <Stat label="No sales rep" value={l.unassigned} tone={l.unassigned ? 'warn' : undefined} />
+            {([['No phone', l.noPhone, 'phone'], ['No email', l.noEmail, 'email'], ['No state', l.noState, 'state'],
+              ['No address', l.noAddress, 'address'], ['No sales rep', l.unassigned, 'rep']] as const).map(([label, v, gap]) => (
+              <a key={gap} className="stat-link" {...linkProps(`/sales/leads?gap=${gap}`)}>
+                <Stat label={label} value={v ?? '–'} tone={v ? 'warn' : undefined} /></a>
+            ))}
           </div>
         </Card>
       )}

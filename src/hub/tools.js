@@ -168,7 +168,7 @@ async function autoValues(key, measures, weeks) {
   const need = new Set(auto.map(m => m.source));
   const [calls, handoffs, items] = await Promise.all([
     need.has('calls') || need.has('calls.team')
-      ? query('SELECT user_id, called_at FROM sales_calls WHERE org_id = $1 AND called_at >= $2', [ORG, oldest + 'T00:00:00Z']) : [],
+      ? query(`SELECT user_id, called_at FROM sales_calls WHERE org_id = $1 AND called_at >= $2 AND kind = 'Phone call'`, [ORG, oldest + 'T00:00:00Z']) : [],
     need.has('handoffs') ? query('SELECT created_at FROM sales_handoffs WHERE org_id = $1 AND created_at >= $2', [ORG, oldest + 'T00:00:00Z']) : [],
     need.has('todos.done') || need.has('issues.solved')
       ? query(`SELECT kind, due, done_at FROM hub_items WHERE org_id = $1 AND ws = $2 AND kind IN ('todo','issue')`, [ORG, key]) : [],
@@ -890,7 +890,7 @@ function mount(r, deps) {
     const wk = mondayOf();
     const [leads, ringsData, conv, calls, handoffs, l10] = await Promise.all([
       settle(sales.activeLeads()), settle(sales.membersAndRings()), settle(sales.conversions()),
-      settle(query(`SELECT COUNT(*)::int AS c FROM sales_calls WHERE org_id = $1 AND called_at >= $2::date`, [ORG, wk])),
+      settle(query(`SELECT COUNT(*)::int AS c FROM sales_calls WHERE org_id = $1 AND called_at >= $2::date AND kind = 'Phone call'`, [ORG, wk])),
       settle(query(`SELECT status, COUNT(*)::int AS c FROM sales_handoffs WHERE org_id = $1 GROUP BY status`, [ORG])),
       settle(query('SELECT ws, kind, status, done_at, due FROM hub_items WHERE org_id = $1', [ORG])),
     ]);

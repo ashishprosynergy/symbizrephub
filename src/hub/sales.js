@@ -1,9 +1,9 @@
 'use strict';
 /**
- * Sales workspace, read-only prototype (step 1 of the Symbiz Hub plan; scope
- * agreed with Dale and Mel on the 1 Dec 2026 Sales Hub call).
+ * Sales workspace (scope agreed with Dale and Mel on the 1 Dec 2026 Sales Hub
+ * call, and their requests since).
  *
- * Reads live Zoho data and writes nothing. Who may open it is decided by the
+ * Reads live Zoho data; writes calls, notes and lead updates that people log. Who may open it is decided by the
  * hub's workspace memberships (src/hub/index.js), not here.
  */
 const zoho = require('../lib/zoho');
@@ -32,7 +32,7 @@ function stateCode(s) {
   return STATE_CODES[t.toLowerCase()] || t;
 }
 
-const LEAD_FIELDS = `id, Full_Name, Company, Email, Phone, Mobile, Street, City, State, Zip_Code, Lead_Status, Lead_Source,
+const LEAD_FIELDS = `id, Full_Name, Company, Email, Secondary_Email, Phone, Mobile, Secondary_Phone, Street, City, State, Zip_Code, Lead_Status, Lead_Source,
   Created_Time, Lead_Since, Sales_Rep, Sales_Region, Lead_Follow_Up_Date, Last_Activity_Time, Is_Active`;
 /** Every open lead. Zoho pages these 200 at a time; "limit 200" asks for all of them. */
 const activeLeadsQuery = () => `select ${LEAD_FIELDS} from Leads where Is_Active = true order by Created_Time desc limit 200`;
@@ -41,8 +41,9 @@ const fromLead = z => ({
   id: z.id,
   name: z.Full_Name || '',
   business: z.Company || '',
-  email: z.Email || '',
-  phone: z.Phone || z.Mobile || '',
+  // Dale, 8 Dec: a lead with only a second phone or email is not a gap
+  email: z.Email || z.Secondary_Email || '',
+  phone: z.Phone || z.Mobile || z.Secondary_Phone || '',
   street: z.Street || '', city: z.City || '', state: stateCode(z.State), zip: z.Zip_Code || '',
   address: [z.Street, z.City, stateCode(z.State), z.Zip_Code].filter(Boolean).join(', '),
   status: z.Lead_Status || '',
@@ -80,6 +81,27 @@ function periods(day = today()) {
 const ORG = 'symbiz';
 const SALES = 'symbiz:sales';
 const CALL_RESULTS = ['Interested', 'Not interested', 'No response/Busy', 'Requested more info', 'Requested call back', 'Invalid number'];
+/* Dale, 9 Dec: contact other than phone calls. A phone call is a Zoho Call;
+   the rest are Zoho Notes on the lead. Only phone calls count for the quota. */
+const CONTACT_KINDS = ['Phone call', 'In person', 'Email', 'Text message', 'Other'];
+const OTHER_RESULTS = ['Interested', 'Not interested', 'Requested more info', 'Requested call back', 'Sent information', 'No reply yet'];
+const resultsFor = kind => (kind === 'Phone call' ? CALL_RESULTS : OTHER_RESULTS);
+const INTERNAL_NOTES_MAX = 2000;   // Zoho's limit on the lead's Internal Notes
+const usDate = d => { const [y, m, dd] = new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).split('-'); return `${m}/${dd}/${y}`; };
+/**
+ * Dale, 9 Dec: contact logged here shows in the Leads list, which shows
+ * Internal Notes. The newest line goes on top; what is there is never cut.
+ * Returns null when even a short line does not fit.
+ */
+function internalNotesWith(existing, { at, kind, by, result, notes }) {
+  const old = String(existing || '').trim();
+  const head = `${usDate(at)} ${kind} (${by}): ${result}`;
+  const room = INTERNAL_NOTES_MAX - (old ? old.length + 1 : 0);
+  if (room < head.length) return null;
+  let line = notes ? `${head} – ${String(notes).replace(/\s+/g, ' ').trim()}` : head;
+  if (line.length > room) line = line.slice(0, room - 1).trimEnd() + '…';
+  return old ? `${line}\n${old}` : line;
+}
 const parseStates = s => [...new Set(String(s || '').split(',').map(stateCode).filter(Boolean))];
 
 /** Everyone in the Sales workspace (the owner too), with their area */
@@ -244,9 +266,10 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
       zoho.coql(queries.portalEvents()).then(rows => rows.map(fromZoho.event)),
       // Every call in Zoho since Monday: those logged here and those entered in Zoho
       zoho.coql(`select id, Call_Start_Time from Calls where Call_Start_Time >= '${wk}T00:00:00-05:00' limit 200`)
-        .then(rows => rows.filter(c => String(c.Call_Start_Time || '') >= wk).length).catch(() => null),
+        // Zoho answers in its own time zone (+05:30): compare instants, not text
+        .then(rows => rows.filter(c => c.Call_Start_Time && Date.parse(c.Call_Start_Time) >= Date.parse(since)).length).catch(() => null),
       setting('salesCallQuota', '5'),
-      one('SELECT COUNT(*)::int AS c FROM sales_calls WHERE user_id = $1 AND called_at >= $2', [req.user.id, since]),
+      one(`SELECT COUNT(*)::int AS c FROM sales_calls WHERE user_id = $1 AND called_at >= $2 AND kind = 'Phone call'`, [req.user.id, since]),
     ]);
     const upcoming = events.filter(e => e.date && e.date >= day && !/cancel/i.test(e.status || ''))
       .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))).slice(0, 8);
@@ -276,6 +299,7 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
     }
     const body = { leads: out, total: out.length, located: out.filter(l => l.lat != null).length,
       noAddress: leads.filter(l => !geo.hasAddress(l)).length, noState: leads.filter(l => !l.state).length,
+      noPhone: leads.filter(l => !l.phone).length, noEmail: leads.filter(l => !l.email).length,
       unassigned: leads.filter(l => !l.salesRepId).length, pending, at: new Date().toISOString() };
     if (!pending || site) leadCache = { at: Date.now(), body };
     res.json(await withAssignments(body));
@@ -315,7 +339,7 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
     const me = people.find(p => p.userId === req.user.id);
     res.json({ people, myId: req.user.id, myStates: me ? me.states : [], myRole: req.workspace.role,
       settings: { quota: Number(quota) || 5, weeklyEmail: weekly === 'on', mailOn: cfg.mail.enabled, ringSize: sizes.inPerson, virtualRingSize: sizes.virtual },
-      callResults: CALL_RESULTS });
+      callResults: CALL_RESULTS, contactKinds: CONTACT_KINDS, resultsByKind: Object.fromEntries(CONTACT_KINDS.map(k => [k, resultsFor(k)])) });
   }));
 
   /** Set someone's area (managers and admins) */
@@ -358,9 +382,58 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
 
   /** Calls logged on one lead from the hub */
   r.get('/hub/sales/leads/:id/calls', ...guard, wrap(async (req, res) => {
-    const rows = await query(`SELECT c.id, c.result, c.notes, c.called_at, c.zoho_id, u.name AS by_name FROM sales_calls c
+    const rows = await query(`SELECT c.id, c.kind, c.result, c.notes, c.called_at, c.zoho_id, u.name AS by_name FROM sales_calls c
       LEFT JOIN users u ON u.id = c.user_id WHERE c.lead_id = $1 ORDER BY c.called_at DESC LIMIT 50`, [String(req.params.id)]);
-    res.json(rows.map(c => ({ id: c.id, result: c.result, notes: c.notes, at: c.called_at, by: c.by_name || '', inZoho: !!c.zoho_id })));
+    res.json(rows.map(c => ({ id: c.id, kind: c.kind || 'Phone call', result: c.result, notes: c.notes, at: c.called_at, by: c.by_name || '', inZoho: !!c.zoho_id })));
+  }));
+
+  /**
+   * Dale, 9 Dec: every earlier contact with a lead, without going to Zoho.
+   * Calls, notes and meetings on the lead in Zoho (however they were entered),
+   * the lead's own Internal Notes and Lead Notes, and what was logged here.
+   */
+  r.get('/hub/sales/leads/:id/history', ...guard, wrap(async (req, res) => {
+    const leadId = String(req.params.id).replace(/[^0-9A-Za-z]/g, '');
+    const settle = p => p.then(v => v, () => null);
+    const [leadRows, calls, notes, meetings, hub] = await Promise.all([
+      settle(zoho.coql(`select id, Full_Name, Internal_Notes, Lead_Notes from Leads where id = '${leadId}' limit 1`)),
+      settle(zoho.coqlPaged(`select id, Subject, Call_Start_Time, Call_Result, Call_Type, Call_Duration, Description, Owner, What_Id from Calls where What_Id = '${leadId}' limit 200`)),
+      settle(zoho.coqlPaged(`select id, Note_Title, Note_Content, Parent_Id, Created_Time, Created_By from Notes where Parent_Id = '${leadId}' limit 200`)),
+      settle(zoho.coqlPaged(`select id, Event_Title, Start_DateTime, Venue, Description, Owner, What_Id from Events where What_Id = '${leadId}' limit 200`)),
+      query(`SELECT c.kind, c.result, c.notes, c.called_at, c.zoho_id, u.name AS by_name FROM sales_calls c
+        LEFT JOIN users u ON u.id = c.user_id WHERE c.lead_id = $1`, [leadId]),
+    ]);
+    const lead = (leadRows || []).find(x => String(x.id) === leadId);
+    if (!lead) return res.status(404).json({ error: 'That lead is not in Zoho any more' });
+    const logged = new Map(hub.filter(h => h.zoho_id).map(h => [String(h.zoho_id), h]));
+    const byOf = (z, fallback) => { const h = logged.get(String(z.id)); return h ? h.by_name || fallback : fallback; };
+    const strip = t => String(t || '').replace(/\n*Logged in Symbiz Hub by [^\n]*$/, '').trim();
+    const entries = [];
+    // The fake Zoho in tests ignores "where": check the link here too
+    for (const c of (calls || []).filter(c => String(c.What_Id?.id ?? leadId) === leadId)) {
+      const h = logged.get(String(c.id));
+      entries.push({ id: 'call:' + c.id, kind: h ? h.kind || 'Phone call' : 'Phone call', at: c.Call_Start_Time || null,
+        result: c.Call_Result || '', notes: strip(c.Description), by: byOf(c, c.Owner?.name || ''), title: c.Subject || '', fromHub: !!h });
+    }
+    for (const n of (notes || []).filter(n => String(n.Parent_Id?.id ?? '') === leadId)) {
+      const h = logged.get(String(n.id));
+      entries.push({ id: 'note:' + n.id, kind: h ? h.kind : 'Note', at: (h && h.called_at) || n.Created_Time || null, result: h ? h.result : '',
+        notes: h ? h.notes || '' : String(n.Note_Content || '').trim(), title: n.Note_Title || '',
+        by: byOf(n, n.Created_By?.name || ''), fromHub: !!h });
+    }
+    for (const e of (meetings || []).filter(e => String(e.What_Id?.id ?? '') === leadId)) {
+      entries.push({ id: 'meeting:' + e.id, kind: 'Meeting', at: e.Start_DateTime || null, result: '', title: e.Event_Title || '',
+        notes: [e.Venue, e.Description].filter(Boolean).join(' – '), by: e.Owner?.name || '', fromHub: false });
+    }
+    // Logged here but not found in Zoho (yet): still shown
+    const seen = new Set(entries.map(e => e.id.split(':')[1]));
+    for (const h of hub.filter(h => !h.zoho_id || !seen.has(String(h.zoho_id)))) {
+      entries.push({ id: 'hub:' + (h.zoho_id || h.called_at), kind: h.kind || 'Phone call', at: h.called_at, result: h.result || '',
+        notes: h.notes || '', title: '', by: h.by_name || '', fromHub: true });
+    }
+    entries.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+    res.json({ entries, internalNotes: lead.Internal_Notes || '', leadNotes: lead.Lead_Notes || '',
+      partial: [calls, notes, meetings].some(x => x === null) });
   }));
 
   /**
@@ -371,11 +444,14 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
     if (cfg.readOnly) return res.status(423).json({ error: 'The site is in read-only mode, so nothing can be saved to Zoho yet.', readOnly: true });
     const b = req.body || {};
     const leadId = String(req.params.id).replace(/[^0-9A-Za-z]/g, '');
+    const kind = b.kind ? String(b.kind) : 'Phone call';
+    if (!CONTACT_KINDS.includes(kind)) return res.status(400).json({ error: 'Choose how you were in touch' });
+    const phone = kind === 'Phone call';
     const result = String(b.result || '');
-    if (!CALL_RESULTS.includes(result)) return res.status(400).json({ error: 'Choose how the call went' });
+    if (!resultsFor(kind).includes(result)) return res.status(400).json({ error: phone ? 'Choose how the call went' : 'Choose how it went' });
     const at = b.at ? new Date(b.at) : new Date();
     if (isNaN(+at) || at > new Date(Date.now() + 3600e3) || at < new Date(Date.now() - 60 * 86400e3)) {
-      return res.status(400).json({ error: 'The call time must be in the last 60 days' });
+      return res.status(400).json({ error: `The ${phone ? 'call' : 'contact'} time must be in the last 60 days` });
     }
     const minutes = Math.max(0, Math.min(600, Math.round(Number(b.minutes) || 0)));
     const notes = String(b.notes || '').trim().slice(0, 4000);
@@ -383,7 +459,7 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
     if (followUp && !/^\d{4}-\d{2}-\d{2}$/.test(followUp)) return res.status(400).json({ error: 'The follow-up date is not a date' });
     const status = String(b.status || '').trim();
 
-    const lead = (await zoho.coql(`select id, Full_Name, Lead_Status from Leads where id = '${leadId}' limit 1`))
+    const lead = (await zoho.coql(`select id, Full_Name, Lead_Status, Internal_Notes from Leads where id = '${leadId}' limit 1`))
       .find(x => String(x.id) === leadId);
     if (!lead) return res.status(404).json({ error: 'That lead is not in Zoho any more' });
     if (status && status !== lead.Lead_Status) {
@@ -392,36 +468,52 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
       if (!used.has(status)) return res.status(400).json({ error: 'Choose a status from the list' });
     }
 
-    const owner = recordOwner ? await recordOwner().catch(() => ({})) : {};
-    const [made] = await zoho.insertRecords('Calls', [{
-      ...owner,
-      Subject: `Call with ${lead.Full_Name || 'lead'}`,
-      Call_Type: 'Outbound',
-      Call_Start_Time: zohoTime(at),
-      Call_Duration: `${minutes}:00`,
-      Call_Duration_in_seconds: minutes * 60,
-      Call_Result: result,
-      What_Id: { id: leadId },
-      ['$se_module']: 'Leads',
-      Description: [notes, `Logged in Symbiz Hub by ${req.user.name}.`].filter(Boolean).join('\n\n'),
-    }]);
-    const zohoId = made && made.details && made.details.id;
-    if (!zohoId) return res.status(502).json({ error: `Zoho did not save the call: ${(made && made.message) || 'no answer'}` });
+    let zohoId;
+    if (phone) {
+      const owner = recordOwner ? await recordOwner().catch(() => ({})) : {};
+      const [made] = await zoho.insertRecords('Calls', [{
+        ...owner,
+        Subject: `Call with ${lead.Full_Name || 'lead'}`,
+        Call_Type: 'Outbound',
+        Call_Start_Time: zohoTime(at),
+        Call_Duration: `${minutes}:00`,
+        Call_Duration_in_seconds: minutes * 60,
+        Call_Result: result,
+        What_Id: { id: leadId },
+        ['$se_module']: 'Leads',
+        Description: [notes, `Logged in Symbiz Hub by ${req.user.name}.`].filter(Boolean).join('\n\n'),
+      }]);
+      zohoId = made && made.details && made.details.id;
+      if (!zohoId) return res.status(502).json({ error: `Zoho did not save the call: ${(made && made.message) || 'no answer'}` });
+    } else {
+      // In person, email, text: a note on the lead, dated when it happened
+      const out = await zoho.request(`/Leads/${leadId}/Notes`, { method: 'POST', body: { data: [{
+        Note_Title: `${kind} · ${result} · ${req.user.name}`,
+        Note_Content: [`${kind} on ${usDate(at)}: ${result}`, notes, `Logged in Symbiz Hub by ${req.user.name}.`].filter(Boolean).join('\n\n'),
+      }] } });
+      const made = out && out.data && out.data[0];
+      zohoId = made && made.details && made.details.id;
+      if (!zohoId) return res.status(502).json({ error: `Zoho did not save the note: ${(made && made.message) || 'no answer'}` });
+    }
 
     const change = {};
     if (status && status !== lead.Lead_Status) change.Lead_Status = status;
     if (followUp) change.Lead_Follow_Up_Date = followUp;
-    let updated = true;
-    if (Object.keys(change).length) {
-      const [u] = await zoho.updateRecords('Leads', [{ id: leadId, ...change }]).catch(e => [{ message: e.message }]);
-      updated = !!(u && u.details && u.details.id);
-    }
-    await query(`INSERT INTO sales_calls (org_id, lead_id, lead_name, user_id, zoho_id, result, notes, called_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [ORG, leadId, lead.Full_Name || '', req.user.id, zohoId, result, notes, at.toISOString()]);
-    await audit(req.user.id, 'hub.sales.call', { lead: leadId, call: zohoId, result, change }, req.ip);
+    const saved = rec => zoho.updateRecords('Leads', [{ id: leadId, ...rec }])
+      .then(([u]) => !!(u && u.details && u.details.id), () => false);
+    const updated = Object.keys(change).length ? await saved(change) : true;
+    // Its own write, so a problem here never loses the status or follow-up date
+    const withLine = internalNotesWith(lead.Internal_Notes, { at, kind, by: req.user.name, result, notes });
+    const lined = withLine ? await saved({ Internal_Notes: withLine }) : false;
+    await query(`INSERT INTO sales_calls (org_id, lead_id, lead_name, user_id, zoho_id, result, notes, called_at, kind)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [ORG, leadId, lead.Full_Name || '', req.user.id, zohoId, result, notes, at.toISOString(), kind]);
+    await audit(req.user.id, 'hub.sales.call', { lead: leadId, call: zohoId, kind, result, change, internalNotes: lined }, req.ip);
     leadCache = null;
-    res.status(201).json({ ok: true, id: zohoId, leadUpdated: updated,
-      warning: updated ? undefined : 'The call is saved, but the lead\'s status or follow-up date could not be changed in Zoho.' });
+    const what = phone ? 'The call' : 'The contact';
+    const warning = !updated ? `${what} is saved, but the lead's status or follow-up date could not be changed in Zoho.`
+      : !withLine ? `${what} is saved, but the lead's Internal Notes are full (2,000 characters), so it is not in the Leads list. Make room in Zoho.`
+      : !lined ? `${what} is saved, but it could not be added to the lead's Internal Notes in Zoho.` : undefined;
+    res.status(201).json({ ok: true, id: zohoId, leadUpdated: updated, internalNotes: lined, warning });
   }));
 }
 
@@ -488,11 +580,20 @@ function mountTabs(r, { need, wrap }) {
     const days = Math.max(7, Math.min(400, Number(req.query.days) || 90));
     const since = new Date(Date.now() - days * 86400e3).toISOString();
     const own = req.workspace.role === 'member';
-    const rows = await query(`SELECT c.id, c.lead_id, c.lead_name, c.user_id, c.result, c.notes, c.called_at, c.zoho_id, u.name AS by_name
+    const rows = await query(`SELECT c.id, c.kind, c.lead_id, c.lead_name, c.user_id, c.result, c.notes, c.called_at, c.zoho_id, u.name AS by_name
       FROM sales_calls c LEFT JOIN users u ON u.id = c.user_id WHERE c.org_id = $1 AND c.called_at >= $2${own ? ' AND c.user_id = $3' : ''}
       ORDER BY c.called_at DESC LIMIT 2000`, own ? [ORG, since, req.user.id] : [ORG, since]);
     res.json({ days, own, calls: rows.map(c => ({ id: c.id, leadId: c.lead_id, lead: c.lead_name || '', userId: c.user_id, by: c.by_name || '',
-      result: c.result, notes: c.notes || '', at: c.called_at, inZoho: !!c.zoho_id })) });
+      kind: c.kind || 'Phone call', result: c.result, notes: c.notes || '', at: c.called_at, inZoho: !!c.zoho_id })) });
+  }));
+
+  /** Mel, 10 Dec: members who are no longer active, for Sales to see. Same
+      details as the Members tab (no phone numbers or payments). */
+  r.get('/hub/sales/members/inactive', ...need('viewer'), wrap(async (req, res) => {
+    const rows = await zoho.coqlPaged(queries.inactiveMembers());
+    res.json({ members: rows.filter(c => c.Active === false).map(fromZoho.member).map(m => ({
+      id: m.id, name: m.name, business: m.business, city: m.city, state: stateCode(m.region), status: m.status,
+      memberSince: m.memberSince, joined: m.joined })).sort((a, b) => a.name.localeCompare(b.name)), at: new Date().toISOString() });
   }));
 
   /** Give a lead to someone in Sales, or take it back (managers and admins) */
@@ -630,7 +731,7 @@ async function runSalesWeekly({ dryRun = false, site = '' } = {}) {
   const from = new Date(lastMon + 'T00:00:00-05:00').toISOString(), to = new Date(thisMon + 'T00:00:00-05:00').toISOString();
   const [people, leads, quota, calls] = await Promise.all([
     team(), activeLeads(), setting('salesCallQuota', '5'),
-    query('SELECT user_id, COUNT(*)::int AS c FROM sales_calls WHERE called_at >= $1 AND called_at < $2 GROUP BY user_id', [from, to]),
+    query(`SELECT user_id, COUNT(*)::int AS c FROM sales_calls WHERE called_at >= $1 AND called_at < $2 AND kind = 'Phone call' GROUP BY user_id`, [from, to]),
   ]);
   const count = new Map(calls.map(c => [c.user_id, c.c]));
   const sent = [];
@@ -649,5 +750,5 @@ async function runSalesWeekly({ dryRun = false, site = '' } = {}) {
   return { sent };
 }
 
-module.exports = { mount, allEvents, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS, HANDOFF_STATUSES, mountSupportHandoffs, membersAndRings, conversions, monthOf, lastMonths };
+module.exports = { CONTACT_KINDS, internalNotesWith, mount, allEvents, activeLeads, stateCode, weekStart, periods, fromLead, runSalesWeekly, team, CALL_RESULTS, HANDOFF_STATUSES, mountSupportHandoffs, membersAndRings, conversions, monthOf, lastMonths };
 

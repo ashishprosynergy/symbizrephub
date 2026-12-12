@@ -59,7 +59,7 @@ export interface Lead {
   lat: number | null; lng: number | null; assignedTo?: string | null;
 }
 export interface LeadsResponse {
-  leads: Lead[]; total: number; located: number; noAddress: number; noState: number; unassigned: number; pending: number; at: string;
+  leads: Lead[]; total: number; located: number; noAddress: number; noState: number; noPhone: number; noEmail: number; unassigned: number; pending: number; at: string;
 }
 export interface SalesSummary {
   members: { active: number; joinedYear: number; joinedQuarter: number; year: string; quarter: string };
@@ -77,6 +77,7 @@ export interface SalesTeam {
   people: SalesPerson[]; myId: string; myStates: string[]; myRole: Role;
   settings: { quota: number; weeklyEmail: boolean; mailOn: boolean; ringSize: number; virtualRingSize: number };
   callResults: string[];
+  contactKinds: string[]; resultsByKind: Record<string, string[]>;
 }
 export interface MapMember { id: string; name: string; business: string; city: string; state: string; rings: string[]; lat: number | null; lng: number | null }
 export interface Ring {
@@ -96,7 +97,10 @@ export interface Conversions {
   recent: { id: string; name: string; source: string; rep: string; converted: string | null; days: number | null }[];
   at: string;
 }
-export interface LoggedCall { id: number; result: string; notes: string; at: string; by: string; inZoho: boolean }
+export interface HistoryEntry { id: string; kind: string; at: string | null; result: string; notes: string; title: string; by: string; fromHub: boolean }
+export interface LeadHistory { entries: HistoryEntry[]; internalNotes: string; leadNotes: string; partial: boolean }
+export interface InactiveMember { id: string; name: string; business: string; city: string; state: string; status: string; memberSince: string | null; joined: string | null }
+export interface LoggedCall { id: number; kind?: string; result: string; notes: string; at: string; by: string; inZoho: boolean }
 export interface Handoff {
   id: number; leadId: string; name: string; business: string; phone: string; email: string; city: string; state: string;
   contactId: string | null; ringId: string | null; ringName: string; note: string; by: string;
@@ -108,7 +112,7 @@ export interface SalesEvent {
   id: string; title: string; type: string; date: string; time: string; venue: string; city: string; state: string;
   format: string; status: string; rep: string; registered: number | null; attended: number | null; joinLink: string; onPortal: boolean;
 }
-export interface SalesCall { id: number; leadId: string; lead: string; userId: string; by: string; result: string; notes: string; at: string; inZoho: boolean }
+export interface SalesCall { id: number; kind?: string; leadId: string; lead: string; userId: string; by: string; result: string; notes: string; at: string; inZoho: boolean }
 
 /* ── shared tools (every workspace) ── */
 export interface WsPerson { userId: string; name: string; role: Role; owner?: boolean }

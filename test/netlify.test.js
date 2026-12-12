@@ -198,7 +198,9 @@ const fakeZoho = http.createServer((req, res) => {
       const mod = Object.keys(store).find(m => sq.includes(`from ${m}`)) || 'Rep_Activities';
       // Like Zoho: "limit offset, count", at most 200 a page
       const lim = sq.match(/limit\s+(\d+)\s*(?:,\s*(\d+))?\s*$/i);
-      const rows = store[mod] || [];
+      // One record by id, as Zoho reads it
+      const byId = sq.match(/where id = '([^']+)'/);
+      const rows = (store[mod] || []).filter(r => !byId || r.id === byId[1]);
       if (!lim) return json({ data: rows });
       const [off, cnt] = lim[2] ? [+lim[1], +lim[2]] : [0, +lim[1]];
       return json({ data: rows.slice(off, off + Math.min(cnt, 200)) });
@@ -2948,10 +2950,10 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
   const auth = require('../src/auth');
   const access = require('../src/access');
   const invoke = (method, path, { body, token } = {}) => handler({
-    httpMethod: method, path: `/.netlify/functions/api${path}`,
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
     rawUrl: `https://x.netlify.app/.netlify/functions/api${path}`,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    queryStringParameters: {}, body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {}, body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
   }, {});
   const J = r => JSON.parse(r.body);
   const tok = (id, role) => auth.issue({ id, role, name: id });
@@ -3116,6 +3118,108 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
     assert.equal((await invoke('POST', '/hub/sales/leads/LD1/calls', { token: newRep, body: { result: 'Great' } })).statusCode, 400);
     assert.equal((await invoke('POST', '/hub/sales/leads/LD1/calls', { token: newRep, body: { result: 'Interested', status: 'Made Up' } })).statusCode, 400);
     assert.equal((await invoke('POST', '/hub/sales/leads/NOPE9/calls', { token: newRep, body: { result: 'Interested' } })).statusCode, 404);
+  });
+
+  // Logging contact below clears the hub's copy of the leads again
+  test('the lead data gaps count leads with no phone and no email, a second phone or email counting (Dale, 8 Dec)', async () => {
+    const extra = [
+      { id: 'LD8', Full_Name: 'Sample Lead #8', Secondary_Phone: '555-0100', Secondary_Email: 'sample8@example.test', Is_Active: true, Created_Time: '2026-11-01T10:00:00-05:00' },
+      { id: 'LD9', Full_Name: 'Sample Lead #9', Mobile: '555-0101', Is_Active: true, Created_Time: '2026-11-02T10:00:00-05:00' },
+    ];
+    store.Leads.push(...extra);
+    try {
+      const lr = await invoke('GET', '/hub/sales/leads?fresh=1', { token: rep });
+      assert.equal(lr.statusCode, 200, String(lr.body).slice(0, 300));
+      const l = J(lr);
+      const open = store.Leads.filter(x => x.Is_Active !== false);
+      assert.equal(l.total, open.length);
+      assert.equal(l.noPhone, open.filter(x => !x.Phone && !x.Mobile && !x.Secondary_Phone).length);
+      assert.equal(l.noEmail, open.filter(x => !x.Email && !x.Secondary_Email).length);
+      assert.equal(l.leads.find(x => x.id === 'LD8').phone, '555-0100');
+      assert.equal(l.leads.find(x => x.id === 'LD8').email, 'sample8@example.test');
+    } finally { store.Leads = store.Leads.filter(x => !extra.includes(x)); }
+  });
+
+  test('a visit or email is a note on the lead, goes on top of Internal Notes, and is not a call (Dale, 9 Dec)', async () => {
+    const user = await db.q.userByEmail('new.rep@example.test');
+    const newRep = tok(user.id, 'rep');
+    const lead = store.Leads.find(l => l.id === 'LD2');
+    lead.Internal_Notes = 'Self employed';
+    const callsBefore = (store.Calls || []).length, notesBefore = (store.notes || []).length;
+    const mineBefore = J(await invoke('GET', '/hub/sales/summary', { token: newRep })).calls.mine;
+    const res = await invoke('POST', '/hub/sales/leads/LD2/calls', { token: newRep, body: {
+      kind: 'In person', result: 'Requested more info', notes: 'Met at the sample auction', at: '2026-12-10T15:00:00Z' } });
+    assert.equal(res.statusCode, 201, res.body);
+    assert.equal(J(res).internalNotes, true); assert.equal(J(res).warning, undefined);
+    assert.equal((store.Calls || []).length, callsBefore, 'not a Zoho call');
+    const note = store.notes[notesBefore];
+    assert.equal(note.module, 'Leads'); assert.equal(note.id, 'LD2');
+    assert.match(note.Note_Title, /^In person · Requested more info · New Sales Rep$/);
+    assert.match(note.Note_Content, /In person on 12\/10\/2026: Requested more info[\s\S]*Met at the sample auction[\s\S]*Logged in Symbiz Hub/);
+    assert.equal(lead.Internal_Notes, '12/10/2026 In person (New Sales Rep): Requested more info – Met at the sample auction\nSelf employed',
+      'newest on top, what was there kept');
+    assert.equal(J(await invoke('GET', '/hub/sales/summary', { token: newRep })).calls.mine, mineBefore, 'only phone calls count for the quota');
+    // A phone-only result is refused for a visit; a made-up kind too
+    assert.equal((await invoke('POST', '/hub/sales/leads/LD2/calls', { token: newRep, body: { kind: 'In person', result: 'Invalid number' } })).statusCode, 400);
+    assert.equal((await invoke('POST', '/hub/sales/leads/LD2/calls', { token: newRep, body: { kind: 'Carrier pigeon', result: 'Interested' } })).statusCode, 400);
+    const t = J(await invoke('GET', '/hub/sales/team', { token: newRep }));
+    assert.deepEqual(t.contactKinds, ['Phone call', 'In person', 'Email', 'Text message', 'Other']);
+    assert.ok(t.resultsByKind['Phone call'].includes('Invalid number') && !t.resultsByKind.Email.includes('Invalid number'));
+  });
+
+  test('Internal Notes are never cut: a full field keeps its text and the person is told', async () => {
+    const sales = require('../src/hub/sales');
+    const full = 'x'.repeat(1990);
+    assert.equal(sales.internalNotesWith(full, { at: '2026-12-10T15:00:00Z', kind: 'Email', by: 'Sample Rep', result: 'Interested', notes: '' }), null);
+    const near = 'y'.repeat(1940);
+    const out = sales.internalNotesWith(near, { at: '2026-12-10T15:00:00Z', kind: 'Email', by: 'Sample Rep', result: 'Interested', notes: 'z'.repeat(500) });
+    assert.ok(out.length <= 2000 && out.endsWith('\n' + near), 'the old text is whole, the new line shortened');
+    assert.match(out, /^12\/10\/2026 Email \(Sample Rep\): Interested – z+…\n/);
+
+    const user = await db.q.userByEmail('new.rep@example.test');
+    const lead = store.Leads.find(l => l.id === 'LD2');
+    lead.Internal_Notes = full;
+    const res = await invoke('POST', '/hub/sales/leads/LD2/calls', { token: tok(user.id, 'rep'), body: { kind: 'Email', result: 'Sent information' } });
+    assert.equal(res.statusCode, 201, res.body);
+    assert.match(J(res).warning, /Internal Notes are full/);
+    assert.equal(lead.Internal_Notes, full);
+  });
+
+  test('a lead shows all its past contact: Zoho calls, notes and meetings, and what was logged here (Dale, 9 Dec)', async () => {
+    const keep = { n: store.Notes, e: store.Events };
+    store.Notes = [{ id: 'ZN1', Note_Title: 'Spoke at church', Note_Content: 'Sample note entered in Zoho', Parent_Id: { id: 'LD2' },
+      Created_Time: '2026-11-25T10:00:00+05:30', Created_By: { name: 'Sample Office' } },
+    { id: 'ZN2', Note_Title: 'Other lead', Note_Content: 'not this one', Parent_Id: { id: 'LD1' }, Created_Time: '2026-11-26T10:00:00+05:30' }];
+    store.Events = [{ id: 'EV1', Event_Title: 'Info meeting', Start_DateTime: '2026-11-28T19:00:00-05:00', Venue: 'Sample Hall',
+      What_Id: { id: 'LD2' }, Owner: { name: 'Sample Office' } }];
+    (store.Calls = store.Calls || []).push({ id: 'ZC1', Subject: 'Call entered in Zoho', Call_Start_Time: '2026-11-20T09:00:00+05:30',
+      Call_Result: 'Interested', Description: 'Old call', What_Id: { id: 'LD2' }, Owner: { name: 'Sample Office' } });
+    try {
+      const h = J(await invoke('GET', '/hub/sales/leads/LD2/history', { token: rep }));
+      const kinds = h.entries.map(e => e.kind);
+      assert.ok(kinds.includes('Note') && kinds.includes('Meeting') && kinds.includes('Phone call') && kinds.includes('In person'), kinds.join());
+      assert.ok(!h.entries.some(e => /not this one/.test(e.notes)), 'only this lead');
+      assert.ok(h.entries.some(e => e.id === 'call:ZC1' && e.by === 'Sample Office' && e.notes === 'Old call'));
+      const visit = h.entries.find(e => e.kind === 'In person');
+      assert.equal(visit.by, 'New Sales Rep'); assert.equal(visit.notes, 'Met at the sample auction'); assert.equal(visit.fromHub, true);
+      const times = h.entries.map(e => Date.parse(e.at) || 0);
+      assert.deepEqual(times, [...times].sort((a, b) => b - a), 'newest first');
+      assert.match(h.internalNotes, /x{100}/);
+      assert.equal((await invoke('GET', '/hub/sales/leads/NOPE9/history', { token: rep })).statusCode, 404);
+    } finally { store.Notes = keep.n; store.Events = keep.e; store.Calls = store.Calls.filter(c => c.id !== 'ZC1'); }
+  });
+
+  test('Sales can see inactive members, without phone numbers (Mel, 10 Dec)', async () => {
+    const keep = store.Contacts;
+    store.Contacts = [
+      { id: 'IC1', Full_Name: 'Sample Former #9001', Active: false, Status: 'Inactive', Mailing_State: 'Pennsylvania', Mailing_City: 'Lititz', Phone: '555-0199' },
+      { id: 'IC2', Full_Name: 'Sample Active #9002', Active: true, Status: 'Active' },
+    ];
+    try {
+      const r = J(await invoke('GET', '/hub/sales/members/inactive', { token: rep }));
+      assert.deepEqual(r.members.map(m => m.id), ['IC1']);
+      assert.equal(r.members[0].state, 'PA'); assert.equal(r.members[0].phone, undefined);
+    } finally { store.Contacts = keep; }
   });
 
   test('settings are for Sales admins; the Monday email goes to members once switched on', async () => {

@@ -3,7 +3,7 @@
    Rep manager, Approvals, Calendar, Summits, Members, Rings, Visits, Coverage. */
 import { useMemo, useState } from 'react';
 import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
-import { api, type Lead, type Meeting, type SalesCall, type SalesEvent } from '../api';
+import { api, type InactiveMember, type Lead, type Meeting, type SalesCall, type SalesEvent } from '../api';
 import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
 import { go } from '../router';
 import { areaFilter, download, toCsv, useLeads, useRings, useTeam, weekStart } from './data';
@@ -151,7 +151,7 @@ export function Calendar() {
     for (const m of meetings.data?.meetings || []) out.push({ date: new Date(m.startsAt).toLocaleDateString('en-CA'),
       time: new Date(m.startsAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), kind: 'meeting', text: m.title, sub: `${m.minutes} min`, link: m.link });
     for (const c of calls.data?.calls || []) if (!team || c.userId === team.myId) out.push({ date: new Date(c.at).toLocaleDateString('en-CA'),
-      time: new Date(c.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), kind: 'call', text: `Call: ${c.lead}`, sub: c.result });
+      time: new Date(c.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }), kind: 'call', text: `${c.kind && c.kind !== 'Phone call' ? c.kind : 'Call'}: ${c.lead}`, sub: c.result });
     return out;
   }, [events.data, leads.data, calls.data, meetings.data, team]);
   const overdue = team ? (leads.data?.leads || []).filter(areaFilter(team, 'mine')).filter(l => l.followUp && l.followUp < today).length : 0;
@@ -205,6 +205,61 @@ export function Summits() {
 
 /* ── Members: who is in Symbiz, no phones or money ── */
 export function Members() {
+  const [show, setShow] = useState<'active' | 'inactive'>('active');
+  if (show === 'inactive') return <InactiveMembers onActive={() => setShow('active')} />;
+  return <ActiveMembers onInactive={() => setShow('inactive')} />;
+}
+
+const showToggle = (active: boolean, onPick: () => void) => (
+  <div className="seg" role="group" aria-label="Which members">
+    <button className={active ? 'on' : ''} aria-pressed={active} onClick={active ? undefined : onPick}>Active</button>
+    <button className={!active ? 'on' : ''} aria-pressed={!active} onClick={active ? onPick : undefined}>Inactive</button>
+  </div>
+);
+
+/** Mel, 10 Dec: former members, for Sales. Read when asked for, not every visit. */
+function InactiveMembers({ onActive }: { onActive: () => void }) {
+  const { data, error, busy, reload } = useLoad(() => api<{ members: InactiveMember[]; at: string }>('/hub/sales/members/inactive'));
+  const [q, setQ] = useState('');
+  const [state, setState] = useState('');
+  const all = data?.members || [];
+  const states = useMemo(() => [...new Set(all.map(m => m.state).filter(Boolean))].sort(), [all]);
+  const t = q.trim().toLowerCase();
+  const list = all.filter(m => (!state || m.state === state) && (!t || `${m.name} ${m.business} ${m.city}`.toLowerCase().includes(t)));
+  return (
+    <div className="page">
+      <Head title="Members" sub="Members who are no longer active: who they were, where, and when they joined."
+        onRefresh={reload} busy={busy}
+        extra={data && <button className="btn ghost" style={{ marginRight: 8 }} onClick={() => download('symbiz-inactive-members.csv',
+          toCsv(list.map(m => ({ Name: m.name, Business: m.business, City: m.city, State: m.state, Status: m.status, 'Member since': m.memberSince || m.joined || '' }))))}>
+          <Icon name="download" size={16} /> CSV</button>} />
+      {error && <ErrorBox error={error} retry={reload} />}
+      <div className="filters">
+        {showToggle(false, onActive)}
+        <input type="search" placeholder="Search name, business, town" value={q} onChange={e => setQ(e.target.value)} aria-label="Search members" />
+        <select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</select>
+      </div>
+      <Card title={data ? `${list.length.toLocaleString()} of ${all.length.toLocaleString()} inactive members` : 'Inactive members'}>
+        {!data ? <Loading label="Reading inactive members from Zoho…" /> : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Name</th><th>Business</th><th>Where</th><th>Status</th><th>Member since</th></tr></thead>
+              <tbody>{list.slice(0, 500).map(m => (
+                <tr key={m.id}><td><strong>{m.name}</strong></td><td>{m.business || <span className="muted">–</span>}</td>
+                  <td>{where(m.city, m.state) || <span className="muted">–</span>}</td>
+                  <td>{m.status || <span className="muted">–</span>}</td>
+                  <td className="nowrap">{fmtDate(m.memberSince || m.joined) || <span className="muted">–</span>}</td></tr>
+              ))}</tbody>
+            </table>
+            {list.length > 500 && <p className="tiny muted">Showing 500: search to narrow it.</p>}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function ActiveMembers({ onInactive }: { onInactive: () => void }) {
   const rings = useRings();
   const [q, setQ] = useState('');
   const [state, setState] = useState('');
@@ -224,6 +279,7 @@ export function Members() {
           <Icon name="download" size={16} /> CSV</button>} />
       {rings.error && <ErrorBox error={rings.error} retry={rings.reload} />}
       <div className="filters">
+        {showToggle(true, onInactive)}
         <input type="search" placeholder="Search name, business, town" value={q} onChange={e => setQ(e.target.value)} aria-label="Search members" />
         <select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</select>
         <label className="small check"><input type="checkbox" checked={noRing} onChange={e => setNoRing(e.target.checked)} /> Not in a ring</label>
@@ -303,7 +359,7 @@ export function Visits() {
       <Head title="Calls & visits" sub={calls.data?.own ? 'Your calls logged in the last 90 days.' : "The team's calls logged in the last 90 days. Each is also saved in Zoho on the lead."}
         onRefresh={calls.reload} busy={calls.busy}
         extra={calls.data && <button className="btn ghost" style={{ marginRight: 8 }} onClick={() => download('symbiz-sales-calls.csv',
-          toCsv(list.map(c => ({ Date: new Date(c.at).toLocaleString(), Lead: c.lead, Result: c.result, By: c.by, Notes: c.notes }))))}>
+          toCsv(list.map(c => ({ Date: new Date(c.at).toLocaleString(), Lead: c.lead, Type: c.kind || 'Phone call', Result: c.result, By: c.by, Notes: c.notes }))))}>
           <Icon name="download" size={16} /> CSV</button>} />
       {calls.error && <ErrorBox error={calls.error} retry={calls.reload} />}
       <div className="filters">
@@ -314,7 +370,7 @@ export function Visits() {
       <Card title={calls.data ? `${list.length} call${list.length === 1 ? '' : 's'}` : 'Calls'}>
         {!calls.data ? <Loading /> : !list.length ? <p className="muted">No calls logged{who || result ? ' that match' : ''}. Log one from a lead's card.</p> : (
           <ul className="rows">{list.slice(0, 400).map(c => (
-            <li key={c.id}><div style={{ minWidth: 0 }}><strong>{c.lead || 'Lead'}</strong> <span className="muted">· {c.result}</span>
+            <li key={c.id}><div style={{ minWidth: 0 }}><strong>{c.lead || 'Lead'}</strong> <span className="muted">· {c.kind && c.kind !== 'Phone call' ? c.kind + ': ' : ''}{c.result}</span>
               {c.notes && <div className="small">{c.notes}</div>}<div className="tiny muted">{c.by}{c.inZoho ? ' · in Zoho' : ''}</div></div>
               <span className="tiny muted nowrap">{fmtDate(c.at)}</span></li>
           ))}</ul>

@@ -308,6 +308,8 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 .cal-kind.summit { background: var(--accent-soft); color: #7A5512; }
 .cal-kind.follow { background: var(--primary-soft); color: var(--primary); }
 .cal-kind.call { background: var(--line-soft); color: var(--ink-muted); }
+.stat-link { color: inherit; text-decoration: none; display: block; border-radius: 10px; }
+.stat-link:hover .stat, .stat-link:focus-visible .stat { outline: 2px solid var(--primary-soft); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { border: 0; background: var(--surface); padding: 7px 12px; font: inherit; font-size: 14px; cursor: pointer; color: var(--ink-muted); }
 .seg button.on { background: var(--primary-soft); color: var(--primary); font-weight: 600; }

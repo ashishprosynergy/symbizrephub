@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Lead, type LoggedCall, type SalesTeam } from '../api';
+import { api, type Lead, type LeadHistory, type SalesTeam } from '../api';
 import { ago, Card, ErrorBox, fmtDate, Icon, Loading } from '../ui';
 import { areaFilter, download, toCsv, useLeads, useTeam } from './data';
 import { LeadHandoff } from './Handoffs';
@@ -17,6 +17,12 @@ export function AreaSelect({ team, value, onChange }: { team: SalesTeam | null; 
     </select>
   );
 }
+/** Dale, 8 Dec: leads missing what a rep needs to reach them */
+const GAPS: Record<string, [string, (l: Lead) => boolean]> = {
+  phone: ['No phone', l => !l.phone], email: ['No email', l => !l.email], state: ['No state', l => !l.state],
+  address: ['No address', l => !(l.street.trim() && (l.city.trim() || l.zip.trim()))], rep: ['No sales rep', l => !l.salesRepId],
+};
+
 export const defaultArea = (team: SalesTeam | null) => (team && team.myStates.length ? 'mine' : 'all');
 
 export function Leads() {
@@ -25,9 +31,10 @@ export function Leads() {
   const [text, setText] = useState('');
   const [status, setStatus] = useState(param('status'));
   const [state, setState] = useState(param('state'));
+  const [gap, setGap] = useState(GAPS[param('gap')] ? param('gap') : '');
   const [area, setArea] = useState<string | null>(null);
   const [open, setOpen] = useState<Lead | null>(null);
-  const who = area ?? (param('status') || param('state') ? 'all' : defaultArea(team));
+  const who = area ?? (param('status') || param('state') || param('gap') ? 'all' : defaultArea(team));
 
   const leads = data?.leads || [];
   const statuses = useMemo(() => [...new Set(leads.map(l => l.status).filter(Boolean))].sort(), [leads]);
@@ -37,9 +44,9 @@ export function Leads() {
     const inArea = areaFilter(team, who);
     return leads.filter(l => inArea(l) &&
       (!status || (status === '(none)' ? !l.status : l.status === status)) &&
-      (!state || (state === '(none)' ? !l.state : l.state === state)) &&
+      (!state || (state === '(none)' ? !l.state : l.state === state)) && (!gap || GAPS[gap][1](l)) &&
       (!t || [l.name, l.business, l.email, l.phone, l.city, l.source].some(v => v.toLowerCase().includes(t))));
-  }, [leads, text, status, state, team, who]);
+  }, [leads, text, status, state, gap, team, who]);
 
   const exportCsv = () => download(`symbiz-leads-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(shown.map(l => ({
     Name: l.name, Business: l.business, Email: l.email, Phone: l.phone, Street: l.street, City: l.city, State: l.state, Zip: l.zip,
@@ -49,7 +56,7 @@ export function Leads() {
   return (
     <div className="page">
       <div className="page-head">
-        <div><h1>Leads</h1><p className="muted">Every open lead in Zoho, newest first. Open one to log a call.</p></div>
+        <div><h1>Leads</h1><p className="muted">Every open lead in Zoho, newest first. Open one to see past contact or log a call, visit or email.</p></div>
         <div className="head-actions">
           <button className="btn" onClick={reload} disabled={busy}><Icon name="refresh" size={16} /> Refresh</button>
           <button className="btn" onClick={exportCsv} disabled={!shown.length}><Icon name="download" size={16} /> Export CSV</button>
@@ -66,7 +73,10 @@ export function Leads() {
         <select value={state} onChange={e => setState(e.target.value)} aria-label="State">
           <option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}<option value="(none)">No state</option>
         </select>
-        {(text || status || state) && <button className="linkish" onClick={() => { setText(''); setStatus(''); setState(''); }}>Clear</button>}
+        <select value={gap} onChange={e => setGap(e.target.value)} aria-label="Missing">
+          <option value="">Missing data: show all</option>{Object.entries(GAPS).map(([k, [label]]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+        {(text || status || state || gap) && <button className="linkish" onClick={() => { setText(''); setStatus(''); setState(''); setGap(''); }}>Clear</button>}
       </div>
 
       {error && <ErrorBox error={error} retry={reload} />}
@@ -74,12 +84,13 @@ export function Leads() {
         <Card title={`${shown.length.toLocaleString()} of ${leads.length.toLocaleString()} leads`}>
           <div className="table-wrap">
             <table className="table hover">
-              <thead><tr><th>Name</th><th>Business</th><th>Where</th><th>Status</th><th>Follow-up</th><th>Added</th></tr></thead>
+              <thead><tr><th>Name</th><th>Business</th><th>Phone</th><th>Where</th><th>Status</th><th>Follow-up</th><th>Added</th></tr></thead>
               <tbody>
                 {shown.slice(0, 500).map(l => (
                   <tr key={l.id} onClick={() => setOpen(l)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') setOpen(l); }}>
                     <td><strong>{l.name}</strong></td>
                     <td>{l.business}</td>
+                    <td className="nowrap">{l.phone || <span className="muted">–</span>}</td>
                     <td>{[l.city, l.state].filter(Boolean).join(', ') || <span className="muted">–</span>}</td>
                     <td>{l.status ? <span className="tag">{l.status}</span> : <span className="muted">–</span>}</td>
                     <td className="nowrap">{l.followUp ? fmtDate(l.followUp) : <span className="muted">–</span>}</td>
@@ -104,10 +115,12 @@ export function LeadPanel({ lead: l, statuses, onClose, onLogged }:
   { lead: Lead; statuses: string[]; onClose: () => void; onLogged: () => void }) {
   const team = useTeam();
   const canLog = !!team && team.myRole !== 'viewer';
-  const [calls, setCalls] = useState<LoggedCall[] | null>(null);
+  const [hist, setHist] = useState<LeadHistory | null>(null);
+  const [histErr, setHistErr] = useState('');
   const [logging, setLogging] = useState(false);
-  const loadCalls = () => api<LoggedCall[]>(`/hub/sales/leads/${l.id}/calls`).then(setCalls).catch(() => setCalls([]));
-  useEffect(() => { loadCalls(); }, [l.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const loadCalls = () => { setHistErr(''); api<LeadHistory>(`/hub/sales/leads/${l.id}/history`).then(setHist)
+    .catch(e => { setHistErr((e as Error).message); setHist({ entries: [], internalNotes: '', leadNotes: '', partial: true }); }); };
+  useEffect(() => { setHist(null); loadCalls(); }, [l.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows: [string, React.ReactNode][] = [
     ['Business', l.business], ['Status', l.status], ['Source', l.source],
@@ -119,20 +132,28 @@ export function LeadPanel({ lead: l, statuses, onClose, onLogged }:
     <div className="drawer-back" onClick={onClose}>
       <aside className="drawer" role="dialog" aria-label={l.name} onClick={e => e.stopPropagation()}>
         <header><h2>{l.name}</h2><button className="btn ghost small" onClick={onClose} aria-label="Close">Close</button></header>
-        {canLog && !logging && <button className="btn primary wide" onClick={() => setLogging(true)}>Log a call</button>}
+        {canLog && !logging && <button className="btn primary wide" onClick={() => setLogging(true)}>Log contact</button>}
         {logging && team && <LogCall lead={l} team={team} statuses={statuses} onCancel={() => setLogging(false)}
           onDone={() => { setLogging(false); loadCalls(); onLogged(); }} />}
         <LeadHandoff lead={l} canHand={canLog} />
         <dl className="facts">{rows.filter(r => r[1]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-        <h3 className="drawer-h">Calls logged here</h3>
-        {!calls ? <Loading /> : !calls.length ? <p className="muted small">No calls logged from the hub yet.</p> : (
-          <ul className="rows">
-            {calls.map(c => (
-              <li key={c.id}><div><strong>{c.result}</strong>{c.notes && <div className="small">{c.notes}</div>}
-                <div className="tiny muted">{c.by} · {fmtDate(c.at)}</div></div></li>
-            ))}
-          </ul>
-        )}
+        <h3 className="drawer-h">Past contact</h3>
+        {!hist ? <Loading label="Reading past contact from Zoho…" /> : <>
+          {histErr && <div className="alert" role="alert">{histErr}</div>}
+          {hist.partial && !histErr && <p className="tiny muted">Some of Zoho's history could not be read just now; what was found is shown.</p>}
+          {!hist.entries.length ? <p className="muted small">No calls, visits, emails or notes on this lead yet.</p> : (
+            <ul className="rows">
+              {hist.entries.map(c => (
+                <li key={c.id}><div style={{ minWidth: 0 }}><strong>{c.kind}</strong>{c.result && <span className="muted"> · {c.result}</span>}
+                  {!c.result && c.title && <span className="muted"> · {c.title}</span>}
+                  {c.notes && <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{c.notes}</div>}
+                  <div className="tiny muted">{[c.by, c.at && fmtDate(c.at)].filter(Boolean).join(' · ')}</div></div></li>
+              ))}
+            </ul>
+          )}
+          {hist.internalNotes && <><h3 className="drawer-h">Internal notes (Zoho)</h3><p className="small" style={{ whiteSpace: 'pre-wrap' }}>{hist.internalNotes}</p></>}
+          {hist.leadNotes && <><h3 className="drawer-h">Lead notes (Zoho)</h3><p className="small" style={{ whiteSpace: 'pre-wrap' }}>{hist.leadNotes}</p></>}
+        </>}
       </aside>
     </div>
   );
@@ -140,6 +161,9 @@ export function LeadPanel({ lead: l, statuses, onClose, onLogged }:
 
 function LogCall({ lead, team, statuses, onCancel, onDone }:
   { lead: Lead; team: SalesTeam; statuses: string[]; onCancel: () => void; onDone: () => void }) {
+  const kinds = team.contactKinds?.length ? team.contactKinds : ['Phone call'];
+  const [kind, setKind] = useState(kinds[0]);
+  const results = team.resultsByKind?.[kind] || team.callResults;
   const [result, setResult] = useState('');
   const [notes, setNotes] = useState('');
   const [at, setAt] = useState(localNow());
@@ -152,7 +176,7 @@ function LogCall({ lead, team, statuses, onCancel, onDone }:
     e.preventDefault(); setBusy(true); setError('');
     try {
       const out = await api<{ warning?: string }>(`/hub/sales/leads/${lead.id}/calls`, { method: 'POST', json: {
-        result, notes, at: new Date(at).toISOString(), minutes: Number(minutes) || 0,
+        kind, result, notes, at: new Date(at).toISOString(), minutes: kind === 'Phone call' ? Number(minutes) || 0 : 0,
         status: status !== lead.status ? status : '', followUp: followUp !== (lead.followUp || '') ? followUp : '' } });
       if (out.warning) window.alert(out.warning);
       onDone();
@@ -160,12 +184,14 @@ function LogCall({ lead, team, statuses, onCancel, onDone }:
   }
   return (
     <form className="logcall" onSubmit={save}>
+      <label>How were you in touch?<select value={kind} onChange={e => { setKind(e.target.value); if (!(team.resultsByKind?.[e.target.value] || []).includes(result)) setResult(''); }}>
+        {kinds.map(k => <option key={k}>{k}</option>)}</select></label>
       <label>How did it go?<select value={result} onChange={e => setResult(e.target.value)} required>
-        <option value="">Choose…</option>{team.callResults.map(r => <option key={r}>{r}</option>)}</select></label>
+        <option value="">Choose…</option>{results.map(r => <option key={r}>{r}</option>)}</select></label>
       <label>Notes<textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="What was said, what happens next" /></label>
       <div className="two">
         <label>When<input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} required /></label>
-        <label>Minutes<input type="number" min={0} max={600} value={minutes} onChange={e => setMinutes(e.target.value)} placeholder="0" /></label>
+        {kind === 'Phone call' && <label>Minutes<input type="number" min={0} max={600} value={minutes} onChange={e => setMinutes(e.target.value)} placeholder="0" /></label>}
       </div>
       <div className="two">
         <label>Lead status<select value={status} onChange={e => setStatus(e.target.value)}>
@@ -176,9 +202,9 @@ function LogCall({ lead, team, statuses, onCancel, onDone }:
       {error && <div className="alert" role="alert">{error}</div>}
       <div className="row-end">
         <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
-        <button className="btn primary" disabled={busy}>{busy ? 'Saving to Zoho…' : 'Save call'}</button>
+        <button className="btn primary" disabled={busy}>{busy ? 'Saving to Zoho…' : kind === 'Phone call' ? 'Save call' : 'Save'}</button>
       </div>
-      <p className="tiny muted">Saved in Zoho as a call on this lead, with your name in the notes.</p>
+      <p className="tiny muted">{kind === 'Phone call' ? 'Saved in Zoho as a call on this lead' : 'Saved in Zoho as a note on this lead'}, with your name, and added to the top of the lead's Internal Notes so it shows in the Leads list.</p>
     </form>
   );
 }

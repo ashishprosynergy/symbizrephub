@@ -501,6 +501,8 @@ CREATE TABLE IF NOT EXISTS sales_calls (
   called_at  TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Dale, 9 Dec: contact other than phone calls (in person, email, text)
+ALTER TABLE sales_calls ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'Phone call';
 -- Which sales person a lead is given to (Approvals), kept in the hub, not in Zoho
 CREATE TABLE IF NOT EXISTS sales_assignments (
   lead_id    TEXT PRIMARY KEY,
