@@ -25,17 +25,32 @@ export function L10({ ws, wsName }: { ws: string; wsName: string }) {
   // Everyone's page stays in step: every few seconds during a meeting (less often otherwise)
   // a small check says whether the meeting or any list changed, and only then is the page reloaded
   const shown = useRef('');
+  const latest = useRef(d);
+  latest.current = d;
   shown.current = d ? sigOf(d.live, d.stamp) : '';
   const isLive = !!d?.live;
   useEffect(() => {
-    const t = setInterval(async () => {
-      if (document.hidden || !shown.current) return;
-      try {
-        const p = await api<{ live: Meeting | null; stamp: string }>(`/hub/ws/${ws}/l10/pulse`);
-        if (sigOf(p.live, p.stamp) !== shown.current) data.reload();
-      } catch { /* the next check tries again */ }
-    }, isLive ? 4000 : 20000);
-    return () => clearInterval(t);
+    // Each page checks at its own slightly different moment, and after a change waits a random moment
+    // before reloading, so a full room does not hit the server in the same instant
+    let stop = false, t = 0, fails = 0;
+    const base = isLive ? 4000 : 20000;
+    const tick = async () => {
+      if (stop) return;
+      if (!document.hidden && shown.current) {
+        try {
+          const p = await api<{ live: Meeting | null; stamp: string }>(`/hub/ws/${ws}/l10/pulse`);
+          fails = 0;
+          const cur = latest.current;
+          if (stop || !cur || sigOf(p.live, p.stamp) === shown.current) { /* nothing new */ }
+          // Only the meeting moved on (who is here, the step, the ratings, the notes): put it in, no reload
+          else if (p.stamp === cur.stamp && (!!p.live === !!cur.live) && (!p.live || p.live.id === cur.live?.id)) data.set({ ...cur, live: p.live });
+          else window.setTimeout(() => { if (!stop) data.reload(); }, Math.random() * 1200);
+        } catch { fails = Math.min(fails + 1, 4); /* back off a little, then try again */ }
+      }
+      if (!stop) t = window.setTimeout(tick, base * (1 + fails) + Math.random() * 1000);
+    };
+    t = window.setTimeout(tick, base * Math.random());
+    return () => { stop = true; clearTimeout(t); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ws, isLive]);
   return (
@@ -678,7 +693,14 @@ function SharedNotes({ ws, live, canEdit }: { ws: string; live: Meeting; canEdit
   const save = async (v: string) => {
     if (v === sent.current) return;
     setState('saving');
-    try { await api(`/hub/ws/${ws}/meetings/${live.id}/notes`, { method: 'PUT', json: { text: v } }); sent.current = v; setState('saved'); }
+    try {
+      // base: what this box started from, so the server keeps words someone else saved meanwhile
+      const m = await api<Meeting>(`/hub/ws/${ws}/meetings/${live.id}/notes`, { method: 'PUT', json: { text: v, base: sent.current } });
+      const merged = m.sharedNotes || '';
+      sent.current = merged;
+      if (merged !== v) setText(t => (t === v ? merged : t));
+      setState('saved');
+    }
     catch { setState('failed'); }
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);

@@ -615,6 +615,18 @@ ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS agenda TEXT;
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS shared_notes TEXT;
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS presenter TEXT;
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ;
+-- One row per person for who is in a meeting, each issue vote and each meeting rating, so a whole room clicking at once never overwrites itself
+CREATE TABLE IF NOT EXISTS hub_marks (
+  kind        TEXT NOT NULL,
+  ref_id      INTEGER NOT NULL,
+  user_id     TEXT NOT NULL,
+  ws          TEXT NOT NULL,
+  value       INTEGER,
+  at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (kind, ref_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_hub_marks_user ON hub_marks (kind, user_id);
+CREATE INDEX IF NOT EXISTS idx_hub_marks_ws ON hub_marks (ws, kind);
 -- Team chat, kept with the workspace
 CREATE TABLE IF NOT EXISTS hub_chat (
   id          SERIAL PRIMARY KEY,

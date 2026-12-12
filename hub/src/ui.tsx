@@ -125,7 +125,9 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
     fn().then(d => { loadCache.set(key, d); setData(d); }).catch(e => setError(e.message || 'Something went wrong')).finally(() => setBusy(false));
   }, deps);
   useEffect(() => { run(); }, [run]);
-  return { data, error, busy, reload: run };
+  /** Put in a newer copy without asking the server again */
+  const set = useCallback((d: T) => { loadCache.set(key, d); setData(d); }, [key]);
+  return { data, error, busy, reload: run, set };
 }
 
 /* ── formatting ── */

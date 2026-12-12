@@ -3782,7 +3782,7 @@ describe('L10 like Ninety: top three, short and long-term issues, cascading head
 
   before(async () => { await db.q.setSetting('owner_user_id', 'adm1'); access.clear(); });
   after(async () => {
-    for (const t of ['hub_items', 'hub_meetings', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
+    for (const t of ['hub_items', 'hub_meetings', 'hub_marks', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
     await db.q.setSetting('owner_user_id', ''); access.clear();
   });
 
@@ -3857,7 +3857,7 @@ describe('L10 like Ninety, part two: milestones, votes, repeating to-dos, agenda
 
   before(async () => { await db.q.setSetting('owner_user_id', 'adm1'); access.clear(); });
   after(async () => {
-    for (const t of ['hub_items', 'hub_meetings', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
+    for (const t of ['hub_items', 'hub_meetings', 'hub_marks', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
     await db.q.setSetting('l10agenda:member-support', '');
     await db.q.setSetting('owner_user_id', ''); access.clear();
   });
@@ -3950,6 +3950,118 @@ describe('L10 like Ninety, part two: milestones, votes, repeating to-dos, agenda
     assert.equal(l10.weeks.length, 53, 'a year of weeks for the month and quarter views');
     assert.equal(l10.votesEach, 3);
     await db.query('DELETE FROM hub_measures WHERE id = $1', [mk.id]);
+  });
+});
+
+describe('A full room at once: nobody\'s click in an L10 is lost', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
+    rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const MS = '/hub/ws/member-support';
+  const ROOM = 30;
+  const ids = Array.from({ length: ROOM }, (_, i) => `room${i}`);
+  const tok = ids.map((id, i) => auth.issue({ id, role: 'rep', name: `Test Person ${i}` }));
+  const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+  const all = f => Promise.all(tok.map((t, i) => f(t, i)));
+  const pulse = () => invoke('GET', `${MS}/l10/pulse`, { token: owner }).then(J);
+
+  before(async () => {
+    await db.q.setSetting('owner_user_id', 'adm1'); access.clear();
+    if (!(await db.one('SELECT id FROM users WHERE id = $1', ['adm1']))) {
+      await db.q.insertUser({ id: 'adm1', email: 'adm1@example.test', name: 'Test Admin', phone: null, role: 'admin', region: null, password_hash: 'x', zoho_owner_id: null });
+    }
+    for (const [i, id] of ids.entries()) {
+      await db.q.insertUser({ id, email: `${id}@example.test`, name: `Test Person ${i}`, phone: null, role: 'rep', region: null, password_hash: 'x', zoho_owner_id: null });
+    }
+  });
+  after(async () => {
+    for (const t of ['hub_items', 'hub_meetings', 'hub_marks', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
+    for (const id of ids) await db.query('DELETE FROM users WHERE id = $1', [id]);
+    await db.q.setSetting('owner_user_id', ''); access.clear();
+  });
+
+  test('everyone presses Start at once: one meeting, everyone in it', async () => {
+    const out = await all(t => invoke('POST', `${MS}/l10/start`, { token: t }).then(J));
+    assert.equal(new Set(out.map(m => m.id)).size, 1, 'one meeting');
+    const live = (await pulse()).live;
+    assert.equal(live.attendees.length, ROOM);
+    assert.equal((await db.query("SELECT id FROM hub_meetings WHERE kind = 'l10' AND ended_at IS NULL")).length, 1);
+  });
+
+  test('everyone leaves and comes back at once', async () => {
+    const { id } = (await pulse()).live;
+    await all(t => invoke('POST', `${MS}/meetings/${id}/here`, { token: t, body: { away: true } }));
+    assert.equal((await pulse()).live.attendees.length, 0);
+    await all(t => invoke('POST', `${MS}/meetings/${id}/here`, { token: t }));
+    assert.deepEqual([...(await pulse()).live.attendees].sort(), [...ids].sort());
+  });
+
+  test('everyone votes for the same issue at once; one person clicking five at once gets three', async () => {
+    const issue = J(await invoke('POST', `${MS}/items`, { token: owner, body: { kind: 'issue', title: 'Sample shared issue' } }));
+    const before = (await pulse()).stamp;
+    await all(t => invoke('POST', `${MS}/items/${issue.id}/vote`, { token: t }));
+    const l10 = J(await invoke('GET', `${MS}/l10`, { token: owner }));
+    assert.equal(l10.items.find(x => x.id === issue.id).voters.length, ROOM);
+    assert.notEqual((await pulse()).stamp, before, 'the others see the votes change');
+    const five = [];
+    for (let n = 0; n < 5; n++) five.push(J(await invoke('POST', `${MS}/items`, { token: owner, body: { kind: 'issue', title: `Sample quick issue ${n}` } })));
+    await Promise.all(five.map(x => invoke('POST', `${MS}/items/${x.id}/vote`, { token: owner })));
+    const mine = J(await invoke('GET', `${MS}/l10`, { token: owner })).items.filter(x => x.voters.includes('adm1')).length;
+    assert.ok(mine <= 3, `never more than three (${mine})`);
+  });
+
+  test('votes from before the change still count and move over', async () => {
+    const issue = J(await invoke('POST', `${MS}/items`, { token: owner, body: { kind: 'issue', title: 'Sample older issue' } }));
+    await db.query('UPDATE hub_items SET votes = $2 WHERE id = $1', [issue.id, JSON.stringify(['room0', 'room1'])]);
+    const got = await invoke('GET', `${MS}/l10`, { token: owner });
+    const shown = J(got).items.find(x => x.id === issue.id);
+    assert.deepEqual(shown.voters, ['room0', 'room1']);
+    const after = J(await invoke('POST', `${MS}/items/${issue.id}/vote`, { token: tok[2] }));
+    assert.deepEqual([...after.voters].sort(), ['room0', 'room1', 'room2']);
+    assert.equal((await invoke('POST', `${MS}/items/${issue.id}/vote`, { token: tok[0], body: { on: false } }).then(J)).voters.includes('room0'), false);
+  });
+
+  test('two people type in the notes at the same moment: both are kept', async () => {
+    const { id } = (await pulse()).live;
+    await invoke('PUT', `${MS}/meetings/${id}/notes`, { token: tok[0], body: { text: 'Sample first line', base: '' } });
+    await Promise.all([
+      invoke('PUT', `${MS}/meetings/${id}/notes`, { token: tok[1], body: { text: 'Sample first line\nSample from one', base: 'Sample first line' } }),
+      invoke('PUT', `${MS}/meetings/${id}/notes`, { token: tok[2], body: { text: 'Sample first line\nSample from two', base: 'Sample first line' } }),
+    ]);
+    const notes = (await pulse()).live.sharedNotes;
+    for (const l of ['Sample first line', 'Sample from one', 'Sample from two']) assert.ok(notes.includes(l), `kept: ${l}`);
+    // Someone takes a line out while another adds one
+    await Promise.all([
+      invoke('PUT', `${MS}/meetings/${id}/notes`, { token: tok[1], body: { text: notes.replace('Sample from one\n', '').replace('\nSample from one', ''), base: notes } }),
+      invoke('PUT', `${MS}/meetings/${id}/notes`, { token: tok[2], body: { text: notes + '\nSample last', base: notes } }),
+    ]);
+    const end = (await pulse()).live.sharedNotes;
+    assert.ok(!end.includes('Sample from one') && end.includes('Sample last') && end.includes('Sample from two'), end);
+  });
+
+  test('a repeating to-do ticked five times at once makes one next to-do', async () => {
+    const t = J(await invoke('POST', `${MS}/items`, { token: owner, body: { kind: 'todo', title: 'Sample repeating at once', recur: 'weekly' } }));
+    await Promise.all([1, 2, 3, 4, 5].map(() => invoke('PUT', `${MS}/items/${t.id}`, { token: owner, body: { done: true } })));
+    assert.equal((await db.query("SELECT id FROM hub_items WHERE title = 'Sample repeating at once'")).length, 2);
+  });
+
+  test('everyone rates the meeting at once; the recap has every rating', async () => {
+    const { id } = (await pulse()).live;
+    await all((t, i) => invoke('PUT', `${MS}/meetings/${id}`, { token: t, body: { rating: 1 + (i % 10) } }));
+    assert.equal(Object.keys((await pulse()).live.ratings).length, ROOM);
+    const ended = J(await invoke('PUT', `${MS}/meetings/${id}`, { token: owner, body: { end: true } }));
+    assert.equal(Object.keys(ended.summary.ratings).length, ROOM);
+    assert.equal(ended.summary.attendees.length, ROOM);
+    assert.equal(ended.summary.rating, 5.5);
+    assert.equal(Object.keys(J(await invoke('GET', `${MS}/meetings?from=2020-01-01`, { token: owner })).meetings.find(m => m.id === id).ratings).length, ROOM);
   });
 });
 

@@ -88,6 +88,94 @@ const safeList = s => { try { const v = s ? JSON.parse(s) : []; return Array.isA
 const RECUR = ['weekly', 'monthly'];
 const VOTES_EACH = 3;
 
+/*
+ * A whole room presses the same thing at once in a meeting: "I'm here", a vote, a rating.
+ * Each of those is its own row in hub_marks (one per person), so a thousand clicks are a thousand
+ * inserts that never overwrite each other. The old JSON columns are read too, for meetings and
+ * issues from before, and are moved into hub_marks the first time they change.
+ * The shared notes are one text, changed with compare-and-set (see swap) and merged.
+ */
+const COLS = { 'hub_meetings.shared_notes': 1 };
+const MARK_COL = { here: ['hub_meetings', 'attendees'], vote: ['hub_items', 'votes'], rate: ['hub_meetings', 'ratings'] };
+function oldMarks(kind, raw) {
+  if (raw == null || raw === '') return [];
+  if (kind === 'rate') { try { return Object.entries(JSON.parse(raw) || {}).map(([u, v]) => [u, Number(v)]); } catch { return []; } }
+  return safeList(raw).map(u => [String(u), null]);
+}
+/** Move a row's old JSON list into hub_marks, once */
+async function adopt(kind, row, ws) {
+  const [table, col] = MARK_COL[kind];
+  const old = oldMarks(kind, row && row[col]);
+  if (!old.length) return;
+  const params = [kind, row.id, ws];
+  const rows = old.map(([u, v], n) => { params.push(u, v); return '($1,$2,$' + (4 + 2 * n) + ',$3,$' + (5 + 2 * n) + ')'; });
+  await query(`INSERT INTO hub_marks (kind, ref_id, user_id, ws, value) VALUES ${rows.join(',')} ON CONFLICT (kind, ref_id, user_id) DO NOTHING`, params);
+  await query(`UPDATE ${table} SET ${col} = NULL WHERE id = $1`, [row.id]);
+}
+const mark = (kind, refId, userId, ws, value = null) => query(`INSERT INTO hub_marks (kind, ref_id, user_id, ws, value) VALUES ($1,$2,$3,$4,$5)
+  ON CONFLICT (kind, ref_id, user_id) DO UPDATE SET value = EXCLUDED.value`, [kind, refId, userId, ws, value]);
+const unmark = (kind, refId, userId) => query('DELETE FROM hub_marks WHERE kind = $1 AND ref_id = $2 AND user_id = $3', [kind, refId, userId]);
+/** Meetings and issues with their people filled in from hub_marks (plus any old JSON not yet moved) */
+async function withMarks(rows, what) {
+  rows = rows.filter(Boolean);
+  const ids = rows.map(r => r.id);
+  if (!ids.length) return rows;
+  const kinds = what === 'meeting' ? ['here', 'rate'] : ['vote'];
+  const marks = await query(`SELECT kind, ref_id, user_id, value FROM hub_marks WHERE kind IN (${placeholders(kinds.length, 1)})
+    AND ref_id IN (${placeholders(ids.length, kinds.length + 1)}) ORDER BY at, user_id`, [...kinds, ...ids]);
+  const by = new Map();
+  for (const k of marks) { const key = k.kind + ':' + k.ref_id; if (!by.has(key)) by.set(key, []); by.get(key).push(k); }
+  const list = (kind, r, col) => [...new Set([...safeList(r[col]), ...(by.get(kind + ':' + r.id) || []).map(k => k.user_id)])];
+  return rows.map(r => {
+    if (what !== 'meeting') return r.kind === 'issue' ? { ...r, votes: JSON.stringify(list('vote', r, 'votes')) } : r;
+    const ratings = Object.fromEntries([...oldMarks('rate', r.ratings), ...(by.get('rate:' + r.id) || []).map(k => [k.user_id, Number(k.value)])]);
+    return { ...r, attendees: JSON.stringify(list('here', r, 'attendees')), ratings: JSON.stringify(ratings) };
+  });
+}
+const meetingsOut = async rows => (await withMarks(rows, 'meeting')).map(meetingOut);
+const meetingOut1 = async row => (await meetingsOut([row]))[0];
+const itemsOut = async rows => (await withMarks(rows, 'item')).map(itemOut);
+const itemOut1 = async row => (await itemsOut([row]))[0];
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function swap(table, col, id, change, extra = '') {
+  if (!COLS[`${table}.${col}`]) throw new Error('not a swap column');
+  for (let n = 0; n < 40; n++) {
+    const cur = await one(`SELECT ${col} AS v FROM ${table} WHERE id = $1`, [id]);
+    if (!cur) return { missing: true };
+    const was = cur.v == null ? null : String(cur.v);
+    const out = change(was);
+    if (out && out.error) return out;
+    const next = out.value;
+    if (next === was) return { row: await one(`SELECT * FROM ${table} WHERE id = $1`, [id]) };
+    const [row] = await query(`UPDATE ${table} SET ${col} = $2${extra} WHERE id = $1 AND COALESCE(${col}, '') = $3 RETURNING *`, [id, next, was == null ? '' : was]);
+    if (row) return { row };
+    await pause(2 + Math.floor(Math.random() * 8 * (n + 1)));
+  }
+  const e = new Error('Lots of people changed this at once. Try again.'); e.status = 409; throw e;
+}
+/** Two people typing in the shared notes at once: keep both. Lines one took out go; lines either added stay, near where they were written. */
+function mergeNotes(base, mine, theirs) {
+  base = base || ''; mine = mine || ''; theirs = theirs || '';
+  if (theirs === base || theirs === mine) return mine;
+  if (mine === base) return theirs;
+  const B = base.split('\n'), M = mine.split('\n');
+  const count = a => a.reduce((m, l) => m.set(l, (m.get(l) || 0) + 1), new Map());
+  const bc = count(B), mc = count(M);
+  const out = theirs.split('\n');
+  for (const [l, n] of bc) {   // lines I deleted
+    let gone = n - (mc.get(l) || 0);
+    for (let i = out.length - 1; gone > 0 && i >= 0; i--) if (out[i] === l) { out.splice(i, 1); gone--; }
+  }
+  const left = new Map(bc);
+  M.forEach((l, i) => {   // lines I added, put after the line they followed
+    if ((left.get(l) || 0) > 0) { left.set(l, left.get(l) - 1); return; }
+    const before = i > 0 ? M[i - 1] : null;
+    const at = before == null ? -1 : out.lastIndexOf(before);
+    if (before != null && at < 0) out.push(l); else out.splice(at + 1, 0, l);
+  });
+  return out.join('\n');
+}
+
 /** The L10 agenda. A team can change the minutes, switch sections off, reorder
     them and add its own; Conclude always ends the meeting. */
 const AGENDA_DEFAULT = [
@@ -212,6 +300,7 @@ async function autoValues(key, measures, weeks) {
 
 /** What happened in an L10, kept with it when it ends */
 async function recapOf(m, key) {
+  [m] = await withMarks([m], 'meeting');
   const started = new Date(m.started_at);
   const items = await query(`SELECT kind, title, owner_id, due, done_at, created_at FROM hub_items WHERE org_id = $1 AND ws = $2
     AND (created_at >= $3 OR done_at >= $3)`, [ORG, key, started.toISOString()]);
@@ -286,11 +375,11 @@ function mount(r, deps) {
     const live = meetings.find(m => !m.ended_at);
     res.json({
       weeks, thisWeek: weeks[0],
-      items: items.map(itemOut),
+      items: await itemsOut(items),
       measures: measures.map(measureOut),
       values: [...values.map(v => ({ measureId: v.measure_id, week: dayOf(v.week), value: num(v.value) })), ...auto],
-      meetings: meetings.map(meetingOut),
-      live: live ? meetingOut(live) : null,
+      meetings: await meetingsOut(meetings),
+      live: live ? await meetingOut1(live) : null,
       schedule, agenda, votesEach: VOTES_EACH, todoRate: rate, sources: SOURCES, stamp: pulse.stamp,
       canManage: atLeast(req, 'manager'), canEdit: atLeast(req, 'member'),
     });
@@ -299,15 +388,17 @@ function mount(r, deps) {
   /** A cheap check the meeting page makes every few seconds, so everyone stays on the same step and sees the same lists */
   r.get('/hub/ws/:key/l10/pulse', ...tool('viewer'), wrap(async (req, res) => { res.json(await pulseOf(req.params.key)); }));
   async function pulseOf(key) {
-    const [live, it, vals] = await Promise.all([
+    const [live, it, vals, votes] = await Promise.all([
       one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL
         ORDER BY started_at DESC LIMIT 1`, [ORG, key]),
       one('SELECT COUNT(*)::int AS c, MAX(updated_at) AS t FROM hub_items WHERE org_id = $1 AND ws = $2', [ORG, key]),
       one(`SELECT COUNT(*)::int AS c, COALESCE(SUM(v.value), 0) AS s FROM hub_measure_values v JOIN hub_measures m ON m.id = v.measure_id
         WHERE m.org_id = $1 AND m.ws = $2`, [ORG, key]),
+      one(`SELECT COUNT(*)::int AS c, MAX(at) AS t FROM hub_marks WHERE ws = $1 AND kind = 'vote'`, [key]),
     ]);
+    const vt = votes && votes.t ? new Date(votes.t).toISOString() : '';
     const t = it && it.t ? new Date(it.t).toISOString() : '';
-    return { live: live ? meetingOut(live) : null, stamp: `${it ? it.c : 0}|${t}|${vals ? vals.c : 0}|${vals ? Number(vals.s) : 0}` };
+    return { live: live ? await meetingOut1(live) : null, stamp: `${it ? it.c : 0}|${t}|${vals ? vals.c : 0}|${vals ? Number(vals.s) : 0}|${votes ? votes.c : 0}|${vt}` };
   }
 
   /** The weekly time and video link: a manager sets it */
@@ -337,32 +428,42 @@ function mount(r, deps) {
   /** Clear everyone's issue votes, for a fresh round */
   r.post('/hub/ws/:key/l10/votes/clear', ...tool('manager'), wrap(async (req, res) => {
     await query(`UPDATE hub_items SET votes = NULL WHERE org_id = $1 AND ws = $2 AND kind = 'issue'`, [ORG, req.params.key]);
+    await query(`DELETE FROM hub_marks WHERE ws = $1 AND kind = 'vote'`, [req.params.key]);
     res.json({ ok: true });
   }));
 
   /** Start this week's L10. If someone already started it, you join that one instead of starting a second. */
   r.post('/hub/ws/:key/l10/start', ...tool('member'), wrap(async (req, res) => {
     const key = req.params.key;
-    const running = await one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL
-      ORDER BY started_at DESC LIMIT 1`, [ORG, key]);
-    if (running) {
-      const there = safeList(running.attendees);
-      if (!there.includes(req.user.id)) { there.push(req.user.id); await query('UPDATE hub_meetings SET attendees = $2 WHERE id = $1', [running.id, JSON.stringify(there)]); }
-      return res.json(meetingOut({ ...running, attendees: JSON.stringify(there) }));
-    }
+    const runningNow = () => one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL
+      ORDER BY id LIMIT 1`, [ORG, key]);
+    const join = async m => {
+      await adopt('here', m, key);
+      await mark('here', m.id, req.user.id, key);
+      return meetingOut1(await one('SELECT * FROM hub_meetings WHERE id = $1', [m.id]) || m);
+    };
+    const running = await runningNow();
+    if (running) return res.json(await join(running));
     const s = await scheduleOf(key);
     const agenda = (await agendaOf(key)).filter(a => a.on).map(({ on, ...a }) => a);
     const now = new Date().toISOString();
     const [row] = await query(`INSERT INTO hub_meetings (org_id, ws, kind, title, starts_at, minutes, link, started_at, step, attendees, created_by, times, agenda, presenter)
       VALUES ($1,$2,'l10','L10 meeting',$3,$4,$5,$3,0,$6,$7,$8,$9,$7) RETURNING *`, [ORG, key, now, agenda.reduce((t, a) => t + a.minutes, 0), s.link || null,
-      JSON.stringify([req.user.id]), req.user.id, JSON.stringify({ s: {}, at: now, p: 0 }), JSON.stringify(agenda)]);
+      null, req.user.id, JSON.stringify({ s: {}, at: now, p: 0 }), JSON.stringify(agenda)]);
+    // Two people pressed Start at the same moment: the first one made stays, the other joins it
+    const first = await runningNow();
+    if (first && first.id !== row.id) {
+      await query('DELETE FROM hub_meetings WHERE id = $1', [row.id]);
+      return res.json(await join(first));
+    }
+    await mark('here', row.id, req.user.id, key);
     const people = await peopleIn(key);
     if (people.length <= 40) {
       await notify(people.map(p => p.userId), { ws: key, by: req.user.id, link: linkFor(key, 'l10'),
         text: `${req.user.name} started the ${byKey[key].name} L10. Join now.` });
     }
     await audit(req.user.id, 'hub.l10.start', { ws: key, id: row.id }, req.ip);
-    res.status(201).json(meetingOut(row));
+    res.status(201).json(await meetingOut1(row));
   }));
 
   /** "I'm here": anyone in the workspace marks themselves present */
@@ -370,11 +471,10 @@ function mount(r, deps) {
     const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, req.params.key]);
     if (!m) return res.status(404).json({ error: 'Not found' });
     if (m.ended_at) return res.status(400).json({ error: 'That meeting has ended' });
-    const there = safeList(m.attendees);
-    if (req.body && req.body.away) { const i = there.indexOf(req.user.id); if (i >= 0) there.splice(i, 1); }
-    else if (!there.includes(req.user.id)) there.push(req.user.id);
-    const [row] = await query('UPDATE hub_meetings SET attendees = $2 WHERE id = $1 RETURNING *', [m.id, JSON.stringify(there)]);
-    res.json(meetingOut(row));
+    await adopt('here', m, req.params.key);
+    if (req.body && req.body.away) await unmark('here', m.id, req.user.id);
+    else await mark('here', m.id, req.user.id, req.params.key);
+    res.json(await meetingOut1({ ...m, attendees: null }));
   }));
 
   /** Shared meeting notes: anyone in the meeting writes in them */
@@ -383,8 +483,13 @@ function mount(r, deps) {
     if (!m) return res.status(404).json({ error: 'Not found' });
     if (m.ended_at) return res.status(400).json({ error: 'That meeting has ended' });
     const text = String((req.body && req.body.text) || '').replace(/\r/g, '').slice(0, 20000);
-    const [row] = await query('UPDATE hub_meetings SET shared_notes = $2 WHERE id = $1 RETURNING *', [m.id, text.trim() ? text : null]);
-    res.json(meetingOut(row));
+    // base: the notes this person started from. Someone else saved since? Both sets of words are kept.
+    const base = req.body && typeof req.body.base === 'string' ? req.body.base.replace(/\r/g, '') : null;
+    const { row } = await swap('hub_meetings', 'shared_notes', m.id, was => {
+      const merged = base == null ? text : mergeNotes(base, text, was || '').slice(0, 20000);
+      return { value: merged.trim() ? merged : null };
+    });
+    res.json(await meetingOut1(row || m));
   }));
 
   /** A vote for an issue to take first. Each person has three, across the open issues. */
@@ -393,17 +498,23 @@ function mount(r, deps) {
     const i = await one('SELECT * FROM hub_items WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, key]);
     if (!i || i.kind !== 'issue') return res.status(404).json({ error: 'Not found' });
     if (i.done_at) return res.status(400).json({ error: 'That issue is closed' });
-    const voters = safeList(i.votes);
     const on = !(req.body && req.body.on === false);
-    if (on && !voters.includes(req.user.id)) {
-      const open = await query(`SELECT votes FROM hub_items WHERE org_id = $1 AND ws = $2 AND kind = 'issue' AND done_at IS NULL`, [ORG, key]);
-      const used = open.filter(x => safeList(x.votes).includes(req.user.id)).length;
-      if (used >= VOTES_EACH) return res.status(400).json({ error: `You have used your ${VOTES_EACH} votes. Take one back first.` });
-      voters.push(req.user.id);
-    }
-    if (!on && voters.includes(req.user.id)) voters.splice(voters.indexOf(req.user.id), 1);
-    const [row] = await query('UPDATE hub_items SET votes = $2, updated_at = now() WHERE id = $1 RETURNING *', [i.id, voters.length ? JSON.stringify(voters) : null]);
-    res.json(itemOut(row));
+    const me = req.user.id;
+    // Votes from before hub_marks are moved over first, so the count below sees them
+    for (const old of await query(`SELECT id, votes FROM hub_items WHERE org_id = $1 AND ws = $2 AND kind = 'issue' AND votes IS NOT NULL`, [ORG, key])) await adopt('vote', old, key);
+    const used = async () => (await one(`SELECT COUNT(*)::int AS c FROM hub_marks k JOIN hub_items i ON i.id = k.ref_id
+      WHERE k.kind = 'vote' AND k.user_id = $1 AND i.org_id = $2 AND i.ws = $3 AND i.kind = 'issue' AND i.done_at IS NULL`, [me, ORG, key])).c;
+    const full = { error: `You have used your ${VOTES_EACH} votes. Take one back first.` };
+    if (on) {
+      const mine = await one("SELECT 1 AS y FROM hub_marks WHERE kind = 'vote' AND ref_id = $1 AND user_id = $2", [i.id, me]);
+      if (!mine) {
+        if ((await used()) >= VOTES_EACH) return res.status(400).json(full);
+        await mark('vote', i.id, me, key);
+        // Quick clicks on several issues at once can all pass the check above: the one over the limit is taken back
+        if ((await used()) > VOTES_EACH) { await unmark('vote', i.id, me); return res.status(400).json(full); }
+      }
+    } else await unmark('vote', i.id, me);
+    res.json(await itemOut1({ ...i, votes: null }));
   }));
 
   r.post('/hub/ws/:key/items', ...tool('member'), wrap(async (req, res) => {
@@ -435,7 +546,7 @@ function mount(r, deps) {
     if (!i) return res.status(404).json({ error: 'Not found' });
     if (!canChange(req, i)) return res.status(403).json({ error: 'Only its owner or a manager can change it' });
     const next = { title: i.title, notes: i.notes, owner_id: i.owner_id, due: dayOf(i.due), status: i.status, priority: i.priority, done_at: i.done_at, kind: i.kind,
-      rank: i.rank == null ? null : Number(i.rank), term: i.term || null, recur: i.recur || null, milestones: i.milestones || null, votes: i.votes || null };
+      rank: i.rank == null ? null : Number(i.rank), term: i.term || null, recur: i.recur || null, milestones: i.milestones || null };
     if (b.recur !== undefined) {
       if (i.kind !== 'todo') return res.status(400).json({ error: 'Only a to-do repeats' });
       next.recur = RECUR.includes(b.recur) ? b.recur : null;
@@ -465,7 +576,6 @@ function mount(r, deps) {
       next.rank = n;
     }
     if (next.done_at || next.term === 'long') next.rank = null;   // only open, this-week issues are in the top three
-    if (next.done_at) next.votes = null;                            // a closed issue gives its votes back
     if (b.kind !== undefined) {   // an issue solved by making a to-do, or a headline dropped down to an issue
       if (!KINDS.includes(b.kind) || b.kind === 'rock' || i.kind === 'rock') return res.status(400).json({ error: 'That cannot be moved there' });
       next.kind = b.kind;
@@ -476,19 +586,27 @@ function mount(r, deps) {
     if (next.kind !== 'todo') next.recur = null;
     // A repeating to-do, done: the next one is made, due a week or a month on, and carries the repeat
     let spawned = null;
+    // Ticked twice at once (two tabs, two people): only the first tick makes the next one
     if (i.kind === 'todo' && next.kind === 'todo' && next.recur && next.done_at && !i.done_at) {
-      [spawned] = await query(`INSERT INTO hub_items (org_id, ws, kind, title, notes, owner_id, due, created_by, recur) VALUES ($1,$2,'todo',$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [ORG, key, next.title, next.notes, next.owner_id, nextDue(next.due, next.recur), req.user.id, next.recur]);
-      next.recur = null;
+      if ((await query('UPDATE hub_items SET done_at = $2 WHERE id = $1 AND done_at IS NULL RETURNING id', [i.id, next.done_at])).length) {
+        [spawned] = await query(`INSERT INTO hub_items (org_id, ws, kind, title, notes, owner_id, due, created_by, recur) VALUES ($1,$2,'todo',$3,$4,$5,$6,$7,$8) RETURNING *`,
+          [ORG, key, next.title, next.notes, next.owner_id, nextDue(next.due, next.recur), req.user.id, next.recur]);
+      }
+      next.recur = null;   // the repeat moves on to the new one either way
     }
     const [row] = await query(`UPDATE hub_items SET title=$2, notes=$3, owner_id=$4, due=$5, status=$6, priority=$7, done_at=$8, kind=$9, rank=$10, term=$11,
-      recur=$12, milestones=$13, votes=$14, updated_at=now() WHERE id = $1 RETURNING *`, [i.id, next.title, next.notes, next.owner_id, next.due, next.status,
-      next.priority, next.done_at, next.kind, next.rank, next.term, next.recur, next.milestones, next.votes]);
+      recur=$12, milestones=$13, updated_at=now() WHERE id = $1 RETURNING *`, [i.id, next.title, next.notes, next.owner_id, next.due, next.status,
+      next.priority, next.done_at, next.kind, next.rank, next.term, next.recur, next.milestones]);
+    // A closed issue, or one moved to a to-do, gives its votes back
+    if (i.kind === 'issue' && (next.done_at || next.kind !== 'issue')) {
+      await query('UPDATE hub_items SET votes = NULL WHERE id = $1', [i.id]);
+      await query("DELETE FROM hub_marks WHERE kind = 'vote' AND ref_id = $1", [i.id]);
+    }
     if (next.owner_id !== i.owner_id) {
       await notify([next.owner_id], { ws: key, by: req.user.id, link: linkFor(key, 'l10'),
         text: `${req.user.name} gave you a ${row.kind === 'todo' ? 'to-do' : row.kind} in ${byKey[key].name}: ${row.title}` });
     }
-    res.json({ ...itemOut(row), next: spawned ? itemOut(spawned) : undefined });
+    res.json({ ...(await itemOut1({ ...row, votes: null })), next: spawned ? itemOut(spawned) : undefined });
   }));
 
   /** Cascading message: a headline sent on to other departments, which read it in their next L10 */
@@ -515,6 +633,7 @@ function mount(r, deps) {
     if (!i) return res.status(404).json({ error: 'Not found' });
     if (!atLeast(req, 'manager') && i.created_by !== req.user.id) return res.status(403).json({ error: 'Only whoever added it or a manager can remove it' });
     await query('DELETE FROM hub_items WHERE id = $1', [i.id]);
+    await query("DELETE FROM hub_marks WHERE kind = 'vote' AND ref_id = $1", [i.id]);
     await audit(req.user.id, 'hub.item.remove', { ws: req.params.key, id: i.id, kind: i.kind, title: i.title }, req.ip);
     res.json({ ok: true });
   }));
@@ -578,7 +697,7 @@ function mount(r, deps) {
     const from = isoDay(req.query.from) || addDays(-30), to = isoDay(req.query.to) || addDays(120);
     const rows = await query(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND starts_at >= $3 AND starts_at < $4
       ORDER BY starts_at`, [ORG, req.params.key, from + 'T00:00:00Z', nextDay(to) + 'T05:00:00Z']);
-    res.json({ meetings: rows.map(meetingOut), canEdit: atLeast(req, 'member') });
+    res.json({ meetings: await meetingsOut(rows), canEdit: atLeast(req, 'member') });
   }));
 
   r.post('/hub/ws/:key/meetings', ...tool('member'), wrap(async (req, res) => {
@@ -622,7 +741,7 @@ function mount(r, deps) {
     let pausedAt = m.paused_at || null;
     if (b.step !== undefined && pausedAt) return res.status(400).json({ error: 'The meeting is paused. Resume it first.' });
     const set = { title: m.title, starts_at: m.starts_at, minutes: m.minutes, link: m.link, notes: m.notes, started_at: m.started_at, ended_at: m.ended_at,
-      ratings: m.ratings ? JSON.parse(m.ratings) : {} };
+ };
     if (b.title !== undefined) { set.title = clean(b.title, 160); if (!set.title) return res.status(400).json({ error: 'Give the meeting a name' }); }
     if (b.startsAt !== undefined) { const d = new Date(b.startsAt); if (Number.isNaN(+d)) return res.status(400).json({ error: 'Choose a day and time' }); set.starts_at = d.toISOString(); }
     if (b.minutes !== undefined) set.minutes = Math.max(5, Math.min(480, Number(b.minutes) || 60));
@@ -655,12 +774,15 @@ function mount(r, deps) {
     if (b.rating !== undefined) {
       const n = Number(b.rating);
       if (!(n >= 1 && n <= 10)) return res.status(400).json({ error: 'Rate it from 1 to 10' });
-      set.ratings[req.user.id] = Math.round(n);
+      // Everyone rates at the end at once: each rating is its own row
+      await adopt('rate', m, key);
+      await mark('rate', m.id, req.user.id, key, Math.round(n));
     }
     const ending = b.end && !m.ended_at && m.kind === 'l10';
-    let [row] = await query(`UPDATE hub_meetings SET title=$2, starts_at=$3, minutes=$4, link=$5, notes=$6, started_at=$7, ended_at=$8, ratings=$9, step=$10, times=$11,
-      presenter=$12, paused_at=$13 WHERE id = $1 RETURNING *`, [m.id, set.title, set.starts_at, set.minutes, set.link, set.notes, set.started_at, set.ended_at,
-      JSON.stringify(set.ratings), step, times, presenter, pausedAt]);
+    let [row] = onlyRating ? [await one('SELECT * FROM hub_meetings WHERE id = $1', [m.id])]
+      : await query(`UPDATE hub_meetings SET title=$2, starts_at=$3, minutes=$4, link=$5, notes=$6, started_at=$7, ended_at=$8, step=$9, times=$10,
+      presenter=$11, paused_at=$12 WHERE id = $1 RETURNING *`, [m.id, set.title, set.starts_at, set.minutes, set.link, set.notes, set.started_at, set.ended_at,
+        step, times, presenter, pausedAt]);
     if (b.presenter !== undefined && presenter !== (m.presenter || m.created_by) && presenter !== req.user.id) {
       await notify([presenter], { ws: key, by: req.user.id, link: linkFor(key, 'l10'), text: `${req.user.name} handed the ${byKey[key].name} L10 over to you. You move the agenda now.` });
     }
@@ -689,7 +811,7 @@ function mount(r, deps) {
       }
       await audit(req.user.id, 'hub.l10.end', { ws: key, id: m.id, rating: summary.rating, emailed }, req.ip);
     }
-    res.json({ ...meetingOut(row), emailed });
+    res.json({ ...(await meetingOut1(row)), emailed });
   }));
 
   r.delete('/hub/ws/:key/meetings/:id', ...tool('member'), wrap(async (req, res) => {
@@ -697,6 +819,7 @@ function mount(r, deps) {
     if (!m) return res.status(404).json({ error: 'Not found' });
     if (!atLeast(req, 'manager') && m.created_by !== req.user.id) return res.status(403).json({ error: 'Only whoever set it up or a manager can remove it' });
     await query('DELETE FROM hub_meetings WHERE id = $1', [m.id]);
+    await query("DELETE FROM hub_marks WHERE kind IN ('here', 'rate') AND ref_id = $1", [m.id]);
     await audit(req.user.id, 'hub.meeting.remove', { ws: req.params.key, id: m.id, title: m.title }, req.ip);
     res.json({ ok: true });
   }));
