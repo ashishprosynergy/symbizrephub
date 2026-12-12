@@ -1017,6 +1017,33 @@ r.get('/rings/health-reports', auth.authRequired, wrap(async (req, res) => {
 }));
 
 /**
+ * Every health report for one ring over the last year, with the scores the
+ * facilitator entered (Keturah, 10 Dec: reps should see all the health
+ * reports for the groups they look after). Same access as the ring's notes.
+ */
+r.get('/rings/:id/health-reports', auth.authRequired, wrap(async (req, res) => {
+  const id = String(req.params.id || '').replace(/[^0-9A-Za-z]/g, '');
+  if (!id || !(await mayUseRing(req.user, id))) return res.status(403).json({ error: 'Not your ring' });
+  const since = addDays(today(), -365);
+  const rows = await zoho.coqlPaged(
+    `select Date, Created_Time, Member_Attended, Members_Not_Attended, Goals_Set, Goals_Achieved, Goals_Not_Achieved,
+       Vision_Statements_Memorized, Members_w_o_Vision_Memorized, Symbiz_Core_Value_Stories, Symbuzz_Extra_Posts_Entered,
+       Dev_Resources_Assignments_Completed, New_Members_Added, Member_Average, Total_Points, Growth_Ring_Group
+     from Growth_Ring_Group_Scores where (Growth_Ring_Group = '${id}' and Date >= '${since}') limit 200`);
+  const n = v => (v === null || v === undefined || v === '') ? null : Number(v);
+  res.json(rows.filter(s => !s.Growth_Ring_Group || String(s.Growth_Ring_Group.id) === id).map(s => ({
+    id: s.id,
+    date: String(s.Date || s.Created_Time || '').slice(0, 10),
+    attended: n(s.Member_Attended), absent: n(s.Members_Not_Attended),
+    goalsSet: n(s.Goals_Set), goalsAchieved: n(s.Goals_Achieved), goalsMissed: n(s.Goals_Not_Achieved),
+    visionMemorized: n(s.Vision_Statements_Memorized), visionNot: n(s.Members_w_o_Vision_Memorized),
+    valueStories: n(s.Symbiz_Core_Value_Stories), symbuzzPosts: n(s.Symbuzz_Extra_Posts_Entered),
+    devCompleted: n(s.Dev_Resources_Assignments_Completed), newMembers: n(s.New_Members_Added),
+    memberAverage: n(s.Member_Average), totalPoints: n(s.Total_Points),
+  })).sort((a, b) => b.date.localeCompare(a.date)));
+}));
+
+/**
  * Log a call. This is the most-used write in the whole system.
  * next_due is computed SERVER side — never trusted from the client, so the
  * cadence rule can't drift between web, mobile and office entry.
@@ -1263,8 +1290,13 @@ r.get('/members/no-ring', auth.authRequired, wrap(async (req, res) => {
   const out = [];
   memberPages.flat().forEach(c => {
     if (inAGroup.has(c.id)) return;
-    // A rep's patch: the states their rings' members live in, and anyone Zoho names them Region Rep for
-    if (repStates && !(repStates.memberStates.has(c.Mailing_State) || (c.Region_Rep && c.Region_Rep.id === repStates.repContactId))) return;
+    // A rep's patch: anyone Zoho names them Region Rep for, plus members with NO
+    // Region Rep who live in a state their rings cover. Once the office names a
+    // different Region Rep, the member leaves this rep's list (Keturah, 11 Dec).
+    if (repStates) {
+      const rr = c.Region_Rep && c.Region_Rep.id;
+      if (rr ? rr !== repStates.repContactId : !repStates.memberStates.has(c.Mailing_State)) return;
+    }
     if (out.some(m => m.id === c.id)) return;
     out.push(fromZoho.member(c));
   });

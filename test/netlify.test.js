@@ -565,6 +565,24 @@ describe('netlify function handler', () => {
     store.Growth_Ring_Group_Scores = [];
   });
 
+  test('a ring\'s full health reports, with scores, for its rep and the office (Keturah, 10 Dec)', async () => {
+    const recent = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10);
+    store.Growth_Ring_Group_Scores = [
+      { id: 'HS1', Growth_Ring_Group: { id: '77' }, Date: recent, Member_Attended: 7, Members_Not_Attended: 1, Goals_Set: 8, Goals_Achieved: 6, Total_Points: 41 },
+    ];
+    try {
+      const office = await invoke('GET', '/rings/77/health-reports', { token: officeToken });
+      assert.equal(office.statusCode, 200, office.body);
+      const rows = J(office);
+      assert.equal(rows.length, 1, "the report comes back"); {
+        assert.equal(rows[0].attended, 7); assert.equal(rows[0].goalsAchieved, 6); assert.equal(rows[0].totalPoints, 41);
+        assert.equal(rows[0].date, recent);
+      }
+      assert.equal((await invoke('GET', '/rings/NOT_THEIRS_999/health-reports', { token: repToken })).statusCode, 403, 'a rep sees only their own rings');
+      assert.equal((await invoke('GET', '/rings/77/health-reports', {})).statusCode, 401);
+    } finally { store.Growth_Ring_Group_Scores = []; }
+  });
+
   const J = r => JSON.parse(r.body);
   test('an exit interview emails the people named in Settings, so the membership is ended in Zoho (Mel, Keturah)', async () => {
     const cfg = require('../src/config'), reminders = require('../src/reminders');
@@ -747,6 +765,23 @@ describe('netlify function handler', () => {
       assert.equal(res.statusCode, 200, res.body);
       assert.deepEqual(J(res).map(m => m.id), ['NR2']);
     } finally { store.Contacts = before.c; store.Group_Members = before.g; }
+  });
+
+  test('a member the office gives to another Region Rep leaves this rep\'s no-ring list (Keturah, 11 Dec)', async () => {
+    const before = { c: store.Contacts, g: store.Group_Members, r: store.Growth_Ring_Groups };
+    const ringIds = (store.Growth_Ring_Groups || []).map(r => r.id);
+    store.Contacts = [
+      { id: 'NR1', Full_Name: 'Sample Ring Member', Mailing_State: 'PA', Active: true, Status: 'Active' },
+      { id: 'NR3', Full_Name: 'Sample Moved Member', Mailing_State: 'PA', Active: true, Status: 'Active', Region_Rep: { id: 'CONTACT_OTHER_REP' } },
+      { id: 'NR4', Full_Name: 'Sample Unassigned Member', Mailing_State: 'PA', Active: true, Status: 'Active' }];
+    store.Group_Members = ringIds.map((rid, i) => ({ id: 'GMX' + i, Members: { id: 'NR1' }, Growth_Ring_Groups: { id: rid } }));
+    try {
+      const rep = J(await invoke('GET', '/members/no-ring', { token: repToken })).map(m => m.id);
+      assert.ok(!rep.includes('NR3'), 'named to another rep, so not on this list');
+      assert.ok(rep.includes('NR4'), 'no Region Rep and lives where this rep\'s rings are');
+      const office = J(await invoke('GET', '/members/no-ring', { token: officeToken })).map(m => m.id);
+      assert.deepEqual(office.sort(), ['NR3', 'NR4']);
+    } finally { store.Contacts = before.c; store.Group_Members = before.g; store.Growth_Ring_Groups = before.r; }
   });
 
   test('reports stay office-only', async () => {

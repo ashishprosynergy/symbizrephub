@@ -2948,11 +2948,51 @@ function vRingDetail(){
       <div class="row-title">${fmt(t.date)}</div>
       <div class="row-sub">${listOf(t.attended).length ? listOf(t.attended).length+' attended' : 'Attendance not recorded'}${listOf(t.absent).length?', '+listOf(t.absent).length+' absent':''}${t.notes?' · '+esc(t.notes):''}</div>
     </div>${listOf(t.attended).length+listOf(t.absent).length ? `<span class="tag ${listOf(t.absent).length>listOf(t.attended).length?'overdue':'ok'}">${Math.round(listOf(t.attended).length/Math.max(1,listOf(t.attended).length+listOf(t.absent).length)*100)}%</span>` : ''}</div>`), 3, 'meetings')||`<div class="empty">No meetings recorded yet.</div>`}
+    ${API.live && (mine || isOffice()) ? ringHealthReportsHTML(r) : ''}
     <h3 class="sub-h">Activity history</h3>
     ${capped('ring-act-'+r.id, acts.map(a=>`<div class="row tight"><div class="row-main">
       <div class="row-title">${esc(a.who)}</div>
       <div class="row-sub">${esc(a.type)} · ${fmtShort(a.date)} · ${esc(splitRepName(pname(a.repId)).name)}${a.outcome&&a.outcome!=='Connected'?' · '+a.outcome:''}${a.notes?' · '+esc(a.notes):''}</div>
     </div></div>`), 5, 'entries')||`<div class="empty">Nothing logged yet.</div>`}`;
+}
+
+/* Every health report the facilitator sent for this ring in the last year,
+   with its scores (Keturah, 10 Dec). Loaded when the ring is opened. */
+var ringReportsBy = {}, ringReportsLoading = {};
+function loadRingReports(id, force){
+  if(ringReportsLoading[id] || (ringReportsBy[id] && !force)) return;
+  ringReportsLoading[id] = true;
+  API.call('/rings/' + id + '/health-reports').then(v => { ringReportsBy[id] = v || []; })
+    .catch(e => { ringReportsBy[id] = { error: e.message }; })
+    .finally(() => { ringReportsLoading[id] = false; if(ui.view === 'ringDetail' && ui.ringId === id) renderContent(); });
+}
+function ringHealthReportsHTML(r){
+  loadRingReports(r.id);
+  const list = ringReportsBy[r.id];
+  const v = x => (x === null || x === undefined) ? '–' : esc(String(x));
+  const pair = (a, b) => (a === null && b === null) ? '–' : `${v(a)} / ${v(b)}`;
+  const body = !list ? `<div class="row-sub">Loading…</div>`
+    : list.error ? `<div class="row-sub">${esc(list.error)}</div>`
+    : !list.length ? `<div class="row-sub">No health reports for this ring in the last year.</div>`
+    : `<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12.5px;border-collapse:collapse">
+        <thead><tr style="text-align:left;border-bottom:1px solid var(--line,#ddd)">
+          <th style="padding:5px 6px">Date</th><th style="padding:5px 6px" title="Members attended / not attended">Attended</th>
+          <th style="padding:5px 6px" title="Goals set / achieved / not achieved (points)">Goals set · met · missed</th>
+          <th style="padding:5px 6px" title="Vision statement memorized / not memorized">Vision</th>
+          <th style="padding:5px 6px" title="Core value stories">Stories</th><th style="padding:5px 6px" title="Symbuzz extra posts">Symbuzz</th>
+          <th style="padding:5px 6px" title="Development resources / assignments completed">Dev. done</th>
+          <th style="padding:5px 6px" title="New members added">New</th><th style="padding:5px 6px" title="Member average">Avg</th>
+          <th style="padding:5px 6px">Total</th></tr></thead>
+        <tbody>${list.map(h => `<tr style="border-bottom:1px solid var(--line,#eee)">
+          <td style="padding:5px 6px;white-space:nowrap">${h.date ? fmt(h.date) : '–'}</td>
+          <td style="padding:5px 6px">${pair(h.attended, h.absent)}</td>
+          <td style="padding:5px 6px">${v(h.goalsSet)} · ${v(h.goalsAchieved)} · ${v(h.goalsMissed)}</td>
+          <td style="padding:5px 6px">${pair(h.visionMemorized, h.visionNot)}</td>
+          <td style="padding:5px 6px">${v(h.valueStories)}</td><td style="padding:5px 6px">${v(h.symbuzzPosts)}</td>
+          <td style="padding:5px 6px">${v(h.devCompleted)}</td><td style="padding:5px 6px">${v(h.newMembers)}</td>
+          <td style="padding:5px 6px">${v(h.memberAverage)}</td><td style="padding:5px 6px"><strong>${v(h.totalPoints)}</strong></td></tr>`).join('')}</tbody>
+      </table></div>`;
+  return `<h3 class="sub-h">Health reports${Array.isArray(list) && list.length ? ' · ' + list.length + ' in the last year' : ''}</h3><div class="card">${body}</div>`;
 }
 
 /* Notes for whoever looks after the ring — what one rep knows, passed to the
