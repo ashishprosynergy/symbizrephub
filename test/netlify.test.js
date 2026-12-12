@@ -2117,9 +2117,13 @@ describe('speed', () => {
       await zoho.coql('select id from Growth_Ring_Groups where id is not null limit 1');
       assert.equal(coqlCalls() - before, 1, 'second identical query should not reach Zoho');
 
+      // A change to another module leaves this answer alone; a change to its own module clears it
       await zoho.insertRecords('Rep_Visit_Trackings', [{ Name: 'cache-buster' }]);
       await zoho.coql('select id from Growth_Ring_Groups where id is not null limit 1');
-      assert.equal(coqlCalls() - before, 2, 'a write must clear cached answers');
+      assert.equal(coqlCalls() - before, 1, 'a write to another module keeps it');
+      await zoho.updateRecords('Growth_Ring_Groups', [{ id: 'GR1', Name: 'cache-buster' }]);
+      await zoho.coql('select id from Growth_Ring_Groups where id is not null limit 1');
+      assert.equal(coqlCalls() - before, 2, 'a write to its own module must clear it');
     } finally {
       process.env.ZOHO_CACHE_SECONDS = '0';
       zoho.clearCache();
@@ -2305,21 +2309,42 @@ describe('zoho cache', () => {
       assert.equal(coqlCalls() - before, 1, 'answered from memory');
       await new Promise(r => setTimeout(r, 20));
       // keep:… rows are the slow screens' own saved answers (A/R, retention), with their own expiry
-      const saved = await db.query("SELECT key FROM zoho_cache WHERE key NOT LIKE 'lock:%' AND key NOT LIKE 'keep:%'");
+      const answers = "SELECT key FROM zoho_cache WHERE key LIKE 'm:%'";
+      const saved = await db.query(answers);
       assert.equal(saved.length, 1, 'kept for the other copies');
+      assert.match(saved[0].key, /^m:Growth_Ring_Groups:/, 'filed under its module');
       await zoho.updateRecords('Growth_Ring_Groups', [{ id: 'GR9', Name: '99' }]);
-      assert.equal((await db.query("SELECT key FROM zoho_cache WHERE key NOT LIKE 'keep:%'")).length, 0, 'a change clears the shared copy');
+      assert.equal((await db.query(answers)).length, 0, 'a change clears the shared copy');
       await zoho.coql(q);
       assert.equal(coqlCalls() - before, 2, 'asked again after the change');
       // Another copy is already fetching this: wait for its answer, don't ask Zoho too
       const q2 = "select id from Growth_Ring_Groups where Name = 'x' limit 200";
       const k = require('crypto').createHash('sha1').update(q2).digest('hex');
       await db.query("INSERT INTO zoho_cache (key, body, at) VALUES ($1, '', now())", ['lock:' + k]);
-      setTimeout(() => db.query('INSERT INTO zoho_cache (key, body, at) VALUES ($1, $2, now())', [k, JSON.stringify([{ id: 'from-the-other-copy' }])]), 300);
+      setTimeout(() => db.query('INSERT INTO zoho_cache (key, body, at) VALUES ($1, $2, now())', ['m:Growth_Ring_Groups:' + k, JSON.stringify([{ id: 'from-the-other-copy' }])]), 300);
       const callsBefore = coqlCalls();
       const got = await zoho.coql(q2);
       assert.equal(got[0].id, 'from-the-other-copy');
       assert.equal(coqlCalls(), callsBefore, 'Zoho was not asked a second time');
+
+      // Clearing keeps the "someone is fetching this" rows, so the copies still take turns
+      await db.query("INSERT INTO zoho_cache (key, body, at) VALUES ('lock:sample', '', now()) ON CONFLICT (key) DO NOTHING");
+      await zoho.updateRecords('Growth_Ring_Groups', [{ id: 'GR9', Name: '98' }]);
+      await zoho.clearCache();
+      assert.equal((await db.query("SELECT key FROM zoho_cache WHERE key = 'lock:sample'")).length, 1, 'fetching marks are not wiped');
+      await db.query("DELETE FROM zoho_cache WHERE key = 'lock:sample'");
+
+      // An answer that was being fetched while its module changed is used once, not kept
+      const q3 = "select id, Name from Growth_Ring_Groups where Name = 'y' limit 200";
+      const slow = zoho.coql(q3);
+      await zoho.updateRecords('Growth_Ring_Groups', [{ id: 'GR9', Name: '97' }]);
+      await slow;
+      await new Promise(r => setTimeout(r, 20));
+      const k3 = 'm:Growth_Ring_Groups:' + require('crypto').createHash('sha1').update(q3).digest('hex');
+      assert.equal((await db.query('SELECT key FROM zoho_cache WHERE key = $1', [k3])).length, 0, 'the old answer is not kept for others');
+      const n3 = coqlCalls();
+      await zoho.coql(q3);
+      assert.equal(coqlCalls() - n3, 1, 'nor in memory: the next ask goes to Zoho');
     } finally {
       process.env.ZOHO_CACHE_SECONDS = was;
       await zoho.clearCache();

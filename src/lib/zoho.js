@@ -102,13 +102,19 @@ async function request(path, { method = 'GET', body, query, _attempt = 0, _inner
   // are POSTs too, so they are let through.
   const writing = method !== 'GET' && path !== '/coql';
   if (writing && !_inner) {
-    await clearCache();
+    // Only the answers about the modules being changed are forgotten: a call logged
+    // on a lead no longer throws away the rings, members and events everyone is reading
+    const mods = modulesWritten(path);
+    await clearCache(mods);
     // Cleared again once the change is in Zoho, so no copy of the function
     // can keep an answer it read while the change was being made
     try { return await request(path, { method, body, query, _attempt, _inner: true }); }
-    finally { await clearCache(); }
+    finally { await clearCache(mods); }
   }
   await acquire();
+  // This call holds one of the slots; it gives it back exactly once
+  let held = true;
+  const letGo = () => { if (held) { held = false; release(); } };
   try {
     const url = new URL(`${API()}${path}`);
     if (query) Object.entries(query).forEach(([k, v]) => {
@@ -116,14 +122,29 @@ async function request(path, { method = 'GET', body, query, _attempt = 0, _inner
     });
 
     const access = await getAccessToken();
-    const res = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Zoho-oauthtoken ${access}`,
-        'Content-Type': 'application/json',
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Zoho-oauthtoken ${access}`,
+          'Content-Type': 'application/json',
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) {
+      // The network dropped. A read is simply asked again. A change is asked again only when
+      // the connection was never made, so a call is never logged twice in Zoho.
+      const code = String((e.cause && e.cause.code) || e.code || '');
+      const neverSent = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT/.test(code);
+      const reading = method === 'GET' || path === '/coql';
+      if ((reading || neverSent) && _attempt < cfg.zoho.maxRetries) {
+        letGo();
+        await sleep(Math.min(2 ** _attempt * 400 + Math.random() * 300, 6000));
+        return request(path, { method, body, query, _attempt: _attempt + 1, _inner });
+      }
+      throw e;
+    }
 
     if (res.status === 204) return null;            // no content
     if (res.status === 304) return { data: [] };     // not modified
@@ -135,14 +156,14 @@ async function request(path, { method = 'GET', body, query, _attempt = 0, _inner
     if (res.status === 401 && _attempt === 0) {
       rejectedAccess = access;
       token = { access: null, expiresAt: 0 };
-      release();
+      letGo();
       return request(path, { method, body, query, _attempt: 1 });
     }
 
     // 429 / 5xx → exponential backoff
     if ((res.status === 429 || res.status >= 500) && _attempt < cfg.zoho.maxRetries) {
       const wait = Math.min(2 ** _attempt * 500 + Math.random() * 300, 8000);
-      release();
+      letGo();
       await sleep(wait);
       return request(path, { method, body, query, _attempt: _attempt + 1 });
     }
@@ -153,8 +174,7 @@ async function request(path, { method = 'GET', body, query, _attempt = 0, _inner
     }
     return json;
   } finally {
-    // release only if this frame still holds the slot
-    if (_attempt === 0 || active > 0) { try { release(); } catch (_) {} }
+    letGo();
   }
 }
 
@@ -226,29 +246,88 @@ const cacheMs = () => parseInt(process.env.ZOHO_CACHE_SECONDS ?? '120', 10) * 10
    others (a few milliseconds to read, against seconds from Zoho). */
 const crypto = require('crypto');
 const keyOf = q => crypto.createHash('sha1').update(q).digest('hex');
+/* Each saved answer is filed under the module it reads ("Leads", "Calls"…), so a change
+   to one module forgets only the answers about it. A query that reaches into another
+   module through a lookup (Account_Name.Account_Name) is filed under "*" and is
+   forgotten on any change. */
+function moduleOf(q) {
+  const from = /\bfrom\s+(\w+)/i.exec(q);
+  const fields = (/select\s+([\s\S]*?)\s+from\s/i.exec(q) || [])[1] || '';
+  return from && !/\w\.\w/.test(fields) ? from[1] : '*';
+}
+const cacheKey = q => 'm:' + moduleOf(q) + ':' + keyOf(q);
+/** The modules a write to this path changes, or null for "could be any" */
+function modulesWritten(path) {
+  const parts = String(path).split('?')[0].split('/').filter(Boolean);
+  if (!parts.length || parts.includes('actions')) return null;   // convert and the like touch several modules
+  const mods = parts.filter(p => /^[A-Z][A-Za-z0-9_]*$/.test(p));
+  return mods.length ? [...new Set(mods)] : null;
+}
+/* When each module last changed: here in memory, and for every copy in the gen: rows.
+   An answer fetched before a change landed is never kept, so nobody sees the old one
+   for the next two minutes. */
+const changedAt = new Map();
+function changedSince(q, t) {
+  const mod = moduleOf(q);
+  for (const [m, at] of changedAt) if (at >= t && (m === '*all' || mod === '*' || m === mod)) return true;
+  return false;
+}
 async function sharedGet(q, ttl) {
   try {
     const { one } = require('../db');
-    const row = await one('SELECT body, at FROM zoho_cache WHERE key = $1', [keyOf(q)]);
+    const row = await one('SELECT body, at FROM zoho_cache WHERE key = $1', [cacheKey(q)]);
     if (row && Date.now() - new Date(row.at).getTime() < ttl) return JSON.parse(row.body);
   } catch (_) { /* no database or no table yet: ask Zoho */ }
   return null;
 }
-function sharedPut(q, rows) {
+/* Each change to a module gives its gen: row a new random token. A fetch notes the tokens
+   before it starts; its answer is kept for the other copies only if they are the same after. */
+async function changeMark(q) {
+  try {
+    const mod = moduleOf(q);
+    const rows = mod === '*' ? await require('../db').query("SELECT key, body FROM zoho_cache WHERE key LIKE 'gen:%'")
+      : await require('../db').query("SELECT key, body FROM zoho_cache WHERE key IN ('gen:*all', $1)", ['gen:' + mod]);
+    return rows.map(r => r.key + '=' + r.body).sort().join('|');
+  } catch (_) { return null; }
+}
+function sharedPut(q, rows, mark) {
   try {
     const { query } = require('../db');
+    const key = cacheKey(q);
     query(`INSERT INTO zoho_cache (key, body, at) VALUES ($1, $2, now())
-      ON CONFLICT (key) DO UPDATE SET body = EXCLUDED.body, at = now()`, [keyOf(q), JSON.stringify(rows)]).catch(() => {});
+      ON CONFLICT (key) DO UPDATE SET body = EXCLUDED.body, at = now()`, [key, JSON.stringify(rows)])
+      // Changed while it was being fetched? Then it is out of date: take it back out
+      .then(async () => { if (mark != null && (await changeMark(q)) !== mark) await query('DELETE FROM zoho_cache WHERE key = $1', [key]); })
+      .catch(() => {});
     // Now and then, drop answers nobody has asked for in an hour
     if (Math.random() < 0.05) query("DELETE FROM zoho_cache WHERE at < now() - interval '1 hour'").catch(() => {});
   } catch (_) {}
 }
-/** Forget every saved answer, here and for the other copies. Returns when the shared copy is gone. */
-function clearCache() {
-  cache.clear();
+/**
+ * Forget saved answers, here and for the other copies: those about the modules named,
+ * or all of them when none are named. Returns when the shared copies are gone.
+ * The "someone is fetching this" rows (lock:) stay, so the copies still take turns asking Zoho.
+ */
+function clearCache(mods = null) {
+  const names = mods && mods.length ? mods : null;
+  const now = Date.now();
+  for (const m of names || ['*all']) changedAt.set(m, now);
+  for (const [q, hit] of cache) if (!names || !hit.mod || hit.mod === '*' || names.includes(hit.mod)) cache.delete(q);
   if (cacheMs() <= 0) return Promise.resolve();
-  // Rows named keep:… (the A/R list's Books data) have their own expiry and are not Zoho CRM answers
-  try { return require('../db').query("DELETE FROM zoho_cache WHERE key NOT LIKE 'keep:%'").catch(() => {}); } catch (_) { return Promise.resolve(); }
+  try {
+    const { query } = require('../db');
+    // The new token first, then the delete: a fetch finishing in between either sees the
+    // token and takes its answer back, or has its answer removed by the delete
+    const gens = (names || ['*all']).map(m => 'gen:' + m);
+    const token = crypto.randomBytes(8).toString('hex');
+    return query('INSERT INTO zoho_cache (key, body, at) VALUES ' + gens.map((_, i) => '($' + (i + 2) + ', $1, now())').join(',')
+      + ' ON CONFLICT (key) DO UPDATE SET body = EXCLUDED.body, at = now()', [token, ...gens])
+      .then(() => (names
+        ? query("DELETE FROM zoho_cache WHERE key LIKE 'm:*:%' OR " + names.map((_, i) => 'key LIKE $' + (i + 1)).join(' OR '), names.map(m => 'm:' + m + ':%'))
+        // Rows named keep:… (the A/R list's Books data) have their own expiry and are not Zoho CRM answers
+        : query("DELETE FROM zoho_cache WHERE key NOT LIKE 'keep:%' AND key NOT LIKE 'lock:%' AND key NOT LIKE 'gen:%'")))
+      .then(() => {}, () => {});
+  } catch (_) { return Promise.resolve(); }
 }
 /* One copy asks Zoho; the others wait for its answer. When the whole team
    opens the app together, dozens of copies start at once with nothing saved
@@ -352,13 +431,18 @@ async function coql(selectQuery) {
   if (hit && Date.now() - hit.at < ttl) return structuredClone(hit.rows);
   if (!inflight.has(selectQuery)) {
     inflight.set(selectQuery, (async () => {
+      const startedAt = Date.now();
       let shared = await sharedGet(selectQuery, ttl);
       // Another copy is already asking Zoho the same thing: wait for its answer
       if (!shared && !(await claimFetch(selectQuery))) shared = await waitShared(selectQuery, ttl);
+      const mark = shared ? null : await changeMark(selectQuery);
       const rows = shared || await coqlPaged(selectQuery).finally(() => releaseFetch(selectQuery));
-      if (!shared) sharedPut(selectQuery, rows);
-      if (cache.size > 300) cache.delete(cache.keys().next().value);
-      cache.set(selectQuery, { at: Date.now(), rows: structuredClone(rows) });
+      if (!shared && mark != null) sharedPut(selectQuery, rows, mark);
+      // Something it depends on changed while this was being fetched: use it this once, but do not keep it
+      if (!changedSince(selectQuery, startedAt)) {
+        if (cache.size > 300) cache.delete(cache.keys().next().value);
+        cache.set(selectQuery, { at: Date.now(), rows: structuredClone(rows), mod: moduleOf(selectQuery) });
+      }
       return rows;
     })().finally(() => inflight.delete(selectQuery)));
   }
@@ -484,6 +568,6 @@ module.exports = {
   composite,
   ping,
   chunk,
-  clearCache,
+  clearCache, moduleOf, modulesWritten,
   _resetTokenForTests: () => { token = { access: null, expiresAt: 0 }; lastPing = { at: 0, value: null }; },
 };

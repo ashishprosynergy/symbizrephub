@@ -2859,21 +2859,30 @@ r.post('/pending/registration', auth.authRequired, wrap(async (req, res) => {
  * connector's own address with the time in India time. Records now belong to
  * a Symbiz user, chosen in Settings, or the admin@ user on Eastern time.
  */
-let ownerMem = null;
+let ownerMem = null, ownerAsking = null;
 async function recordOwner() {
   const chosen = String(await setting('zohoRecordOwner', '') || '').replace(/[^0-9]/g, '');
   if (chosen) return { Owner: { id: chosen } };
-  if (ownerMem && Date.now() - ownerMem.at < 3600e3) return ownerMem.owner;
-  let owner = {};
-  try {
-    const out = await zoho.request('/users', { query: { type: 'ActiveConfirmedUsers', per_page: 200 } });
-    const users = (out && out.users) || [];
-    const pick = users.find(u => /^admin@/i.test(u.email || ''))
-      || users.find(u => u.profile && /administrator/i.test(u.profile.name) && /^America\//.test(u.time_zone || ''));
-    if (pick) owner = { Owner: { id: pick.id } };
-  } catch (e) { console.error('[zoho] could not read users for the record owner:', e.message); }
-  ownerMem = { at: Date.now(), owner };
-  return owner;
+  if (ownerMem && Date.now() - ownerMem.at < ownerMem.keep) return ownerMem.owner;
+  // A whole team logging calls at once asks Zoho for its users once, not once each
+  if (!ownerAsking) {
+    ownerAsking = (async () => {
+      let owner = {}, keep = 3600e3;
+      try {
+        const out = await zoho.request('/users', { query: { type: 'ActiveConfirmedUsers', per_page: 200 } });
+        const users = (out && out.users) || [];
+        const pick = users.find(u => /^admin@/i.test(u.email || ''))
+          || users.find(u => u.profile && /administrator/i.test(u.profile.name) && /^America\//.test(u.time_zone || ''));
+        if (pick) owner = { Owner: { id: pick.id } };
+      } catch (e) {
+        console.error('[zoho] could not read users for the record owner:', e.message);
+        keep = 60e3;   // a Zoho hiccup is asked about again in a minute, not trusted for an hour
+      }
+      ownerMem = { at: Date.now(), owner, keep };
+      return owner;
+    })().finally(() => { ownerAsking = null; });
+  }
+  return ownerAsking;
 }
 
 /** Zoho users, to choose who owns the records Rep Hub creates (Settings) */
