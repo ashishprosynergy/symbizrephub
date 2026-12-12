@@ -18,14 +18,15 @@
 <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
 <style>
   :root{
-    --bg:#F2F5EC; --surface:#FFFFFF; --surface-2:#FAFBF6;
-    --ink:#1E2A20; --ink-muted:#5A6455; --ink-faint:#687163;   /* faint, but still readable in daylight on a phone */
-    --line:#DCE0CE; --line-soft:#E9ECDF;
-    --primary:#2E5132; --primary-ink:#FFFFFF; --primary-soft:#DDEADC;
-    --accent:#AD7E21; --accent-soft:#F4E7C9;
-    --rust:#A2452C; --rust-soft:#F5DCD3;
-    --info:#2C5A6E; --info-soft:#D8E8EF;
-    --radius:10px;
+    /* The Symbiz Hub look (Dec 2026): paper, ink, forest and harvest gold */
+    --bg:#F4F0E6; --surface:#FFFDF8; --surface-2:#F8F4EA;
+    --ink:#16211A; --ink-muted:#545C50; --ink-faint:#6E7468;   /* faint, but still readable in daylight on a phone */
+    --line:#D9D1BE; --line-soft:#E9E3D4;
+    --primary:#234A2B; --primary-ink:#FFFFFF; --primary-soft:#E1EAD9;
+    --accent:#B5801C; --accent-soft:#F5E6C4;
+    --rust:#A2452C; --rust-soft:#F6DED4;
+    --info:#285468; --info-soft:#DCE9EE;
+    --radius:6px;
   }
   @media (prefers-color-scheme: dark){
     :root:not([data-theme="light"]){
@@ -1383,6 +1384,17 @@
   :root{color-scheme:light;} :root[data-theme="dark"]{color-scheme:dark;}
   @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){color-scheme:dark;} }
   .rail, .rail-nav{scrollbar-width:thin;scrollbar-color:var(--line) transparent;}
+  /* ── The Symbiz Hub look (Dec 2026), the same as the hub around it: bold
+     headings, numbers in a ruled strip, square cards and buttons ── */
+  h1,h2,h3,.wordmark{font-weight:600;letter-spacing:-.02em;}
+  .card{border-radius:var(--radius);box-shadow:none;}
+  .stats{gap:0;border:1px solid var(--line);border-top:4px solid var(--ink);border-radius:0 0 var(--radius) var(--radius);background:var(--surface);overflow:hidden;}
+  .stat{border:0;border-left:1px solid var(--line-soft);border-radius:0;box-shadow:none;background:transparent;padding:14px 16px;}
+  .stat:first-child{border-left:0;}
+  .stat .n{font-size:32px;font-weight:600;letter-spacing:-.02em;}
+  .stat .l{font-size:12.5px;font-weight:600;color:var(--ink-muted);margin-top:4px;}
+  .stat.click:hover{transform:none;box-shadow:none;background:var(--accent-soft);}
+  @media (max-width:520px){ .stat:nth-child(odd){border-left:0;} .stat{border-top:1px solid var(--line-soft);} }
 </style>
 </head>
 <body>

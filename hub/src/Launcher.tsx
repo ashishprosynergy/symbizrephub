@@ -18,7 +18,7 @@ export function Launcher({ me }: { me: Me }) {
           const open = !!(w.role && w.url);
           const body = (
             <>
-              <div className="ws-top">
+              <div className={`ws-top ws-${w.key}`}>
                 <span className={`ws-mark ws-${w.key}`}>{w.name[0]}</span>
                 {w.status === 'preview' && <span className="pill">Preview</span>}
                 {w.status === 'planned' && <span className="pill quiet">Coming</span>}
