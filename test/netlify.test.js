@@ -3222,6 +3222,32 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
     } finally { store.Contacts = keep; }
   });
 
+  test('search in the top bar finds leads in Sales, only for people in the workspace', async () => {
+    const res = J(await invoke('GET', '/hub/ws/sales/search?q=sample%20lead', { token: owner }));
+    const leads = res.groups.find(g => g.group === 'Leads');
+    assert.ok(leads && leads.items.some(i => i.title === 'Sample Lead #1' && i.link === '/sales/leads?open=LD1'), JSON.stringify(res));
+    assert.ok(!leads.items.some(i => i.title === 'Closed Lead #3'), 'closed leads are not found');
+    const people = J(await invoke('GET', '/hub/ws/sales/search?q=test%20admin', { token: owner })).groups.find(g => g.group === 'People');
+    assert.ok(people && people.items.some(i => i.link === '/messages/adm1'), 'people are searched too');
+    assert.deepEqual(J(await invoke('GET', '/hub/ws/sales/search?q=a', { token: owner })).groups, [], 'one letter is not a search');
+    // Not in Leadership: refused
+    assert.equal((await invoke('GET', '/hub/ws/leadership/search?q=sample', { token: rep })).statusCode, 403);
+    assert.equal(require('../src/hub/search').matcher('farm sample')('Sample Farm'), true, 'every word, in any order');
+  });
+
+  test('faults are logged for System health; browser crashes too; only Leadership admins read them', async () => {
+    const errorlog = require('../src/errorlog');
+    await errorlog.record({ source: 'server', status: 500, place: 'GET /hub/sales/leads/123456789/history', message: 'Lead 42 broke', userId: 'adm1' });
+    await errorlog.record({ source: 'server', status: 500, place: 'GET /hub/sales/leads/987654321/history', message: 'Lead 77 broke', userId: 'rep1' });
+    assert.equal((await invoke('POST', '/hub/errors', { body: { message: 'x' } })).statusCode, 401, 'only signed-in people report');
+    assert.equal((await invoke('POST', '/hub/errors', { token: rep, body: { message: 'TypeError: sample crash', place: '/hub/sales/leads', stack: 'at Sample' } })).statusCode, 204);
+    assert.equal((await invoke('GET', '/hub/leadership/errors', { token: rep })).statusCode, 403);
+    const h = J(await invoke('GET', '/hub/leadership/errors?days=7', { token: owner }));
+    const server = h.groups.find(g => /broke/.test(g.message));
+    assert.equal(server.count, 2, 'the same fault on two leads is one problem'); assert.equal(server.people, 2);
+    assert.ok(h.groups.some(g => g.source === 'browser' && /sample crash/.test(g.message)));
+  });
+
   test('settings are for Sales admins; the Monday email goes to members once switched on', async () => {
     const user = await db.q.userByEmail('new.rep@example.test');
     assert.equal((await invoke('PUT', '/hub/sales/settings', { token: tok(user.id, 'rep'), body: { quota: 9 } })).statusCode, 403);

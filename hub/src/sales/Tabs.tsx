@@ -259,9 +259,11 @@ function InactiveMembers({ onActive }: { onActive: () => void }) {
   );
 }
 
+const param = (k: string) => new URLSearchParams(window.location.search).get(k) || '';
+
 function ActiveMembers({ onInactive }: { onInactive: () => void }) {
   const rings = useRings();
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(param('q'));
   const [state, setState] = useState('');
   const [noRing, setNoRing] = useState(false);
   const all = rings.data?.members || [];
@@ -308,9 +310,12 @@ export function Rings() {
   const rings = useRings();
   const [state, setState] = useState('');
   const [room, setRoom] = useState(false);
+  const [q, setQ] = useState(param('q'));
   const all = rings.data?.rings || [];
+  const t = q.trim().toLowerCase();
   const states = useMemo(() => [...new Set(all.map(r => r.state).filter(Boolean))].sort(), [all]);
-  const list = all.filter(r => (!room || r.room > 0) && (!state || r.state === state || r.virtual));
+  const list = all.filter(r => (!room || r.room > 0) && (!state || r.state === state || r.virtual) &&
+    (!t || `${r.name} ${r.rep} ${r.facilitator}`.toLowerCase().includes(t)));
   const seats = all.reduce((s, r) => s + r.room, 0);
   return (
     <div className="page">
@@ -323,6 +328,7 @@ export function Rings() {
         <Stat label="Free seats" value={seats} hint={`Full at ${rings.data.sizes.inPerson} in person, ${rings.data.sizes.virtual} virtual`} />
       </div>}
       <div className="filters">
+        <input type="search" placeholder="Search ring, rep, facilitator" value={q} onChange={e => setQ(e.target.value)} aria-label="Search rings" />
         <select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</select>
         <label className="small check"><input type="checkbox" checked={room} onChange={e => setRoom(e.target.checked)} /> Only rings with room</label>
       </div>

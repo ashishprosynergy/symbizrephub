@@ -664,6 +664,18 @@ CREATE TABLE IF NOT EXISTS hub_notifications (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_hub_notes_user ON hub_notifications (user_id, created_at);
+CREATE TABLE IF NOT EXISTS error_log (
+  id          SERIAL PRIMARY KEY,
+  at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  source      TEXT NOT NULL,
+  status      INTEGER,
+  place       TEXT,
+  message     TEXT NOT NULL,
+  stack       TEXT,
+  user_id     TEXT,
+  fingerprint TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_error_log_at ON error_log (at);
 CREATE INDEX IF NOT EXISTS idx_sales_calls_user ON sales_calls (user_id, called_at);
 CREATE INDEX IF NOT EXISTS idx_sales_calls_lead ON sales_calls (lead_id, called_at);
 CREATE INDEX IF NOT EXISTS idx_token_user ON login_tokens (user_id, created_at);

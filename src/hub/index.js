@@ -286,6 +286,19 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
   }));
 
   require('./sales').mount(r, { need: min => requireWorkspace('sales', min), wrap, kickBackground, netlifySite, recordOwner, siteUrl });
+  require('./search').mount(r, { wrap, requireWorkspaceParam, CATALOGUE });
+  /* A crash in someone's browser, for Leadership → System health. Signed-in
+     people only (the token is checked), so the log cannot be filled from outside. */
+  r.post('/hub/errors', auth.authRequired, wrap(async (req, res) => {
+    const b = req.body || {};
+    await require('../errorlog').record({ source: 'browser', place: String(b.place || '').slice(0, 300),
+      message: String(b.message || 'Browser error'), stack: b.stack ? String(b.stack) : null, userId: req.user.id });
+    res.status(204).end();
+  }));
+  /** Leadership admins: what has gone wrong, grouped */
+  r.get('/hub/leadership/errors', ...requireWorkspace('leadership', 'admin'), wrap(async (req, res) => {
+    res.json(await require('../errorlog').summary(req.query.days));
+  }));
   require('./tools').mount(r, { wrap, requireWorkspaceParam, requireWorkspace, peopleIn, isOrgOwner, roleIn, rank, byKey, CATALOGUE, wsId, ROLES, ROLE_LABEL, storedRole, seed });
 }
 

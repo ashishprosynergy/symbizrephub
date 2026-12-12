@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PageGuard } from './errors';
 import { api, session, whenSignedOut, type Me } from './api';
 import { SignIn } from './SignIn';
 import { Shell, type NavItem } from './Shell';
@@ -19,7 +20,7 @@ import { Directory } from './tools/Directory';
 import { Messages } from './tools/DirectMessages';
 import { RepHubFrame, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
-import { Access, AuditLog, LeadershipOverview } from './leadership/Leadership';
+import { Access, AuditLog, SystemHealth, LeadershipOverview } from './leadership/Leadership';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
 
@@ -103,6 +104,7 @@ export function App() {
     ...(navWs.role === 'admin' ? [
       { path: '/leadership/access', label: 'People & access', icon: 'shield', group: 'Setup' },
       { path: '/leadership/audit', label: 'Audit log', icon: 'list', group: 'Setup' },
+      { path: '/leadership/health', label: 'System health', icon: 'shield', group: 'Setup' },
     ] : []),
     ...(navWs.canManage ? [{ path: '/leadership/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
   ] : [];
@@ -122,7 +124,8 @@ export function App() {
   else if (ws.key === 'leadership') {
     page = path === '/leadership' ? <LeadershipOverview />
       : path === '/leadership/access' && ws.role === 'admin' ? <Access />
-        : path === '/leadership/audit' && ws.role === 'admin' ? <AuditLog /> : <NotFound />;
+        : path === '/leadership/audit' && ws.role === 'admin' ? <AuditLog />
+          : path === '/leadership/health' && ws.role === 'admin' ? <SystemHealth /> : <NotFound />;
   } else if (ws.key === 'sales') {
     const SALES: Record<string, () => JSX.Element> = {
       '/sales': () => <SalesDashboard />, '/sales/reps': () => <RepManager />, '/sales/approvals': () => <Approvals />,
@@ -142,7 +145,7 @@ export function App() {
     page = <>{<RepHubFrame key="rephub" view={repView} hidden={!onRep} />}{onRep ? null : page}</>;
   }
 
-  return <Shell me={me} current={navWs} nav={nav} path={path} onSignOut={signOut}>{page}</Shell>;
+  return <Shell me={me} current={navWs} nav={nav} path={path} onSignOut={signOut}><PageGuard key={path + window.location.search}>{page}</PageGuard></Shell>;
 }
 
 function NoAccess({ name, planned, people }: { name: string; planned?: boolean; people?: boolean }) {

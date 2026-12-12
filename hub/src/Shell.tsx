@@ -15,7 +15,8 @@ export function Shell({ me, current, nav, path, onSignOut, children }:
       <header className="topbar">
         <a className="brand" {...linkProps('/')} aria-label="Symbiz Hub home"><Logo /></a>
         <Switcher me={me} current={current} />
-        <span className="grow" />
+        {/* Member Support has Rep Hub's own search, which knows each rep's rings */}
+        {current && current.role && current.key !== 'member-support' ? <TopSearch ws={current} /> : <span className="grow" />}
         <a className="top-link" {...linkProps('/directory')} title="Directory: everyone at Symbiz"><Icon name="people" /><span>Directory</span></a>
         <MessagesLink path={path} />
         <Bell />
@@ -144,6 +145,81 @@ function Account({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         <div className="menu right" role="menu">
           <div className="menu-who"><strong>{me.user.name}</strong><span>{me.user.email}</span>{me.owner && <span className="pill">Owner</span>}</div>
           <button role="menuitem" onClick={onSignOut}><Icon name="out" /> Sign out</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface SearchGroup { group: string; items: { id: string; title: string; sub: string; link: string }[] }
+
+/** Search the workspace you are in. "/" jumps here; arrows and Enter pick a result. */
+function TopSearch({ ws }: { ws: Workspace }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [res, setRes] = useState<{ q: string; groups: SearchGroup[]; partial?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pick, setPick] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const ref = useOutside(open, () => setOpen(false));
+  const flat = (res?.groups || []).flatMap(g => g.items);
+
+  useEffect(() => { setQ(''); setRes(null); }, [ws.key]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) { e.preventDefault(); input.current?.focus(); }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  useEffect(() => {
+    const term = q.trim();
+    if (term.length < 2) { setRes(null); setBusy(false); return; }
+    setBusy(true);
+    let live = true;
+    const t = setTimeout(() => {
+      api<{ q: string; groups: SearchGroup[]; partial?: boolean }>(`/hub/ws/${ws.key}/search?q=${encodeURIComponent(term)}`)
+        .then(r => { if (live) { setRes(r); setPick(0); } })
+        .catch(() => { if (live) setRes({ q: term, groups: [] }); })
+        .finally(() => { if (live) setBusy(false); });
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [q, ws.key]);
+
+  const choose = (link: string) => { setOpen(false); setQ(''); input.current?.blur(); go(link); };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { setOpen(false); input.current?.blur(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setPick(p => Math.min(p + 1, flat.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setPick(p => Math.max(p - 1, 0)); }
+    else if (e.key === 'Enter' && flat[pick]) { e.preventDefault(); choose(flat[pick].link); }
+  };
+  let n = -1;
+  return (
+    <div className="topsearch" ref={ref}>
+      <label className="topsearch-box">
+        <Icon name="search" size={16} />
+        <input type="search" value={q} placeholder={`Search ${ws.name}`} aria-label={`Search ${ws.name}`} ref={input}
+          onChange={e => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKey}
+          role="combobox" aria-expanded={open && !!res} aria-controls="topsearch-list" autoComplete="off" />
+        <kbd aria-hidden>/</kbd>
+      </label>
+      {open && q.trim().length >= 2 && (
+        <div className="menu topsearch-menu" id="topsearch-list" role="listbox">
+          {busy && !res ? <div className="menu-empty">Searching…</div>
+            : !flat.length ? <div className="menu-empty">Nothing in {ws.name} matches “{q.trim()}”.</div>
+              : res!.groups.map(g => (
+                <div key={g.group}>
+                  <div className="menu-sep">{g.group}</div>
+                  {g.items.map(it => { n++; const i = n; return (
+                    <a key={it.id} role="option" aria-selected={i === pick} className={i === pick ? 'on' : ''} {...linkProps(it.link)}
+                      onClickCapture={() => { setOpen(false); setQ(''); }} onMouseEnter={() => setPick(i)}>
+                      <span className="ts-main"><strong>{it.title}</strong>{it.sub && <span className="tiny muted">{it.sub}</span>}</span>
+                    </a>
+                  ); })}
+                </div>
+              ))}
+          {res?.partial && <div className="menu-empty tiny">Zoho did not answer in full just now; some results may be missing.</div>}
         </div>
       )}
     </div>

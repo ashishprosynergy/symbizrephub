@@ -719,3 +719,18 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 }
 /* Phones: a table scrolls sideways rather than squeezing names onto three lines */
 @media (max-width: 640px) { .table th, .table td { white-space: nowrap; } .table td { padding: 10px 12px; } }
+
+/* search in the top bar, scoped to the workspace */
+.topsearch { position: relative; flex: 1; max-width: 460px; margin: 0 auto 0 4px; }
+.topsearch-box { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 10px; border-radius: 6px; font-weight: 400;
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); color: #C9CDB9; }
+.topsearch-box:focus-within { background: var(--surface); color: var(--ink-muted); border-color: var(--gold); outline: 0; }
+.topsearch-box input { flex: 1; min-width: 0; border: 0 !important; background: transparent !important; color: #fff; min-height: 38px; padding: 0; outline: none; }
+.topsearch-box:focus-within input { color: var(--ink); }
+.topsearch-box input::placeholder { color: #A9B09C; }
+.topsearch-box kbd { font: 600 11px/1 var(--sans); border: 1px solid rgba(255,255,255,.3); border-radius: 3px; padding: 3px 6px; }
+.topsearch-box:focus-within kbd { display: none; }
+.topsearch-menu { left: 0; right: 0; min-width: 320px; max-height: 70vh; overflow-y: auto; }
+.topsearch-menu a { align-items: flex-start; }
+.ts-main { display: grid; gap: 1px; min-width: 0; } .ts-main .tiny { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 820px) { .topsearch { max-width: none; margin: 0; } .topsearch-box kbd { display: none; } .topsearch-menu { position: fixed; left: 8px; right: 8px; top: 58px; } }

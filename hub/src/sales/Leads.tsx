@@ -34,9 +34,17 @@ export function Leads() {
   const [gap, setGap] = useState(GAPS[param('gap')] ? param('gap') : '');
   const [area, setArea] = useState<string | null>(null);
   const [open, setOpen] = useState<Lead | null>(null);
-  const who = area ?? (param('status') || param('state') || param('gap') ? 'all' : defaultArea(team));
+  const who = area ?? (param('status') || param('state') || param('gap') || param('open') ? 'all' : defaultArea(team));
 
   const leads = data?.leads || [];
+  // From search: ?open=<lead id> opens that lead once the list is in
+  const [wanted, setWanted] = useState(param('open'));
+  useEffect(() => {
+    if (!wanted || !data) return;
+    const l = data.leads.find(x => x.id === wanted);
+    if (l) setOpen(l);
+    setWanted('');
+  }, [wanted, data]);
   const statuses = useMemo(() => [...new Set(leads.map(l => l.status).filter(Boolean))].sort(), [leads]);
   const states = useMemo(() => [...new Set(leads.map(l => l.state).filter(Boolean))].sort(), [leads]);
   const shown = useMemo(() => {

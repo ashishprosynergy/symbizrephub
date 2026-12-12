@@ -125,6 +125,9 @@ app.use('/', routes);
 app.use((err, req, res, next) => {
   const status = err.status || (err.name === 'ZohoError' ? 502 : 500);
   console.error(`[error] ${req.method} ${req.path}:`, err.message, err.stack ? err.stack.split('\n')[1] : '');
+  // Error monitoring (Leadership → System health): faults, not refusals
+  if (status >= 500) require('../../src/errorlog').record({ source: 'server', status, place: `${req.method} ${req.path}`,
+    message: err.message, stack: err.stack, userId: req.user && req.user.id });
 
   /**
    * Show the real error to anyone signed in.

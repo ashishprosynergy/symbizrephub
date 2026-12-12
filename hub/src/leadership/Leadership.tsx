@@ -167,3 +167,51 @@ export function AuditLog() {
     </div>
   );
 }
+
+/* ── System health: what has gone wrong, for Leadership admins ── */
+interface ErrorGroup { id: string; source: string; status: number | null; count: number; people: number; first: string; last: string; place: string; message: string; stack: string }
+export function SystemHealth() {
+  const [days, setDays] = useState(7);
+  const log = useLoad(() => api<{ days: number; total: number; capped?: boolean; groups: ErrorGroup[] }>(`/hub/leadership/errors?days=${days}`), [days]);
+  const [open, setOpen] = useState('');
+  const when = (d: string) => new Date(d).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const g = log.data?.groups || [];
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div><h1>System health</h1><p className="muted">Faults on the server and crashes in people's browsers, grouped. Refusals (no access, a bad date) are not faults and are not listed.</p></div>
+        <div className="head-actions">
+          <select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Period">
+            <option value={1}>Last 24 hours</option><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option></select>
+          <button className="btn" onClick={log.reload} disabled={log.busy}><Icon name="refresh" size={16} /> Refresh</button>
+        </div>
+      </div>
+      {log.error && <ErrorBox error={log.error} retry={log.reload} />}
+      {log.data && <div className="stats">
+        <Stat label="Faults" value={log.data.total.toLocaleString() + (log.data.capped ? '+' : '')} tone={log.data.total ? 'warn' : undefined} />
+        <Stat label="Different problems" value={g.length} />
+        <Stat label="On the server" value={g.filter(x => x.source === 'server').reduce((s, x) => s + x.count, 0)} />
+        <Stat label="In browsers" value={g.filter(x => x.source === 'browser').reduce((s, x) => s + x.count, 0)} />
+      </div>}
+      <Card>
+        {!log.data ? <Loading /> : !g.length ? <p className="muted">Nothing has gone wrong in this period.</p> : (
+          <div className="table-wrap">
+            <table className="table hover">
+              <thead><tr><th>Problem</th><th>Where</th><th className="right">Times</th><th className="right">People</th><th>Last seen</th></tr></thead>
+              <tbody>{g.map(x => [
+                <tr key={x.id} onClick={() => setOpen(open === x.id ? '' : x.id)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') setOpen(open === x.id ? '' : x.id); }}>
+                  <td style={{ maxWidth: 420, whiteSpace: 'normal' }}><span className={`tag ${x.source === 'server' ? 'state' : ''}`}>{x.source === 'server' ? 'Server' : 'Browser'}</span> {x.message}</td>
+                  <td className="small" style={{ whiteSpace: 'normal', maxWidth: 260 }}>{x.place.split(' · ')[0]}</td>
+                  <td className="right">{x.count}</td><td className="right">{x.people}</td><td className="nowrap small">{when(x.last)}</td>
+                </tr>,
+                open === x.id && <tr key={x.id + '-d'}><td colSpan={5}><div className="small muted">First seen {when(x.first)}{x.status ? ` · answer ${x.status}` : ''}</div>
+                  {x.place.includes(' · ') && <div className="tiny muted">{x.place.split(' · ').slice(1).join(' · ')}</div>}
+                  {x.stack && <pre className="tiny pre" style={{ maxHeight: 240, overflow: 'auto', background: 'var(--surface-2)', padding: 10 }}>{x.stack}</pre>}</td></tr>,
+              ])}</tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
