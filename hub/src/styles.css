@@ -712,6 +712,9 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .alert { border-left: 4px solid var(--rust); border-radius: 4px; }
 @media (max-width: 820px) {
   h1 { font-size: 27px; }
+  .page-head { align-items: stretch; }
+  .page-head .head-actions { justify-content: flex-start; }
+  .page-head > .btn { align-self: flex-start; }
   .stat-value { font-size: 30px; }
   .sidenav { border-bottom: 3px solid var(--gold); }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
