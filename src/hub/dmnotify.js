@@ -81,9 +81,10 @@ async function pushTo(userId, payload) {
 async function onNewMessage(msg, fromName) {
   const link = '/messages/' + msg.from_id;
   // The bell keeps one unread line per conversation, brought up to date
-  await query('DELETE FROM hub_notifications WHERE user_id = $1 AND link = $2 AND read_at IS NULL', [msg.to_id, link]);
-  await query('INSERT INTO hub_notifications (org_id, user_id, ws, text, link) VALUES ($1,$2,NULL,$3,$4)',
+  // Add the new line, then clear older unread ones: two messages landing together still leave one line
+  const [row] = await query('INSERT INTO hub_notifications (org_id, user_id, ws, text, link) VALUES ($1,$2,NULL,$3,$4) RETURNING id',
     [ORG, msg.to_id, `${fromName} sent you a message`, link]);
+  await query('DELETE FROM hub_notifications WHERE user_id = $1 AND link = $2 AND read_at IS NULL AND id < $3', [msg.to_id, link, row.id]);
   const preview = String(msg.body).replace(/\s+/g, ' ').slice(0, 120);
   await pushTo(msg.to_id, { title: fromName, body: preview, url: '/hub' + link, tag: 'dm-' + msg.from_id });
 }

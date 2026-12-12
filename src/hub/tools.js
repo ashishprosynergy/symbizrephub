@@ -46,9 +46,11 @@ function weeksBack(n, from = new Date()) {
 /** Tell people something. The person who did it is never told about it. */
 async function notify(userIds, { ws, text, link, by }) {
   const to = [...new Set((userIds || []).filter(Boolean))].filter(id => id !== by);
-  for (const id of to) {
-    await query('INSERT INTO hub_notifications (org_id, user_id, ws, text, link) VALUES ($1,$2,$3,$4,$5)',
-      [ORG, id, ws || null, String(text).slice(0, 300), link || null]);
+  // @all in a room of a thousand: a few big inserts, not a thousand small ones
+  for (let n = 0; n < to.length; n += 250) {
+    const part = to.slice(n, n + 250);
+    await query(`INSERT INTO hub_notifications (org_id, user_id, ws, text, link) VALUES ${part.map((_, k) => '($1,$' + (5 + k) + ',$2,$3,$4)').join(',')}`,
+      [ORG, ws || null, String(text).slice(0, 300), link || null, ...part]);
   }
   return to.length;
 }
@@ -847,8 +849,9 @@ function mount(r, deps) {
     if (!body) return res.status(400).json({ error: 'Write a message' });
     const [row] = await query('INSERT INTO hub_chat (org_id, ws, user_id, body) VALUES ($1,$2,$3,$4) RETURNING *', [ORG, key, req.user.id, body]);
     // @First or @First Last tells that person
-    const people = await peopleIn(key);
     const said = body.toLowerCase();
+    // Only look up who is in the room when someone is named: most messages name nobody
+    const people = said.includes('@') ? await peopleIn(key) : [];
     const named = people.filter(p => {
       const full = String(p.name).toLowerCase(), first = full.split(/\s+/)[0];
       return said.includes('@' + full) || new RegExp(`@${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(said);
@@ -904,10 +907,10 @@ function mount(r, deps) {
   /** My conversations, newest first, with what is still unread in each */
   r.get('/hub/messages', auth.authRequired, wrap(async (req, res) => {
     const me = req.user.id;
-    const [rows, users] = await Promise.all([
-      query('SELECT * FROM hub_dm WHERE org_id = $1 AND (from_id = $2 OR to_id = $2) ORDER BY id DESC LIMIT 3000', [ORG, me]),
-      require('../db').q.allUsers(),
-    ]);
+    const rows = await query('SELECT * FROM hub_dm WHERE org_id = $1 AND (from_id = $2 OR to_id = $2) ORDER BY id DESC LIMIT 3000', [ORG, me]);
+    // Only the names of the people I talk with, not the whole company, on every refresh
+    const others = [...new Set(rows.map(m => (m.from_id === me ? m.to_id : m.from_id)))];
+    const users = others.length ? await query(`SELECT id, name FROM users WHERE id IN (${placeholders(others.length, 1)})`, others) : [];
     const nameOf = new Map(users.map(u => [u.id, u.name]));
     const convos = new Map();
     for (const m of rows) {

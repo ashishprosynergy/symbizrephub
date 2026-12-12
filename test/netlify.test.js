@@ -3983,7 +3983,7 @@ describe('A full room at once: nobody\'s click in an L10 is lost', () => {
     }
   });
   after(async () => {
-    for (const t of ['hub_items', 'hub_meetings', 'hub_marks', 'hub_notifications']) await db.query(`DELETE FROM ${t}`);
+    for (const t of ['hub_items', 'hub_meetings', 'hub_marks', 'hub_notifications', 'hub_chat', 'hub_dm']) await db.query(`DELETE FROM ${t}`);
     for (const id of ids) await db.query('DELETE FROM users WHERE id = $1', [id]);
     await db.q.setSetting('owner_user_id', ''); access.clear();
   });
@@ -4051,6 +4051,27 @@ describe('A full room at once: nobody\'s click in an L10 is lost', () => {
     const t = J(await invoke('POST', `${MS}/items`, { token: owner, body: { kind: 'todo', title: 'Sample repeating at once', recur: 'weekly' } }));
     await Promise.all([1, 2, 3, 4, 5].map(() => invoke('PUT', `${MS}/items/${t.id}`, { token: owner, body: { done: true } })));
     assert.equal((await db.query("SELECT id FROM hub_items WHERE title = 'Sample repeating at once'")).length, 2);
+  });
+
+  test('chat: everyone posts at once and every line is kept; @all tells everyone', async () => {
+    const posted = await all((t, i) => invoke('POST', `${MS}/chat`, { token: t, body: { body: `Sample room line ${i}` } }).then(J));
+    assert.equal(new Set(posted.map(p => p.id)).size, ROOM);
+    const read = J(await invoke('GET', `${MS}/chat`, { token: owner })).messages.filter(m => /^Sample room line/.test(m.body));
+    assert.equal(read.length, ROOM);
+    assert.equal((await invoke('POST', `${MS}/chat`, { token: tok[0], body: { body: 'Sample heads-up for @all' } })).statusCode, 201);
+    const told = await db.query("SELECT DISTINCT user_id FROM hub_notifications WHERE text LIKE '%Sample heads-up%'");
+    assert.ok(told.length >= ROOM, `everyone else in the room is told (${told.length})`);
+    assert.ok(!told.some(r => r.user_id === 'room0'), 'not the one who wrote it');
+  });
+
+  test('messages: a burst into one inbox keeps every message and one bell line per person', async () => {
+    await Promise.all(tok.slice(1, 11).flatMap(t => [1, 2, 3].map(n => invoke('POST', '/hub/messages/with/room0', { token: t, body: { body: `Sample burst ${n}` } }))));
+    const list = J(await invoke('GET', '/hub/messages', { token: tok[0] })).conversations;
+    assert.equal(list.length, 10);
+    assert.ok(list.every(c => c.unread === 3 && /^Test Person \d+$/.test(c.name)), JSON.stringify(list.map(c => [c.name, c.unread])));
+    assert.equal(J(await invoke('GET', '/hub/messages/unread', { token: tok[0] })).unread, 30);
+    const bell = J(await invoke('GET', '/hub/notifications', { token: tok[0] })).notifications.filter(n => (n.link || '').startsWith('/messages/'));
+    assert.equal(bell.length, 10, 'one line per person writing');
   });
 
   test('everyone rates the meeting at once; the recap has every rating', async () => {

@@ -61,7 +61,10 @@ export function Chat({ ws, wsName }: { ws: string; wsName: string }) {
         setMe(r.myId); setCanPost(r.canPost); setProblem('');
         if (r.messages.length) last.current = Math.max(last.current, r.messages[r.messages.length - 1].id);
         // The first read replaces the list; later reads add only what is new
-        setMsgs(m => !after || !m ? r.messages : [...m, ...r.messages.filter(x => !m.some(y => y.id === x.id))]);
+        // Keep the latest 500 on the page, so a very busy room stays quick to scroll
+        setMsgs(m => (!after || !m ? r.messages : [...m, ...r.messages.filter(x => !m.some(y => y.id === x.id))]).slice(-500));
+        // A full batch means more are waiting (a whole room posting at once): fetch the rest now, not in 6 seconds
+        if (after && r.messages.length >= 200 && !stop) await pull();
       } catch (e) { if (!stop) setProblem((e as Error).message); }
     };
     pull();
