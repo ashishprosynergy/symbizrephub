@@ -3781,7 +3781,8 @@ describe('The L10 as a working meeting: schedule, shared steps, attendance, reca
   const rep = auth.issue({ id: 'rep1', role: 'rep', name: 'Test Rep' });
   const office = auth.issue({ id: 'off1', role: 'staff', name: 'Test Office' });
   const MS = '/hub/ws/member-support';
-  const today = () => new Date().toISOString().slice(0, 10);
+  // Eastern, like the hub: on Sunday evening the UTC date is already Monday
+  const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 
   before(async () => { await db.q.setSetting('owner_user_id', 'adm1'); access.clear(); });
   after(async () => {

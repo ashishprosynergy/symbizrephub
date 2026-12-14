@@ -10,7 +10,7 @@ const zoho = require('../lib/zoho');
 const geo = require('../lib/geocode');
 const { q, query, one, setting, audit } = require('../db');
 const cfg = require('../config');
-const { fromZoho, queries, M, today, addDays } = require('../domain');
+const { fromZoho, queries, M, addDays } = require('../domain');
 
 /* Zoho's State is free text on older leads ("Pennsylvania", "PA", "pa"):
    one two-letter code each, so the filter has one "PA", not three. */
@@ -65,12 +65,20 @@ async function activeLeads() {
 }
 
 /** Monday of this week (the quota runs Monday to Sunday) */
-function weekStart(day = today()) {
+/** Today's date where Symbiz works (US Eastern), not in UTC: after 7 pm on Sunday UTC is already Monday */
+const easternDay = (d = new Date()) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+/** The instant a day starts in US Eastern, with daylight saving time (-04:00 in summer, -05:00 in winter) */
+function easternStart(day) {
+  const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' })
+    .format(new Date(day + 'T12:00:00Z')));
+  return new Date(`${day}T00:00:00-0${12 - h}:00`);
+}
+function weekStart(day = easternDay()) {
   const d = new Date(day + 'T12:00:00Z');
   return addDays(day, -((d.getUTCDay() + 6) % 7));
 }
 /** Calendar quarter and year until Symbiz confirms its fiscal year (roadmap risk) */
-function periods(day = today()) {
+function periods(day = easternDay()) {
   const y = day.slice(0, 4), m = Number(day.slice(5, 7));
   const qm = String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0');
   return { yearStart: `${y}-01-01`, quarterStart: `${y}-${qm}-01`, quarter: `Q${Math.floor((m - 1) / 3) + 1} ${y}`, year: y };
@@ -196,7 +204,7 @@ const monthOf = t => {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit' }).formatToParts(d);
   return `${p.find(x => x.type === 'year').value}-${p.find(x => x.type === 'month').value}`;
 };
-function lastMonths(n, day = today()) {
+function lastMonths(n, day = easternDay()) {
   const out = [];
   let y = Number(day.slice(0, 4)), m = Number(day.slice(5, 7));
   for (let i = 0; i < n; i++) { out.unshift(`${y}-${String(m).padStart(2, '0')}`); if (--m === 0) { m = 12; y--; } }
@@ -209,9 +217,9 @@ function lastMonths(n, day = today()) {
  * filter on the conversion time, so every converted lead is read and counted
  * by the month it converted.
  */
-async function conversions(day = today()) {
+async function conversions(day = easternDay()) {
   const months = lastMonths(12, day), from = months[0] + '-01';
-  const since = new Date(from + 'T00:00:00-05:00').toISOString().replace(/\.\d{3}Z$/, '+00:00');
+  const since = easternStart(from).toISOString().replace(/\.\d{3}Z$/, '+00:00');
   const F = 'id, Full_Name, Created_Time, Converted__s, Converted_Date_Time, Lead_Source, Sales_Rep';
   const [made, converted, joined] = await Promise.all([
     zoho.coql(`select ${F} from Leads where Created_Time >= '${since}' limit 200`),
@@ -257,15 +265,15 @@ function mount(r, { need, wrap, kickBackground, netlifySite, recordOwner, siteUr
 
   /** The numbers on the sales dashboard */
   r.get('/hub/sales/summary', ...guard, wrap(async (req, res) => {
-    const day = today(), wk = weekStart(day), p = periods(day);
+    const day = easternDay(), wk = weekStart(day), p = periods(day);
     const active = `select COUNT(id) from ${M.CONTACT} where Active = true and Status = 'Active'`;
     const joined = from => `select COUNT(id) from ${M.CONTACT} where (Active = true and Status = 'Active') and Paid_Membership_StartDate >= '${from}'`;
-    const since = new Date(wk + 'T00:00:00-05:00').toISOString();
+    const since = easternStart(wk).toISOString();
     const [act, yr, qtr, events, calls, quota, mine] = await Promise.all([
       zoho.coql(active).then(n), zoho.coql(joined(p.yearStart)).then(n), zoho.coql(joined(p.quarterStart)).then(n),
       zoho.coql(queries.portalEvents()).then(rows => rows.map(fromZoho.event)),
       // Every call in Zoho since Monday: those logged here and those entered in Zoho
-      zoho.coql(`select id, Call_Start_Time from Calls where Call_Start_Time >= '${wk}T00:00:00-05:00' limit 200`)
+      zoho.coql(`select id, Call_Start_Time from Calls where Call_Start_Time >= '${zohoTime(since)}' limit 200`)
         // Zoho answers in its own time zone (+05:30): compare instants, not text
         .then(rows => rows.filter(c => c.Call_Start_Time && Date.parse(c.Call_Start_Time) >= Date.parse(since)).length).catch(() => null),
       setting('salesCallQuota', '5'),
@@ -727,8 +735,8 @@ function weeklyHtml({ person, quota, calls, newLeads, followUps, teamRows, link 
 /** Each Sales member's week, by email. Off until a Sales admin switches it on. */
 async function runSalesWeekly({ dryRun = false, site = '' } = {}) {
   if ((await setting('hubSalesWeeklyEmail', 'off')) !== 'on') return { skipped: 'switched off' };
-  const day = today(), thisMon = weekStart(day), lastMon = addDays(thisMon, -7);
-  const from = new Date(lastMon + 'T00:00:00-05:00').toISOString(), to = new Date(thisMon + 'T00:00:00-05:00').toISOString();
+  const day = easternDay(), thisMon = weekStart(day), lastMon = addDays(thisMon, -7);
+  const from = easternStart(lastMon).toISOString(), to = easternStart(thisMon).toISOString();
   const [people, leads, quota, calls] = await Promise.all([
     team(), activeLeads(), setting('salesCallQuota', '5'),
     query(`SELECT user_id, COUNT(*)::int AS c FROM sales_calls WHERE called_at >= $1 AND called_at < $2 AND kind = 'Phone call' GROUP BY user_id`, [from, to]),
