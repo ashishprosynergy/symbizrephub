@@ -11,6 +11,7 @@ const reminders = require('./reminders');
 const exits = require('./exits');
 const { tablePDF } = require('./lib/pdf');
 const books = require('./lib/books');
+const health = require('./health');
 const {
   nextDueDate, ringHealth, toZoho, fromZoho, daysUntil, today, addDays, queries, M, latestByDueKey,
 } = require('./domain');
@@ -1000,20 +1001,34 @@ r.get('/rings/health-reports', auth.authRequired, wrap(async (req, res) => {
   const { ringIds } = await scopeRings(req.user, req.query.as);
   if (!ringIds.length) return res.json({ rings: {}, at: new Date().toISOString() });
   const since = addDays(today(), -180);
-  const rows = (await Promise.all(chunk(ringIds, 50).map(b => zoho.coqlPaged(
-    `select Growth_Ring_Group, Date, Created_Time from Growth_Ring_Group_Scores
-     where (Growth_Ring_Group in (${b.map(i => `'${String(i).replace(/[^0-9]/g, '')}'`).join(',')}) and Date >= '${since}') limit 200`
-  ).catch(() => [])))).flat();
+  // A ring has reported when the portal's score OR the meeting record with the
+  // report's numbers is in Zoho: the portal does not always send its score, and
+  // those facilitators should not be chased for a report they sent.
+  const rows = await health.load(zoho, M.MEETING, ringIds, since).catch(() => []);
   const rings = {};
-  rows.forEach(s => {
-    const id = s.Growth_Ring_Group && s.Growth_Ring_Group.id;
-    const d = String(s.Date || s.Created_Time || '').slice(0, 10);
-    if (!id || !d) return;
-    const cur = rings[id] || (rings[id] = { last: null, count: 0 });
+  rows.forEach(h => {
+    const cur = rings[h.ringId] || (rings[h.ringId] = { last: null, count: 0, pending: 0 });
     cur.count++;
-    if (!cur.last || d > cur.last) cur.last = d;
+    if (h.pending) cur.pending++;
+    if (!cur.last || h.date > cur.last) { cur.last = h.date; cur.lastPending = h.pending; }
   });
   res.json({ rings, since, at: new Date().toISOString() });
+}));
+
+/**
+ * Office only: meetings whose report numbers are in Zoho but whose portal
+ * score never arrived, so someone can ask for it to be sent again.
+ */
+r.get('/health-reports/pending', auth.authRequired, auth.requireOffice, wrap(async (req, res) => {
+  const days = Math.min(365, Math.max(14, Number(req.query.days) || 120));
+  const since = addDays(today(), -days);
+  const rows = await health.load(zoho, M.MEETING, null, since);
+  res.json({
+    since,
+    pending: rows.filter(h => h.pending && !/\btest\b/i.test(h.ringName))
+      .map(h => ({ ringId: h.ringId, ringName: h.ringName, date: h.date, meetingId: h.meetingId,
+        attended: h.attended, goalsSet: h.goalsSet, goalsMade: h.goalsMade })),
+  });
 }));
 
 /**
@@ -1025,22 +1040,11 @@ r.get('/rings/:id/health-reports', auth.authRequired, wrap(async (req, res) => {
   const id = String(req.params.id || '').replace(/[^0-9A-Za-z]/g, '');
   if (!id || !(await mayUseRing(req.user, id))) return res.status(403).json({ error: 'Not your ring' });
   const since = addDays(today(), -365);
-  const rows = await zoho.coqlPaged(
-    `select Date, Created_Time, Member_Attended, Members_Not_Attended, Goals_Set, Goals_Achieved, Goals_Not_Achieved,
-       Vision_Statements_Memorized, Members_w_o_Vision_Memorized, Symbiz_Core_Value_Stories, Symbuzz_Extra_Posts_Entered,
-       Dev_Resources_Assignments_Completed, New_Members_Added, Member_Average, Total_Points, Growth_Ring_Group
-     from Growth_Ring_Group_Scores where (Growth_Ring_Group = '${id}' and Date >= '${since}') limit 200`);
-  const n = v => (v === null || v === undefined || v === '') ? null : Number(v);
-  res.json(rows.filter(s => !s.Growth_Ring_Group || String(s.Growth_Ring_Group.id) === id).map(s => ({
-    id: s.id,
-    date: String(s.Date || s.Created_Time || '').slice(0, 10),
-    attended: n(s.Member_Attended), absent: n(s.Members_Not_Attended),
-    goalsSet: n(s.Goals_Set), goalsAchieved: n(s.Goals_Achieved), goalsMissed: n(s.Goals_Not_Achieved),
-    visionMemorized: n(s.Vision_Statements_Memorized), visionNot: n(s.Members_w_o_Vision_Memorized),
-    valueStories: n(s.Symbiz_Core_Value_Stories), symbuzzPosts: n(s.Symbuzz_Extra_Posts_Entered),
-    devCompleted: n(s.Dev_Resources_Assignments_Completed), newMembers: n(s.New_Members_Added),
-    memberAverage: n(s.Member_Average), totalPoints: n(s.Total_Points),
-  })).sort((a, b) => b.date.localeCompare(a.date)));
+  // Real counts (members, goals) from the meeting record where the office typed
+  // them, else worked back from the portal's points; the portal's points shown
+  // apart as points. Duplicates folded, broken averages left out.
+  const rows = await health.load(zoho, M.MEETING, [id], since);
+  res.json(rows.filter(h => h.ringId === id).map(({ ringId, ringName, ...h }) => h));
 }));
 
 /**

@@ -567,22 +567,66 @@ describe('netlify function handler', () => {
     store.Growth_Ring_Group_Scores = [];
   });
 
-  test('a ring\'s full health reports, with scores, for its rep and the office (Keturah, 10 Dec)', async () => {
+  test('a ring\'s full health reports, with real counts and the portal\'s points apart (Keturah, 10 Dec)', async () => {
     const recent = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10);
+    const older = new Date(Date.now() - 50 * 864e5).toISOString().slice(0, 10);
+    const keep = store.Growth_Ring_Meetings_N;
+    // Portal points: 6 of 8 goals made = 6*20 - 2*10 = 100; one absent = 20
     store.Growth_Ring_Group_Scores = [
-      { id: 'HS1', Growth_Ring_Group: { id: '77' }, Date: recent, Member_Attended: 7, Members_Not_Attended: 1, Goals_Set: 8, Goals_Achieved: 6, Total_Points: 41 },
+      { id: 'HS1', Growth_Ring_Group: { id: '77' }, Date: recent, Health_Report_Id: 'P1', Member_Attended: 7, Members_Not_Attended: 20,
+        Goals_Set: 8, Goals_Achieved: 100, Member_Average: 50, Total_Points: 350 },
+      { id: 'HS2', Growth_Ring_Group: { id: '77' }, Date: recent, Health_Report_Id: null, Member_Attended: 7, Goals_Set: 8, Goals_Achieved: 100, Total_Points: 340 },
+    ];
+    // A meeting the office typed numbers into, with no score from the portal
+    store.Growth_Ring_Meetings_N = [
+      { id: 'MT1', Growth_Ring_Group: { id: '77', name: '77' }, Meeting_Datetime: older + 'T15:00:00+00:00', Meeting_Status: 'Completed',
+        Members_Attended: 6, Total_Goals_Set: 10, Total_Goals_Achieved: 9, Average_Meeting_Rating: 4.5 },
     ];
     try {
       const office = await invoke('GET', '/rings/77/health-reports', { token: officeToken });
       assert.equal(office.statusCode, 200, office.body);
       const rows = J(office);
-      assert.equal(rows.length, 1, "the report comes back"); {
-        assert.equal(rows[0].attended, 7); assert.equal(rows[0].goalsAchieved, 6); assert.equal(rows[0].totalPoints, 41);
-        assert.equal(rows[0].date, recent);
-      }
+      assert.equal(rows.length, 2, 'the duplicate score is folded into one row');
+      assert.equal(rows[0].date, recent);
+      assert.equal(rows[0].scoreId, 'HS1', 'the score the portal sent wins over a hand-made copy');
+      assert.equal(rows[0].hiddenDuplicates, 1);
+      assert.equal(rows[0].attended, 7); assert.equal(rows[0].absent, 1);
+      assert.equal(rows[0].goalsSet, 8); assert.equal(rows[0].goalsMade, 6, 'counts worked back from points');
+      assert.equal(rows[0].points.total, 350); assert.equal(rows[0].points.goals, 100);
+      assert.equal(rows[1].pending, true, 'numbers in Zoho but no portal score');
+      assert.equal(rows[1].goalsMade, 9); assert.equal(rows[1].attended, 6); assert.equal(rows[1].points, null);
+
+      const tags = J(await invoke('GET', '/rings/health-reports', { token: officeToken }));
+      if (tags.rings['77']) assert.equal(tags.rings['77'].pending, 1);
+
+      const pend = await invoke('GET', '/health-reports/pending', { token: officeToken });
+      assert.equal(pend.statusCode, 200, pend.body);
+      assert.deepEqual(J(pend).pending.map(p => [p.meetingId, p.goalsMade]), [['MT1', 9]]);
+      assert.equal((await invoke('GET', '/health-reports/pending', { token: repToken })).statusCode, 403, 'office only');
+
       assert.equal((await invoke('GET', '/rings/NOT_THEIRS_999/health-reports', { token: repToken })).statusCode, 403, 'a rep sees only their own rings');
       assert.equal((await invoke('GET', '/rings/77/health-reports', {})).statusCode, 401);
-    } finally { store.Growth_Ring_Group_Scores = []; }
+    } finally { store.Growth_Ring_Group_Scores = []; store.Growth_Ring_Meetings_N = keep; }
+  });
+
+  test('health report maths: points back to counts, duplicates, broken averages, matching meetings', () => {
+    const h = require('../src/health');
+    assert.deepEqual(h.countsFromScore({ Member_Attended: 8, Members_Not_Attended: 0, Goals_Set: 32, Goals_Achieved: 520 }),
+      { attended: 8, absent: 0, goalsSet: 32, goalsMade: 28 }, '28 made of 32 = 520 points');
+    assert.equal(h.countsFromScore({ Goals_Set: 8, Goals_Achieved: 7 }).goalsMade, null, 'points that do not fit give no count');
+    assert.equal(h.averageLooksWrong({ Member_Attended: 5, Member_Average: 3640, Total_Points: 3640 }), true);
+    assert.equal(h.averageLooksWrong({ Member_Attended: 5, Member_Average: 728, Total_Points: 3640 }), false);
+    const rows = h.combine([
+      { id: 'A', Growth_Ring_Group: { id: '1', name: '1' }, Date: '2026-11-10', Goals_Set: 19, Goals_Achieved: 290, Member_Attended: 4, Member_Average: 3100, Total_Points: 3100 },
+    ], [
+      { id: 'M1', Growth_Ring_Group: { id: '1', name: '1' }, Meeting_Datetime: '2026-11-06T16:30:00+05:30', Members_Attended: 4, Total_Goals_Set: 19, Total_Goals_Achieved: 16 },
+      { id: 'M2', Growth_Ring_Group: { id: '1', name: '1' }, Meeting_Datetime: '2026-12-01T16:30:00+05:30' },
+    ]);
+    assert.equal(rows.length, 1, 'a meeting with no numbers is not a report');
+    assert.equal(rows[0].meetingId, 'M1', 'a report finds the meeting held a few days before');
+    assert.equal(rows[0].meetingDate, '2026-11-06');
+    assert.equal(rows[0].goalsMade, 16); assert.equal(rows[0].countsFrom, 'meeting');
+    assert.equal(rows[0].points.average, null); assert.equal(rows[0].averageHidden, true);
   });
 
   const J = r => JSON.parse(r.body);

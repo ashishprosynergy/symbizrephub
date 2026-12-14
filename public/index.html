@@ -2536,6 +2536,8 @@ function healthReportState(ringId){
 }
 function healthReportTag(ringId){
   const s = healthReportState(ringId); if(!s) return '';
+  const h = (healthReports.rings || {})[ringId] || {};
+  if(s.state === 'ok' && h.lastPending) return `<span class="tag ok" title="The report's numbers are in Zoho; the Symbiz portal has not sent its score yet">Report ${fmtShort(s.last)} · score pending</span>`;
   return s.state === 'ok' ? `<span class="tag ok">Report ${fmtShort(s.last)}</span>`
     : `<span class="tag ${s.state==='late'?'soon':'overdue'}">${s.last ? 'Last report ' + fmtShort(s.last) : 'No health report'}</span>`;
 }
@@ -2553,6 +2555,27 @@ function healthReportsCard(repId){
         <div class="row-sub">${esc(r.facName || (f ? f.name : 'no facilitator'))} · ${s.last ? 'last report ' + fmt(s.last) : 'none in the last 6 months'}</div></div>
         ${f && f.phone ? `<a class="btn sm" href="tel:${esc(f.phone)}" onclick="event.stopPropagation()">Call</a>` : ''}</div>`; }).join('')}
       <div class="row-sub" style="margin-top:6px">Remind them it matters: the monthly report is how Symbiz sees how the ring is really doing.</div></div></details>`;
+}
+/* Office: reports whose numbers are in Zoho but whose portal score never came */
+var pendingScores = null, pendingScoresBusy = false;
+function loadPendingScores(force){
+  if(!API.live || !isOffice() || pendingScoresBusy || (pendingScores && !force && Date.now() - pendingScores.loadedAt < 10*60000)) return;
+  pendingScoresBusy = true;
+  API.call('/health-reports/pending')
+    .then(v => { pendingScores = { ...(v||{}), loadedAt: Date.now() }; })
+    .catch(e => { pendingScores = { error: e.message, pending: [], loadedAt: Date.now() }; })
+    .finally(() => { pendingScoresBusy = false; renderContent(); });
+}
+function pendingScoresCard(){
+  loadPendingScores();
+  const list = pendingScores && pendingScores.pending || [];
+  if(!list.length) return '';
+  return `<details class="callout fold" style="margin-bottom:12px">
+    <summary><strong>${list.length} health report${list.length===1?' has':'s have'} no portal score</strong> — the numbers are on the meeting record in Zoho, but there is no score from the Symbiz portal</summary>
+    <div style="margin-top:6px">${list.map(h => `<div class="row tight clicky" onclick="openRing('${esc(h.ringId)}')"><div class="row-main">
+        <div class="row-title">${esc(h.ringName || 'Ring')} · ${fmt(h.date)}</div>
+        <div class="row-sub">${h.attended !== null ? h.attended + ' present' : ''}${h.goalsSet !== null ? ' · ' + (h.goalsMade ?? '–') + ' of ' + h.goalsSet + ' goals made' : ''}</div></div></div>`).join('')}
+      <div class="row-sub" style="margin-top:6px">Ask whoever looks after the portal to send these scores again. Reps already see these rings as reported.</div></div></details>`;
 }
 function lastContact(memberId){ return lastContactCached(memberId); }
 /**
@@ -2987,27 +3010,37 @@ function ringHealthReportsHTML(r){
   loadRingReports(r.id);
   const list = ringReportsBy[r.id];
   const v = x => (x === null || x === undefined) ? '–' : esc(String(x));
-  const pair = (a, b) => (a === null && b === null) ? '–' : `${v(a)} / ${v(b)}`;
+  const td = 'padding:5px 6px';
+  // Counts are real counts: typed into the meeting record by the office, or
+  // worked back from the portal's points. The portal's own points stay apart.
+  const ptsTitle = p => p ? esc([['Goals', p.goals], ['Vision memorized', p.vision], ['Vision not memorized', p.visionNot],
+      ['Core value stories', p.stories], ['Symbuzz posts', p.symbuzz], ['Dev. resources done', p.dev], ['New members', p.newMembers]]
+    .filter(x => x[1] !== null && x[1] !== undefined).map(x => x[0] + ': ' + x[1] + ' pts').join('\n')) : '';
+  const notes = h => [
+    h.pending ? '<span class="tag soon" title="The report\'s numbers are on the meeting record in Zoho, but the Symbiz portal has not sent its score">Score pending</span>' : '',
+    h.meetingDate && h.meetingDate !== h.date ? `<span class="row-sub">meeting ${fmtShort(h.meetingDate)}</span>` : '',
+    h.hiddenDuplicates ? `<span class="row-sub" title="Zoho has more than one score for this ring on this date; one is shown">+${h.hiddenDuplicates} duplicate hidden</span>` : '',
+  ].filter(Boolean).join(' ');
   const body = !list ? `<div class="row-sub">Loading…</div>`
     : list.error ? `<div class="row-sub">${esc(list.error)}</div>`
     : !list.length ? `<div class="row-sub">No health reports for this ring in the last year.</div>`
     : `<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12.5px;border-collapse:collapse">
         <thead><tr style="text-align:left;border-bottom:1px solid var(--line,#ddd)">
-          <th style="padding:5px 6px">Date</th><th style="padding:5px 6px" title="Members attended / not attended">Attended</th>
-          <th style="padding:5px 6px" title="Goals set / achieved / not achieved (points)">Goals set · met · missed</th>
-          <th style="padding:5px 6px" title="Vision statement memorized / not memorized">Vision</th>
-          <th style="padding:5px 6px" title="Core value stories">Stories</th><th style="padding:5px 6px" title="Symbuzz extra posts">Symbuzz</th>
-          <th style="padding:5px 6px" title="Development resources / assignments completed">Dev. done</th>
-          <th style="padding:5px 6px" title="New members added">New</th><th style="padding:5px 6px" title="Member average">Avg</th>
-          <th style="padding:5px 6px">Total</th></tr></thead>
+          <th style="${td}">Date</th>
+          <th style="${td}" title="Members present / members absent">Present</th>
+          <th style="${td}" title="Goals made out of goals set">Goals made</th>
+          <th style="${td}" title="Average meeting rating, 1 to 5">Rating</th>
+          <th style="${td}" title="The Symbiz portal's score for the meeting. Hover a number to see how it is made up.">Score (points)</th>
+          <th style="${td}" title="Points per member, from the portal">Per member</th>
+          <th style="${td}"></th></tr></thead>
         <tbody>${list.map(h => `<tr style="border-bottom:1px solid var(--line,#eee)">
-          <td style="padding:5px 6px;white-space:nowrap">${h.date ? fmt(h.date) : '–'}</td>
-          <td style="padding:5px 6px">${pair(h.attended, h.absent)}</td>
-          <td style="padding:5px 6px">${v(h.goalsSet)} · ${v(h.goalsAchieved)} · ${v(h.goalsMissed)}</td>
-          <td style="padding:5px 6px">${pair(h.visionMemorized, h.visionNot)}</td>
-          <td style="padding:5px 6px">${v(h.valueStories)}</td><td style="padding:5px 6px">${v(h.symbuzzPosts)}</td>
-          <td style="padding:5px 6px">${v(h.devCompleted)}</td><td style="padding:5px 6px">${v(h.newMembers)}</td>
-          <td style="padding:5px 6px">${v(h.memberAverage)}</td><td style="padding:5px 6px"><strong>${v(h.totalPoints)}</strong></td></tr>`).join('')}</tbody>
+          <td style="${td};white-space:nowrap">${h.date ? fmt(h.date) : '–'}</td>
+          <td style="${td}">${v(h.attended)}${h.absent ? ' / ' + v(h.absent) + ' absent' : ''}</td>
+          <td style="${td}">${h.goalsSet === null && h.goalsMade === null ? '–' : v(h.goalsMade) + ' of ' + v(h.goalsSet)}</td>
+          <td style="${td}">${v(h.rating)}</td>
+          <td style="${td}" title="${ptsTitle(h.points)}"><strong>${h.points ? v(h.points.total) : '–'}</strong></td>
+          <td style="${td}" ${h.averageHidden ? 'title="The portal saved the ring\'s total here instead of the average, so it is not shown"' : ''}>${h.points ? v(h.points.average) : '–'}</td>
+          <td style="${td}">${notes(h)}</td></tr>`).join('')}</tbody>
       </table></div>`;
   return `<h3 class="sub-h">Health reports${Array.isArray(list) && list.length ? ' · ' + list.length + ' in the last year' : ''}</h3><div class="card">${body}</div>`;
 }
@@ -3425,6 +3458,7 @@ function vOfficeDash(){
 
   return `${announceBanner()}
     <div class="hello"><h2>${greeting()}</h2><div class="sub">${todayLong()} · where things stand across every rep and ring</div></div>
+    ${pendingScoresCard()}
     <div class="stats mini">
       <div class="stat click" onclick="drill('approvals')"><div class="n" style="color:var(--accent)">${pend}</div><div class="l">Awaiting approval</div></div>
       <div class="stat click" onclick="drill('coverage')"><div class="n" style="color:var(--rust)">${od}</div><div class="l">Overdue contacts</div></div>
