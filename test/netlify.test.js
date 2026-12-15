@@ -3782,6 +3782,12 @@ describe('Shared tools (L10, meetings, chat, bell, directory) and Leadership', (
     const o = J(await invoke('GET', '/hub/leadership/overview', { token: owner }));
     assert.deepEqual(o.l10.map(x => x.key), ['member-support', 'sales', 'leadership']);
     assert.ok('open' in o.handoffs && 'sales' in o && 'support' in o);
+    // The extra numbers: every one is read, none failed (a failed read would be null across the board)
+    assert.equal(typeof o.hub.signedIn7, 'number'); assert.equal(typeof o.hub.accounts, 'number');
+    assert.equal(typeof o.hub.meetingsThisWeek, 'number'); assert.equal(typeof o.hub.faults7, 'number');
+    assert.ok(o.l10.every(x => 'rating' in x && 'rated' in x));
+    if (!o.sales.error) { assert.equal(typeof o.sales.callsThisMonth, 'number'); assert.equal(typeof o.sales.notContacted30, 'number'); }
+    if (!o.support.error) { assert.equal(typeof o.support.visitsNext30, 'number'); assert.equal(typeof o.support.hoursWaiting, 'number'); assert.equal(typeof o.support.expensesWaiting, 'number'); }
     const acc = J(await invoke('GET', '/hub/leadership/access', { token: owner }));
     assert.deepEqual(acc.workspaces.map(w => w.key), ['member-support', 'sales', 'leadership']);
     assert.equal(acc.people.find(p => p.userId === 'off1').roles['member-support'], 'manager');

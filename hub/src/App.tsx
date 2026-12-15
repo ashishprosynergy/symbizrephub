@@ -20,7 +20,7 @@ import { Directory } from './tools/Directory';
 import { Messages } from './tools/DirectMessages';
 import { RepHubFrame, RepScreen, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
-import { Access, LeadershipOverview, LeadershipSettings } from './leadership/Leadership';
+import { Access, LeadershipOverview, LeadershipSettings, PeopleTabs } from './leadership/Leadership';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
 
@@ -107,9 +107,8 @@ export function App() {
     { path: '/leadership', label: 'Overview', icon: 'chart', group: 'Leadership' },
     ...tools('leadership'),
     ...(navWs.role === 'admin' ? [
-      { path: '/leadership/access', label: 'People & access', icon: 'shield', group: 'Setup' },
+      { path: '/leadership/access', label: 'People & access', icon: 'people', group: 'Setup', also: ['/leadership/people'] },
     ] : []),
-    ...(navWs.canManage ? [{ path: '/leadership/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
     ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/audit', '/leadership/health'] }] : []),
   ] : [];
 
@@ -120,7 +119,8 @@ export function App() {
   else if (path === '/messages' || path.startsWith('/messages/')) page = <Messages meId={me.user.id} withId={path.slice('/messages/'.length) || ''} />;
   else if (!ws) page = <NotFound />;
   else if (!ws.role) page = <NoAccess name={ws.name} planned={ws.status === 'planned'} />;
-  else if (path === `/${ws.key}/people`) page = ws.role === 'admin' ? <People wsKey={ws.key} meId={me.user.id} /> : <NoAccess name={ws.name} people />;
+  else if (path === `/${ws.key}/people`) page = ws.role === 'admin'
+    ? <People wsKey={ws.key} meId={me.user.id} tabs={ws.key === 'leadership' ? <PeopleTabs on="team" /> : undefined} /> : <NoAccess name={ws.name} people />;
   else if (tool === 'l10') page = <L10 ws={ws.key} wsName={ws.name} />;
   else if (tool === 'meetings') page = <Meetings ws={ws.key} wsName={ws.name} />;
   else if (tool === 'chat') page = <Chat ws={ws.key} wsName={ws.name} />;

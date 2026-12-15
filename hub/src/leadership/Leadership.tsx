@@ -26,6 +26,13 @@ export function LeadershipOverview() {
             <Stat label="Calls this week" value={d.sales.callsThisWeek ?? '–'} hint={d.sales.people ? `Quota ${d.sales.quota} each, ${d.sales.people} in Sales` : ''} />
             <Stat label="Joined, last 3 months" value={d.sales.joined.reduce((s, m) => s + (m.joined || 0), 0)}
               hint={d.sales.joined.map(m => `${monthName(m.month)} ${m.joined}`).join(' · ')} />
+            <Stat label="Calls this month" value={d.sales.callsThisMonth ?? '–'} hint="Every kind of contact logged in the hub" />
+            <Stat label="Quota this week" value={d.sales.callsThisWeek != null && d.sales.people ? `${Math.round(100 * d.sales.callsThisWeek / (d.sales.quota * d.sales.people))}%` : '–'}
+              hint={d.sales.people ? `${d.sales.callsThisWeek ?? 0} of ${d.sales.quota * d.sales.people} phone calls` : ''} />
+            <Stat label="Not contacted in 30 days" value={d.sales.notContacted30 ?? '–'} tone={d.sales.notContacted30 ? 'warn' : undefined}
+              hint={d.sales.notContacted30 != null ? `of ${d.sales.openLeads.toLocaleString()} open leads` : ''} />
+            <Stat label="Leads converted" value={d.sales.totals ? d.sales.totals.converted : '–'}
+              hint={d.sales.totals ? `of ${d.sales.totals.leads.toLocaleString()} leads made${d.sales.totals.medianDays != null ? `, ${d.sales.totals.medianDays} days typical` : ''}` : ''} />
           </div>
         )}
         <h2 className="section-h">Member Support</h2>
@@ -35,13 +42,28 @@ export function LeadershipOverview() {
             <Stat label="Growth Rings" value={d.support.rings} hint={`${d.support.ringsWithRoom} with room, ${d.support.freeSeats} free seats`} />
             <Stat label="Not in a ring" value={d.support.notInRing} tone={d.support.notInRing ? 'warn' : undefined} />
             <Stat label="New members from Sales" value={d.handoffs.new} hint={`${d.handoffs.open} open hand-offs, ${d.handoffs.placed} placed in a ring`} />
+            <Stat label="Retention this year" value={d.support.retention?.rate != null ? `${d.support.retention.rate}%` : '–'}
+              hint={d.support.retention ? `${d.support.retention.joined} joined, ${d.support.retention.left} left · as of ${fmtDate(d.support.retention.at)}` : 'Open Retention once to work it out'} />
+            <Stat label="Lost, last 26 weeks" value={d.support.retention?.attrition26 != null ? `${d.support.retention.attrition26}%` : '–'} hint="Members whose membership ended" />
+            <Stat label="Ring visits, next 30 days" value={d.support.visitsNext30 ?? '–'} />
+            <Stat label="Waiting for approval" value={(d.support.hoursWaiting ?? 0) + (d.support.expensesWaiting ?? 0)}
+              tone={(d.support.hoursWaiting || 0) + (d.support.expensesWaiting || 0) ? 'warn' : undefined}
+              hint={`${d.support.hoursWaiting ?? 0} hours, ${d.support.expensesWaiting ?? 0} expenses`} />
           </div>
         )}
+        <h2 className="section-h">Across the hub</h2>
+        <div className="stats">
+          <Stat label="Signed in, last 7 days" value={d.hub.signedIn7 ?? '–'} hint={d.hub.accounts != null ? `of ${d.hub.accounts} accounts` : ''} />
+          <Stat label="Meetings this week" value={d.hub.meetingsThisWeek ?? '–'} hint="Every department, L10s included" />
+          <Stat label="Average L10 rating" value={(() => { const r = d.l10.filter(x => x.rating != null); return r.length ? (Math.round(10 * r.reduce((s, x) => s + x.rating! * x.rated, 0) / r.reduce((s, x) => s + x.rated, 0)) / 10).toString() : '–'; })()}
+            hint="Last 4 weeks, out of 10" />
+          <Stat label="Faults, last 7 days" value={d.hub.faults7 ?? '–'} tone={d.hub.faults7 ? 'warn' : undefined} hint={<a {...linkProps('/leadership/settings/health')}>System health</a>} />
+        </div>
         <Card title="L10 across the departments">
           <div className="table-wrap">
             <table className="table">
               <thead><tr><th>Department</th><th className="right">Rocks on track</th><th className="right">Rocks done</th>
-                <th className="right">Open to-dos</th><th className="right">Late to-dos</th><th className="right">Open issues</th><th /></tr></thead>
+                <th className="right">Open to-dos</th><th className="right">Late to-dos</th><th className="right">Open issues</th><th className="right">L10 rating (4 wks)</th><th /></tr></thead>
               <tbody>{d.l10.map(x => (
                 <tr key={x.key}>
                   <td><strong>{x.name}</strong></td>
@@ -50,6 +72,7 @@ export function LeadershipOverview() {
                   <td className="right">{x.todosOpen}</td>
                   <td className="right">{x.todosLate ? <span className="over">{x.todosLate}</span> : 0}</td>
                   <td className="right">{x.issuesOpen}</td>
+                  <td className="right">{x.rating != null ? `${x.rating} (${x.rated})` : '–'}</td>
                   <td className="right"><a {...linkProps(`/${x.key}/l10`)}>Open</a></td>
                 </tr>
               ))}</tbody>
@@ -58,6 +81,16 @@ export function LeadershipOverview() {
         </Card>
         <p className="tiny muted">Read at {new Date(d.at).toLocaleTimeString()}. Money (A/R, hours and expenses) stays in Member Support.</p>
       </>}
+    </div>
+  );
+}
+
+/** People & access is one page with two tabs: the Leadership team, and everyone's role in every department */
+export function PeopleTabs({ on }: { on: 'team' | 'access' }) {
+  return (
+    <div className="seg tabs" role="tablist" aria-label="People and access">
+      <a role="tab" aria-selected={on === 'access'} className={`seg-link${on === 'access' ? ' on' : ''}`} {...linkProps('/leadership/access')}>Every department</a>
+      <a role="tab" aria-selected={on === 'team'} className={`seg-link${on === 'team' ? ' on' : ''}`} {...linkProps('/leadership/people')}>Leadership team</a>
     </div>
   );
 }
@@ -83,6 +116,7 @@ export function Access() {
     <div className="page">
       <div className="page-head"><div><h1>People and access</h1>
         <p className="muted">Everyone, and their role in each workspace. Each workspace's admins control it; the owner has everything everywhere.</p></div></div>
+      <PeopleTabs on="access" />
       {(a.error || problem) && <ErrorBox error={a.error || problem} />}
       <div className="filters"><input type="search" placeholder="Search people" value={q} onChange={e => setQ(e.target.value)} aria-label="Search people" /></div>
       <Card>

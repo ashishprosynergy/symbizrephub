@@ -1018,12 +1018,34 @@ function mount(r, deps) {
     const wk = mondayOf();
     const [leads, ringsData, conv, calls, handoffs, l10] = await Promise.all([
       settle(sales.activeLeads()), settle(sales.membersAndRings()), settle(sales.conversions()),
-      settle(query(`SELECT COUNT(*)::int AS c FROM sales_calls WHERE org_id = $1 AND called_at >= $2::date AND kind = 'Phone call'`, [ORG, wk])),
+      settle(query(`SELECT COUNT(*)::int AS c FROM sales_calls WHERE org_id = $1 AND called_at >= $2 AND kind = 'Phone call'`, [ORG, wk + 'T05:00:00Z'])),
       settle(query(`SELECT status, COUNT(*)::int AS c FROM sales_handoffs WHERE org_id = $1 GROUP BY status`, [ORG])),
       settle(query('SELECT ws, kind, status, done_at, due FROM hub_items WHERE org_id = $1', [ORG])),
     ]);
-    const team = await settle(sales.team());
+    const month0 = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 8) + '01';
+    const n = r => (Array.isArray(r) && r[0] ? r[0].c : null);
+    const [team, callsMonth, touched, kept, timeWaiting, expWaiting, visits, logins, meetingsWeek, l10Rated, faults] = await Promise.all([
+      settle(sales.team()),
+      settle(query('SELECT COUNT(*)::int AS c FROM sales_calls WHERE org_id = $1 AND called_at >= $2', [ORG, month0 + 'T05:00:00Z'])),
+      settle(query(`SELECT DISTINCT lead_id FROM sales_calls WHERE org_id = $1 AND called_at > now() - interval '30 days'`, [ORG])),
+      settle(one(`SELECT body, at FROM zoho_cache WHERE key = 'keep:retention'`)),
+      settle(query(`SELECT COUNT(*)::int AS c FROM time_entries WHERE status = 'Submitted'`)),
+      settle(query(`SELECT COUNT(*)::int AS c FROM expenses WHERE status = 'Submitted'`)),
+      settle(query(`SELECT COUNT(*)::int AS c FROM visit_plans WHERE visit_date >= CURRENT_DATE AND visit_date < CURRENT_DATE + 30`)),
+      settle(one(`SELECT COUNT(*) FILTER (WHERE last_login_at > now() - interval '7 days')::int AS week, COUNT(*)::int AS total FROM users WHERE active IS NOT FALSE`)),
+      settle(query(`SELECT COUNT(*)::int AS c FROM hub_meetings WHERE org_id = $1 AND removed_at IS NULL AND starts_at >= $2 AND starts_at < $3`, [ORG, wk + 'T05:00:00Z', new Date(Date.parse(wk + 'T12:00:00Z') + 7 * 86400e3).toISOString().slice(0, 10) + 'T05:00:00Z'])),
+      settle(query(`SELECT ws, summary FROM hub_meetings WHERE org_id = $1 AND kind = 'l10' AND removed_at IS NULL AND ended_at > now() - interval '28 days'`, [ORG])),
+      settle(require('../errorlog').summary(7)),
+    ]);
     const quota = Number(await require('../db').setting('salesCallQuota', '5')) || 5;
+    let ret = null;
+    try { if (kept && kept.body) { const b = JSON.parse(kept.body); ret = { rate: b.retention, joined: b.joined, left: b.left, attrition26: b.rolling26 ? b.rolling26.rate : null, at: kept.at }; } } catch (_) { ret = null; }
+    const touchedSet = new Set(Array.isArray(touched) ? touched.map(x => String(x.lead_id)) : []);
+    const rated = {};
+    for (const m of Array.isArray(l10Rated) ? l10Rated : []) {
+      let r = null; try { r = JSON.parse(m.summary || 'null')?.rating; } catch (_) { r = null; }
+      if (typeof r === 'number') (rated[m.ws] = rated[m.ws] || []).push(r);
+    }
     const assigned = await settle(query('SELECT lead_id FROM sales_assignments WHERE org_id = $1', [ORG]));
     const covered = new Set(Array.isArray(team) ? team.flatMap(p => p.states) : []);
     const given = new Set(Array.isArray(assigned) ? assigned.map(a => String(a.lead_id)) : []);
@@ -1048,16 +1070,22 @@ function mount(r, deps) {
         waiting: L.filter(l => !given.has(String(l.id)) && !l.salesRepId && !(l.state && covered.has(l.state))).length,
         newThisMonth: L.filter(l => String(l.since || l.created || '').slice(0, 7) === new Date().toISOString().slice(0, 7)).length,
         callsThisWeek: Array.isArray(calls) ? calls[0].c : null, quota, people: Array.isArray(team) ? team.length : null,
+        callsThisMonth: n(callsMonth),
+        notContacted30: Array.isArray(touched) ? L.filter(l => !touchedSet.has(String(l.id))).length : null,
         joined: months.slice(-3), totals: conv && conv.totals ? conv.totals : null,
       } : { error: leads.error },
       support: R ? {
         members: R.members.length, rings: R.rings.length, ringsWithRoom: R.rings.filter(x => x.room > 0).length,
         freeSeats: R.rings.reduce((s, x) => s + x.room, 0), notInRing: R.members.filter(m => !m.rings.length).length,
+        visitsNext30: n(visits), hoursWaiting: n(timeWaiting), expensesWaiting: n(expWaiting), retention: ret,
       } : { error: ringsData && ringsData.error },
+      hub: { signedIn7: logins && !logins.error ? logins.week : null, accounts: logins && !logins.error ? logins.total : null,
+        meetingsThisWeek: n(meetingsWeek), faults7: faults && !faults.error ? faults.total : null },
       handoffs: { open: ho.filter(h => !['In a ring', 'Not joining'].includes(h.status)).reduce((s, h) => s + h.c, 0),
         new: ho.filter(h => h.status === 'New').reduce((s, h) => s + h.c, 0),
         placed: ho.filter(h => h.status === 'In a ring').reduce((s, h) => s + h.c, 0) },
-      l10: TOOL_SPACES.map(k => ({ key: k, name: byKey[k].name, ...tools[k] })),
+      l10: TOOL_SPACES.map(k => ({ key: k, name: byKey[k].name, ...tools[k],
+        rating: rated[k] ? Math.round(10 * rated[k].reduce((s, x) => s + x, 0) / rated[k].length) / 10 : null, rated: rated[k] ? rated[k].length : 0 })),
     });
   }));
 

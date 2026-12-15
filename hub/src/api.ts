@@ -161,10 +161,13 @@ export interface DirPerson {
 export interface Overview {
   at: string;
   sales: { openLeads: number; waiting: number; newThisMonth: number; callsThisWeek: number | null; quota: number; people: number | null;
-    joined: Conversions['months']; totals: Conversions['totals'] | null; error?: string };
-  support: { members: number; rings: number; ringsWithRoom: number; freeSeats: number; notInRing: number; error?: string };
+    joined: Conversions['months']; totals: Conversions['totals'] | null; callsThisMonth: number | null; notContacted30: number | null; error?: string };
+  support: { members: number; rings: number; ringsWithRoom: number; freeSeats: number; notInRing: number;
+    visitsNext30: number | null; hoursWaiting: number | null; expensesWaiting: number | null;
+    retention: { rate: number | null; joined: number; left: number; attrition26: number | null; at: string } | null; error?: string };
+  hub: { signedIn7: number | null; accounts: number | null; meetingsThisWeek: number | null; faults7: number | null };
   handoffs: { open: number; new: number; placed: number };
-  l10: { key: string; name: string; rocks: number; rocksOn: number; rocksDone: number; todosOpen: number; todosLate: number; issuesOpen: number }[];
+  l10: { key: string; name: string; rocks: number; rocksOn: number; rocksDone: number; todosOpen: number; todosLate: number; issuesOpen: number; rating: number | null; rated: number }[];
 }
 export interface AccessData {
   workspaces: { key: string; name: string; editable: boolean }[];

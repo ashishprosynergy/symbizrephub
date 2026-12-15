@@ -5,7 +5,7 @@ import { Card, ErrorBox, Loading, Select, useLoad } from './ui';
 interface InviteAnswer { existing?: boolean; name?: string; invited?: boolean; emailed?: boolean; link?: string }
 
 /** Who is in a workspace and as what. Its admins (and the owner) run this page. */
-export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
+export function People({ wsKey, meId, tabs }: { wsKey: string; meId: string; tabs?: React.ReactNode }) {
   const { data, error, busy, reload } = useLoad(() => api<PeopleResponse>(`/hub/workspaces/${wsKey}/people`), [wsKey]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -67,6 +67,7 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
             : 'Everyone with a Rep Hub account is in Member Support, with a role that follows their Rep Hub role. Change people in Rep Hub.'}</p>
         </div>
       </div>
+      {tabs}
       {problem && <div className="alert" role="alert">{problem}</div>}
       {done && <div className="note" role="status">{done.text}{done.link && <><br /><input className="copy" readOnly value={done.link} onFocus={e => e.target.select()} /></>}</div>}
 
