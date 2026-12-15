@@ -18,7 +18,7 @@ import { Meetings, WsCalendar } from './tools/Meetings';
 import { Chat } from './tools/Chat';
 import { Directory } from './tools/Directory';
 import { Messages } from './tools/DirectMessages';
-import { RepHubFrame, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
+import { RepHubFrame, RepScreen, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
 import { Access, AuditLog, SystemHealth, LeadershipOverview } from './leadership/Leadership';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
@@ -78,7 +78,9 @@ export function App() {
     ...(key === 'sales' ? [] : [{ path: `/${key}/calendar`, label: key === 'member-support' ? 'Team calendar' : 'Calendar', icon: 'calendar', group: 'Team' }]),
     { path: `/${key}/chat`, label: 'Chat', icon: 'chat', group: 'Team' },
   ];
-  // Sales tabs, as Mel listed them on 1 Dec, grouped the same way
+  // Sales tabs, as Mel listed them on 1 Dec, grouped the same way. Not in a Growth
+  // Ring and Retention are office lists, so Sales admins and managers see them
+  const salesOffice = navWs?.role === 'admin' || navWs?.role === 'manager';
   const nav: NavItem[] = navWs?.key === 'sales' && navWs.role ? [
     { path: '/sales', label: 'Overview', icon: 'chart', group: 'Overview' },
     { path: '/sales/reps', label: 'Rep manager', icon: 'people', group: 'Overview' },
@@ -90,9 +92,12 @@ export function App() {
     { path: '/sales/map', label: 'Map', icon: 'map', group: 'Records' },
     { path: '/sales/rings', label: 'Rings', icon: 'grid', group: 'Records' },
     { path: '/sales/visits', label: 'Calls & visits', icon: 'phone', group: 'Records' },
+    ...(salesOffice ? [{ path: '/sales/no-ring', label: 'Not in a Growth Ring', icon: 'people', group: 'Records' }] : []),
     { path: '/sales/handoffs', label: 'Onboarding', icon: 'handoff', group: 'Records' },
     { path: '/sales/conversions', label: 'Reports', icon: 'trend', group: 'Reporting' },
     { path: '/sales/coverage', label: 'Coverage', icon: 'map', group: 'Reporting' },
+    ...(salesOffice ? [{ path: '/sales/retention', label: 'Retention', icon: 'trend', group: 'Reporting' }] : []),
+    { path: '/sales/hours', label: 'Hours & expenses', icon: 'list', group: 'Reporting' },
     ...tools('sales'),
     { path: '/sales/team', label: 'Team & areas', icon: 'grid', group: 'Setup' },
     ...(navWs.canManage ? [{ path: '/sales/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
@@ -133,6 +138,12 @@ export function App() {
       '/sales/members': () => <Members />, '/sales/map': () => <LeadMap />, '/sales/rings': () => <Rings />,
       '/sales/visits': () => <Visits />, '/sales/handoffs': () => <Handoffs />, '/sales/conversions': () => <Conversions />,
       '/sales/coverage': () => <Coverage />, '/sales/team': () => <Team />, '/sales/settings': () => <Team part="settings" />,
+      // The same screens as in Rep Hub, so both teams work from one list
+      '/sales/hours': () => <RepScreen view="timesheet" title="Hours & expenses" />,
+      ...(ws.role === 'admin' || ws.role === 'manager' ? {
+        '/sales/no-ring': () => <RepScreen view="unaffiliated" title="Not in a Growth Ring" />,
+        '/sales/retention': () => <RepScreen view="insights" title="Retention" />,
+      } : {}),
     };
     page = SALES[path] ? SALES[path]() : <NotFound />;
   } else page = <NotFound />;

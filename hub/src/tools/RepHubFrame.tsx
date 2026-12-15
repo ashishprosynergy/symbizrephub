@@ -82,3 +82,14 @@ export function RepHubFrame({ view, hidden }: { view: string | null; hidden: boo
     </div>
   );
 }
+
+/** One Rep Hub screen shown on its own inside another workspace (Sales uses
+    Not in a Growth Ring, Retention and Hours & expenses). It is not the
+    Member Support frame: it never drives the hub's menu or address. */
+export function RepScreen({ view, title }: { view: string; title: string }) {
+  return (
+    <div className="frame-page">
+      <iframe key={view} className="rephub-frame" src={`/?embed=1&view=${encodeURIComponent(view)}`} title={title} />
+    </div>
+  );
+}
