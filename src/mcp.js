@@ -28,6 +28,10 @@ const listArgs = (extra = {}) => ({
     ...extra,
   },
 });
+const DEPT = { department: { type: 'string', enum: ['sales', 'member-support', 'leadership'], description: 'The department: sales, member-support or leadership.' } };
+const dept = a => encodeURIComponent(String(a.department || '').toLowerCase().replace(/[^a-z-]/g, ''));
+const weeks = a => Math.max(4, Math.min(53, parseInt(a.weeks, 10) || 13));
+const day = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : '';
 const TOOLS = [
   { name: 'overview', path: '/stats', description: 'Headline numbers: active members, rings, members not in a ring, calls overdue and due, renewals. Start here for "how are we doing".' },
   { name: 'list_rings', path: '/rings', list: true, description: 'Growth Rings with their rep, facilitator, member count, status, meeting rhythm and last/next rep visit.' },
@@ -53,17 +57,48 @@ const TOOLS = [
   { name: 'rep_candidates', path: '/candidates', description: 'People who might become reps, with their stage and notes. Only for the people the office has chosen.' },
   { name: 'summits', path: '/summits', list: true, description: 'Summits with their planning checklists and progress.' },
   { name: 'symbiz_calendar', path: '/calendar/symbiz', description: 'L10, facilitator and forum calls from the Symbiz calendar for the next 45 days, with join links.' },
+
+  /* ── Symbiz Hub: every department (Sales, Member Support, Leadership). Each answers only if the
+     person is in that department in the hub (the hub's owner is in all of them). Private messages
+     between two people are deliberately left out. ── */
+  { name: 'hub_departments', path: '/hub/me', description: 'Symbiz Hub: which departments this person is in and their role in each (admin, manager, member, viewer). Start here for anything about the hub.' },
+  { name: 'hub_directory', path: '/hub/directory', list: true, rows: 'people', description: 'Everyone in the Symbiz Hub with their departments and roles.' },
+  { name: 'department_team', path: a => `/hub/ws/${dept(a)}/team`, args: DEPT, required: ['department'], description: 'The people in one department and their roles.' },
+  { name: 'department_l10', path: a => `/hub/ws/${dept(a)}/l10?weeks=${weeks(a)}`, args: { ...DEPT, weeks: { type: 'integer', description: 'Weeks of scorecard to include (4 to 53, default 13).' } }, required: ['department'],
+    description: "One department's L10 (EOS): rocks, to-dos, issues, headlines, the weekly scorecard, the meeting schedule and past L10 meetings with ratings and recaps." },
+  { name: 'department_meetings', path: a => `/hub/ws/${dept(a)}/meetings?from=${day(a.from)}&to=${day(a.to)}`, list: true, rows: 'meetings',
+    args: { ...DEPT, from: { type: 'string', description: 'First day, YYYY-MM-DD (default 30 days ago).' }, to: { type: 'string', description: 'Last day, YYYY-MM-DD (default 120 days ahead).' } }, required: ['department'],
+    description: "One department's meetings: title, time, link, agenda, notes, shared notes, who attended and the recap." },
+  { name: 'department_chat', path: a => `/hub/ws/${dept(a)}/chat`, list: true, rows: 'messages', args: DEPT, required: ['department'],
+    description: "One department's team chat (the latest messages). Private one-to-one messages are not included." },
+  { name: 'sales_overview', path: '/hub/sales/summary', description: 'Sales headline numbers: leads, calls this week and month against quota, follow-ups due, conversions.' },
+  { name: 'sales_leads', path: '/hub/sales/leads', list: true, rows: 'leads', description: 'Open sales leads from Zoho with status, source, state, sales rep and who has them in the hub. Use search for a name, business, state or status.' },
+  { name: 'sales_lead_history', path: a => `/hub/sales/leads/${encodeURIComponent(String(a.lead_id || '').replace(/[^0-9A-Za-z]/g, ''))}/history`,
+    args: { lead_id: { type: 'string', description: 'The lead id, from sales_leads.' } }, required: ['lead_id'], description: 'Every call, note and meeting on one lead, newest first.' },
+  { name: 'sales_calls', path: a => `/hub/sales/calls?days=${Math.max(7, Math.min(400, parseInt(a.days, 10) || 90))}`, list: true, rows: 'calls',
+    args: { days: { type: 'integer', description: 'How many days back (7 to 400, default 90).' } }, description: 'Sales calls and visits logged in the hub, with who made them, the result and notes.' },
+  { name: 'sales_team', path: '/hub/sales/team', description: 'The Sales team: each person, their states (area), quota and settings.' },
+  { name: 'sales_conversions', path: '/hub/sales/conversions', description: 'Leads converted to members, by month and by person.' },
+  { name: 'sales_rings', path: '/hub/sales/rings', list: true, rows: 'rings', description: 'Growth Rings as Sales sees them: place, size, room for new members.' },
+  { name: 'sales_handoffs', path: '/hub/sales/handoffs', list: true, rows: 'handoffs', description: 'New members Sales has handed to Member Support, with status and suggested ring.' },
+  { name: 'sales_inactive_members', path: '/hub/sales/members/inactive', list: true, rows: 'members', description: 'Inactive (past) members Sales may win back.' },
+  { name: 'leadership_overview', path: '/hub/leadership/overview', description: 'Leadership overview: the headline numbers across every department.' },
+  { name: 'leadership_access', path: '/hub/leadership/access', description: 'Who has access to which department and with what role. Leadership admins only.' },
+  { name: 'audit_log', path: a => `/hub/leadership/audit${a.search ? '?q=' + encodeURIComponent(String(a.search).slice(0, 80)) : ''}`, list: true, rows: 'entries',
+    description: 'The audit log: every change in the hub, who made it and when, newest first. Search matches a person, action or detail. Leadership admins only.' },
+  { name: 'system_health', path: a => `/hub/leadership/errors?days=${[1, 7, 30].includes(Number(a.days)) ? Number(a.days) : 7}`,
+    args: { days: { type: 'integer', description: '1, 7 or 30 days (default 7).' } }, description: 'Faults on the server and crashes in browsers, grouped. Leadership admins only.' },
 ];
 
 const textOf = v => typeof v === 'string' ? v : JSON.stringify(v);
-function trimRows(data, args) {
-  let rows = Array.isArray(data) ? data : (data && Array.isArray(data.rows) ? data.rows : null);
+function trimRows(data, args, key = 'rows') {
+  let rows = Array.isArray(data) ? data : (data && Array.isArray(data[key]) ? data[key] : null);
   if (!rows) return data;
   const want = String(args.search || '').trim().toLowerCase();
   if (want) rows = rows.filter(r => textOf(r).toLowerCase().includes(want));
   const limit = Math.min(500, Math.max(1, parseInt(args.limit, 10) || 100));
   const out = { total: rows.length, returned: Math.min(limit, rows.length), rows: rows.slice(0, limit) };
-  if (!Array.isArray(data)) return { ...data, ...out };
+  if (!Array.isArray(data)) { const { [key]: _all, ...restOf } = data; return { ...restOf, ...out }; }
   return out;
 }
 function asText(data) {
@@ -86,8 +121,10 @@ async function handleMessage(msg, { callApi, who }) {
       return reply({
         protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'symbiz-rep-hub', title: 'Symbiz Rep Hub', version: '1.0.0' },
+        serverInfo: { name: 'symbiz-rep-hub', title: 'Symbiz Rep Hub', version: '1.1.0' },
         instructions: `Symbiz Network's Rep Hub: Growth Rings, members, reps, calls, events and summits, read from Zoho CRM and Rep Hub. ` +
+          `Also the Symbiz Hub's departments (Sales, Member Support, Leadership): leads, sales calls, L10s, meetings, team chat and the audit log; ` +
+          `call hub_departments first to see which this person can open. Private one-to-one messages are never available. ` +
           `You are signed in as ${who}, and see what they see in the app. Read only. Member numbers follow the name (e.g. "Amos Zook #0901"). ` +
           `Use search and limit on list tools rather than fetching everything.`,
       });
@@ -108,7 +145,7 @@ async function handleMessage(msg, { callApi, who }) {
       try {
         const { status, data } = await callApi(path);
         if (status >= 400) return reply({ isError: true, content: [{ type: 'text', text: (data && data.error) || `Rep Hub answered ${status}` }] });
-        return reply({ content: [{ type: 'text', text: asText(tool.list ? trimRows(data, args) : data) }] });
+        return reply({ content: [{ type: 'text', text: asText(tool.list ? trimRows(data, args, tool.rows) : data) }] });
       } catch (e) {
         return reply({ isError: true, content: [{ type: 'text', text: 'Rep Hub could not answer: ' + e.message }] });
       }

@@ -939,6 +939,40 @@ describe('netlify function handler', () => {
     assert.equal((await invoke('POST', '/mcp/not-a-key', { body: { jsonrpc: '2.0', id: 1, method: 'ping' } })).statusCode, 404);
   });
 
+  test('Claude connector reaches every hub department the person is in, never private messages', async () => {
+    const adminToken = J(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).token;
+    const mine = J(await invoke('POST', '/me/claude-links', { token: adminToken, body: { label: 'Sample owner Claude' } }));
+    const theirs = J(await invoke('POST', '/me/claude-links', { token: repToken, body: { label: 'Sample rep Claude' } }));
+    const call = async (made, name, args = {}) => J(await invoke('POST', `/mcp/${made.url.split('/api/mcp/')[1]}`,
+      { body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).result;
+    try {
+      const names = J(await invoke('POST', `/mcp/${mine.url.split('/api/mcp/')[1]}`, { body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).result.tools.map(t => t.name);
+      for (const n of ['hub_departments', 'department_l10', 'department_meetings', 'department_chat', 'sales_leads', 'sales_calls', 'audit_log', 'system_health']) assert.ok(names.includes(n), n);
+      assert.ok(!names.some(n => /message|dm/i.test(n)), 'no private messages');
+      // The owner is in every department
+      const deps = await call(mine, 'hub_departments');
+      assert.ok(!deps.isError, JSON.stringify(deps));
+      for (const d of ['sales', 'member-support', 'leadership']) {
+        const r = await call(mine, 'department_meetings', { department: d });
+        assert.ok(!r.isError, d + ' ' + JSON.stringify(r));
+        assert.ok('total' in JSON.parse(r.content[0].text));
+      }
+      const l10 = await call(mine, 'department_l10', { department: 'sales', weeks: 4 });
+      assert.ok(!l10.isError, JSON.stringify(l10));
+      const log = await call(mine, 'audit_log', { limit: 3 });
+      assert.ok(!log.isError, JSON.stringify(log));
+      assert.ok(JSON.parse(log.content[0].text).returned <= 3);
+      assert.ok(!(await call(mine, 'system_health', { days: 7 })).isError);
+      assert.equal((await call(mine, 'department_chat', {})).isError, true, 'department is required');
+      // A rep who is not a Leadership admin is refused, exactly as in the app
+      assert.equal((await call(theirs, 'audit_log')).isError, true);
+      assert.equal((await call(theirs, 'leadership_access')).isError, true);
+    } finally {
+      await invoke('DELETE', `/me/claude-links/${mine.id}`, { token: adminToken });
+      await invoke('DELETE', `/me/claude-links/${theirs.id}`, { token: repToken });
+    }
+  });
+
   test("Jeremy's requests: onboarding stages, rep candidates, hand-offs, offboarding and coaches", async () => {
     const keepContacts = store.Contacts;
     store.Contacts = [{ id: '8801', Full_Name: 'Amos Sampler #0901', Status: 'Active', Active: true, Life_Stage: 'Mighty Oak', Phone: '555' }];
