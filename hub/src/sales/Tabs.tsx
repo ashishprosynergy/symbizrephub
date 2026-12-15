@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
 import { api, type InactiveMember, type Lead, type Meeting, type SalesCall, type SalesEvent } from '../api';
-import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
+import { Card, ErrorBox, fmtDate, Icon, Loading, Picker, Stat, useLoad, usePages } from '../ui';
 import { go } from '../router';
 import { areaFilter, download, toCsv, useLeads, useRings, useTeam, weekStart } from './data';
 import { LeadPanel } from './Leads';
@@ -86,6 +86,7 @@ export function Approvals() {
   const since = addDaysIso(todayIso(), -30);
   const list = all.filter(l => show === 'waiting' ? nobody(l) : (l.since || '') >= since);
   const name = (id: string | null | undefined) => team?.people.find(p => p.userId === id)?.name || '';
+  const { shown, pager } = usePages(list, 25, show);
   async function give(l: Lead, userId: string) {
     setProblem('');
     try { await api(`/hub/sales/leads/${l.id}/assign`, { method: 'PUT', json: { userId } }); leads.reload(); }
@@ -105,16 +106,16 @@ export function Approvals() {
             <table className="table">
               <thead><tr><th>Lead</th><th>Where</th><th>Source</th><th>Since</th><th>Who has it</th></tr></thead>
               <tbody>
-                {list.slice(0, 300).map(l => (
+                {shown.map(l => (
                   <tr key={l.id}>
                     <td><button className="linkish" onClick={() => setOpen(l)}><strong>{l.name}</strong></button>{l.business && <div className="tiny muted">{l.business}</div>}</td>
                     <td>{where(l.city, l.state) || <span className="muted">No address</span>}</td>
                     <td>{l.source || <span className="muted">–</span>}</td>
                     <td className="nowrap">{fmtDate(l.since)}</td>
                     <td>{canGive
-                      ? <select value={l.assignedTo || ''} onChange={e => give(l, e.target.value)} aria-label={`Give ${l.name} to`}>
-                          <option value="">{l.salesRep ? `Zoho: ${l.salesRep}` : l.state && covered.has(l.state) ? `Area: ${l.state}` : 'Nobody yet'}</option>
-                          {team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>
+                      ? <Picker value={l.assignedTo || ''} onChange={v => give(l, v)} label={`Give ${l.name} to`}
+                          placeholder={l.salesRep ? `Zoho: ${l.salesRep}` : l.state && covered.has(l.state) ? `Area: ${l.state}` : 'Nobody yet'}
+                          options={team.people.map(p => ({ value: p.userId, label: p.name }))} />
                       : name(l.assignedTo) || l.salesRep || (l.state && covered.has(l.state) ? `Area: ${l.state}` : <span className="muted">Nobody yet</span>)}</td>
                   </tr>
                 ))}
@@ -122,6 +123,7 @@ export function Approvals() {
             </table>
           </div>
         )}
+        {pager}
         <p className="tiny muted">{canGive ? 'Giving a lead to someone puts it in their area here; Zoho is not changed.' : 'Managers and admins give leads out.'}</p>
       </Card>
       {open && <LeadPanel lead={open} statuses={statuses} onClose={() => setOpen(null)} onLogged={leads.reload} />}

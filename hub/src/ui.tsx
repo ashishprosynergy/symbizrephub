@@ -1,4 +1,71 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+
+/** A choice list in the hub's own type and colours (a plain <select> opens in the computer's system font).
+    The list floats over the page, so a scrolling table never cuts it off. */
+export function Picker({ value, options, onChange, placeholder, label }:
+  { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; placeholder: string; label: string }) {
+  const [at, setAt] = useState<{ top: number; left: number; up: boolean } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!at) return;
+    const close = (e: Event) => { if (e.type === 'keydown' ? (e as KeyboardEvent).key === 'Escape' : !list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
+    const away = () => setAt(null);
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', close);
+    window.addEventListener('scroll', away, true); window.addEventListener('resize', away);
+    list.current?.querySelector<HTMLButtonElement>('button.on, button')?.focus();
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', away); };
+  }, [at]);
+  function toggle() {
+    if (at) return setAt(null);
+    const r = btn.current!.getBoundingClientRect();
+    const up = r.bottom + 260 > window.innerHeight && r.top > 260;
+    setAt({ top: up ? r.top - 6 : r.bottom + 6, left: Math.min(r.left, window.innerWidth - 230), up });
+  }
+  const shown = options.find(o => o.value === value)?.label;
+  const all = [{ value: '', label: placeholder }, ...options];
+  return (
+    <>
+      <button ref={btn} type="button" className="picker" aria-label={label} aria-haspopup="listbox" aria-expanded={!!at} onClick={toggle}>
+        <span className={shown ? '' : 'muted'}>{shown || placeholder}</span><Icon name="chevron" size={14} />
+      </button>
+      {at && (
+        <div ref={list} className="menu picker-menu" role="listbox" aria-label={label}
+          style={{ position: 'fixed', top: at.top, left: at.left, transform: at.up ? 'translateY(-100%)' : undefined }}
+          onKeyDown={e => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            e.preventDefault();
+            const b = [...list.current!.querySelectorAll<HTMLButtonElement>('button')];
+            const i = b.indexOf(document.activeElement as HTMLButtonElement);
+            b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length]?.focus();
+          }}>
+          {all.map(o => (
+            <button key={o.value || '-'} type="button" role="option" aria-selected={o.value === value} className={o.value === value ? 'on' : ''}
+              onClick={() => { setAt(null); if (o.value !== value) onChange(o.value); }}>{o.label}</button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Splits a long list into pages; shows "1–25 of 681" with Previous and Next. */
+export function usePages<T>(rows: T[], size = 25, reset: unknown = null) {
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [reset]);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const p = Math.min(page, pages - 1);
+  const shown = rows.slice(p * size, p * size + size);
+  const pager = rows.length > size ? (
+    <div className="pager">
+      <span className="muted">{p * size + 1}–{Math.min(rows.length, p * size + size)} of {rows.length}</span>
+      <button className="btn small" disabled={p === 0} onClick={() => setPage(p - 1)}>Previous</button>
+      <span className="tiny muted">Page {p + 1} of {pages}</span>
+      <button className="btn small" disabled={p >= pages - 1} onClick={() => setPage(p + 1)}>Next</button>
+    </div>
+  ) : null;
+  return { shown, pager };
+}
 
 /* ── small shared pieces: the design system's building blocks ── */
 
