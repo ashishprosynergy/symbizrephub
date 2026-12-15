@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Handoff, type HandoffsResponse, type Lead } from '../api';
-import { Card, ErrorBox, fmtDate, Icon, Loading, Stat } from '../ui';
+import { Card, ErrorBox, fmtDate, Icon, Loading, Select, Stat } from '../ui';
 import { useRings, useTeam } from './data';
 
 /* Hand-offs: a lead who has joined, passed to Member Support with a note.
@@ -86,12 +86,12 @@ function HandoffForm({ lead, onCancel, onDone }: { lead: Lead; onCancel: () => v
         Nothing in Zoho is changed.</p>
       <label>Note for Member Support<textarea rows={4} value={note} onChange={e => setNote(e.target.value)} required minLength={5}
         placeholder="Who they are, what their business needs, the best time to call" /></label>
-      <label>Suggested ring<select value={ringId} onChange={e => setRingId(e.target.value)}>
+      <label>Suggested ring<Select value={ringId} onChange={e => setRingId(e.target.value)}>
         <option value="">Let Member Support choose</option>
         {options.near.length > 0 && <optgroup label={`In ${lead.state}`}>{options.near.map(opt)}</optgroup>}
         {options.virtual.length > 0 && <optgroup label="Virtual">{options.virtual.map(opt)}</optgroup>}
         {options.rest.length > 0 && <optgroup label="Elsewhere">{options.rest.map(opt)}</optgroup>}
-      </select></label>
+      </Select></label>
       {!rings.data && !rings.error && <p className="tiny muted">Loading rings with room…</p>}
       {error && <div className="alert" role="alert">{error}</div>}
       <div className="row-end">

@@ -20,7 +20,7 @@ import { Directory } from './tools/Directory';
 import { Messages } from './tools/DirectMessages';
 import { RepHubFrame, RepScreen, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
-import { Access, AuditLog, SystemHealth, LeadershipOverview } from './leadership/Leadership';
+import { Access, LeadershipOverview, LeadershipSettings } from './leadership/Leadership';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
 
@@ -108,10 +108,9 @@ export function App() {
     ...tools('leadership'),
     ...(navWs.role === 'admin' ? [
       { path: '/leadership/access', label: 'People & access', icon: 'shield', group: 'Setup' },
-      { path: '/leadership/audit', label: 'Audit log', icon: 'list', group: 'Setup' },
-      { path: '/leadership/health', label: 'System health', icon: 'shield', group: 'Setup' },
     ] : []),
     ...(navWs.canManage ? [{ path: '/leadership/people', label: 'People', icon: 'people', group: 'Setup' }] : []),
+    ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/audit', '/leadership/health'] }] : []),
   ] : [];
 
   let page;
@@ -129,8 +128,8 @@ export function App() {
   else if (ws.key === 'leadership') {
     page = path === '/leadership' ? <LeadershipOverview />
       : path === '/leadership/access' && ws.role === 'admin' ? <Access />
-        : path === '/leadership/audit' && ws.role === 'admin' ? <AuditLog />
-          : path === '/leadership/health' && ws.role === 'admin' ? <SystemHealth /> : <NotFound />;
+        : (path === '/leadership/settings' || path === '/leadership/audit') && ws.role === 'admin' ? <LeadershipSettings tab="audit" />
+          : (path === '/leadership/settings/health' || path === '/leadership/health') && ws.role === 'admin' ? <LeadershipSettings tab="health" /> : <NotFound />;
   } else if (ws.key === 'sales') {
     const SALES: Record<string, () => JSX.Element> = {
       '/sales': () => <SalesDashboard />, '/sales/reps': () => <RepManager />, '/sales/approvals': () => <Approvals />,

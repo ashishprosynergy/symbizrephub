@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, type PeopleResponse, type Role } from './api';
-import { Card, ErrorBox, Loading, useLoad } from './ui';
+import { Card, ErrorBox, Loading, Select, useLoad } from './ui';
 
 interface InviteAnswer { existing?: boolean; name?: string; invited?: boolean; emailed?: boolean; link?: string }
 
@@ -94,7 +94,7 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
                 </ul>
               )}
             </div>
-            <select value={pickRole} onChange={e => setPickRole(e.target.value as Role)} aria-label="Role">{roleOptions}</select>
+            <Select value={pickRole} onChange={e => setPickRole(e.target.value as Role)} aria-label="Role">{roleOptions}</Select>
             <button className="btn primary" disabled={!pick || !!working} onClick={addExisting}>Add</button>
           </div>
         </Card>
@@ -105,7 +105,7 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
           <form className="invite" onSubmit={invite}>
             <label>Name<input value={name} onChange={e => setName(e.target.value)} required placeholder="Their full name" /></label>
             <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="name@example.com" /></label>
-            <label>Role<select value={role} onChange={e => setRole(e.target.value as Role)}>{roleOptions}</select></label>
+            <label>Role<Select value={role} onChange={e => setRole(e.target.value as Role)}>{roleOptions}</Select></label>
             <button className="btn primary" disabled={working === 'invite'}>{working === 'invite' ? 'Inviting…' : 'Send invitation'}</button>
           </form>
           <p className="tiny muted">For someone with no login yet. They get an email to choose a password. If the email already has an account, they are simply added.</p>
@@ -124,7 +124,7 @@ export function People({ wsKey, meId }: { wsKey: string; meId: string }) {
                   <td className="muted">{m.email}</td>
                   <td>
                     {editable && m.source === 'direct'
-                      ? <select value={m.role} disabled={working === m.userId} onChange={e => setRoleFor(m.userId, e.target.value as Role)} aria-label={`Role for ${m.name}`}>{roleOptions}</select>
+                      ? <Select value={m.role} disabled={working === m.userId} onChange={e => setRoleFor(m.userId, e.target.value as Role)} aria-label={`Role for ${m.name}`}>{roleOptions}</Select>
                       : <span className={`role role-${m.source}`}>{m.roleLabel}</span>}
                   </td>
                   {editable && <td className="right nowrap">{m.source === 'direct' && <>

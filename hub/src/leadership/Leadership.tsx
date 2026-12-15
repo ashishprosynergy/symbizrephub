@@ -2,7 +2,7 @@
    across workspaces, and the audit log. */
 import { useState } from 'react';
 import { api, type AccessData, type AuditEntry, type Overview as OverviewData, type Role } from '../api';
-import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
+import { Card, ErrorBox, fmtDate, Icon, Loading, Select, Stat, useLoad } from '../ui';
 import { linkProps } from '../router';
 
 const monthName = (m: string) => new Date(m + '-15T12:00:00').toLocaleDateString(undefined, { month: 'short' });
@@ -96,8 +96,8 @@ export function Access() {
                   {d.workspaces.map(w => (
                     <td key={w.key}>{p.owner ? <span className="pill">Owner</span>
                       : w.editable && d.isOwner
-                        ? <select value={p.roles[w.key] || ''} onChange={e => set(w.key, p.userId, e.target.value)} aria-label={`${p.name} in ${w.name}`}>
-                            <option value="">Not in it</option>{d.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</select>
+                        ? <Select value={p.roles[w.key] || ''} onChange={e => set(w.key, p.userId, e.target.value)} aria-label={`${p.name} in ${w.name}`}>
+                            <option value="">Not in it</option>{d.roles.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</Select>
                         : <span className={p.roles[w.key] ? '' : 'muted'}>{p.roles[w.key] ? label(p.roles[w.key]) : 'Not in it'}</span>}</td>
                   ))}
                 </tr>
@@ -121,7 +121,20 @@ const ACTION: Record<string, string> = {
   'hub.sales.handoff': 'Handed a member to Member Support', 'hub.sales.settings': 'Changed Sales settings',
 };
 
-export function AuditLog() {
+/* ── Settings: the audit log and system health, for Leadership admins ── */
+function SettingsTabs({ on }: { on: 'audit' | 'health' }) {
+  return (
+    <div className="seg tabs" role="tablist" aria-label="Settings">
+      <a role="tab" aria-selected={on === 'audit'} className={`seg-link${on === 'audit' ? ' on' : ''}`} {...linkProps('/leadership/settings')}>Audit log</a>
+      <a role="tab" aria-selected={on === 'health'} className={`seg-link${on === 'health' ? ' on' : ''}`} {...linkProps('/leadership/settings/health')}>System health</a>
+    </div>
+  );
+}
+export function LeadershipSettings({ tab }: { tab: 'audit' | 'health' }) {
+  return tab === 'health' ? <SystemHealth inSettings /> : <AuditLog inSettings />;
+}
+
+export function AuditLog({ inSettings = false }: { inSettings?: boolean }) {
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
   const [more, setMore] = useState<AuditEntry[]>([]);
@@ -140,7 +153,8 @@ export function AuditLog() {
     : Object.entries(d as Record<string, unknown>).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ');
   return (
     <div className="page">
-      <div className="page-head"><div><h1>Audit log</h1><p className="muted">Every change, with who made it and when, newest first.</p></div></div>
+      <div className="page-head"><div><h1>{inSettings ? 'Settings' : 'Audit log'}</h1><p className="muted">Every change, with who made it and when, newest first.</p></div></div>
+      {inSettings && <SettingsTabs on="audit" />}
       {(log.error || problem) && <ErrorBox error={log.error || problem} />}
       <form className="filters" onSubmit={e => { e.preventDefault(); setSearch(q); setHasMore(true); }}>
         <input type="search" placeholder="Search by person, action or detail" value={q} onChange={e => setQ(e.target.value)} aria-label="Search the log" />
@@ -170,7 +184,7 @@ export function AuditLog() {
 
 /* ── System health: what has gone wrong, for Leadership admins ── */
 interface ErrorGroup { id: string; source: string; status: number | null; count: number; people: number; first: string; last: string; place: string; message: string; stack: string }
-export function SystemHealth() {
+export function SystemHealth({ inSettings = false }: { inSettings?: boolean }) {
   const [days, setDays] = useState(7);
   const log = useLoad(() => api<{ days: number; total: number; capped?: boolean; groups: ErrorGroup[] }>(`/hub/leadership/errors?days=${days}`), [days]);
   const [open, setOpen] = useState('');
@@ -179,13 +193,14 @@ export function SystemHealth() {
   return (
     <div className="page">
       <div className="page-head">
-        <div><h1>System health</h1><p className="muted">Faults on the server and crashes in people's browsers, grouped. Refusals (no access, a bad date) are not faults and are not listed.</p></div>
+        <div><h1>{inSettings ? 'Settings' : 'System health'}</h1><p className="muted">Faults on the server and crashes in people's browsers, grouped. Refusals (no access, a bad date) are not faults and are not listed.</p></div>
         <div className="head-actions">
-          <select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Period">
-            <option value={1}>Last 24 hours</option><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option></select>
+          <Select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Period">
+            <option value={1}>Last 24 hours</option><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option></Select>
           <button className="btn" onClick={log.reload} disabled={log.busy}><Icon name="refresh" size={16} /> Refresh</button>
         </div>
       </div>
+      {inSettings && <SettingsTabs on="health" />}
       {log.error && <ErrorBox error={log.error} retry={log.reload} />}
       {log.data && <div className="stats">
         <Stat label="Faults" value={log.data.total.toLocaleString() + (log.data.capped ? '+' : '')} tone={log.data.total ? 'warn' : undefined} />

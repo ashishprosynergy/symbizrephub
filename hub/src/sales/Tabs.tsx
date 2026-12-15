@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
 import { api, type InactiveMember, type Lead, type Meeting, type SalesCall, type SalesEvent } from '../api';
-import { Card, ErrorBox, fmtDate, Icon, Loading, Picker, Stat, useLoad, usePages } from '../ui';
+import { Card, ErrorBox, fmtDate, Icon, Loading, Picker, Select, Stat, useLoad, usePages } from '../ui';
 import { go } from '../router';
 import { areaFilter, download, toCsv, useLeads, useRings, useTeam, weekStart } from './data';
 import { LeadPanel } from './Leads';
@@ -239,7 +239,7 @@ function InactiveMembers({ onActive }: { onActive: () => void }) {
       <div className="filters">
         {showToggle(false, onActive)}
         <input type="search" placeholder="Search name, business, town" value={q} onChange={e => setQ(e.target.value)} aria-label="Search members" />
-        <select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</select>
+        <Select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</Select>
       </div>
       <Card title={data ? `${list.length.toLocaleString()} of ${all.length.toLocaleString()} inactive members` : 'Inactive members'}>
         {!data ? <Loading label="Reading inactive members from Zoho…" /> : (
@@ -285,7 +285,7 @@ function ActiveMembers({ onInactive }: { onInactive: () => void }) {
       <div className="filters">
         {showToggle(true, onInactive)}
         <input type="search" placeholder="Search name, business, town" value={q} onChange={e => setQ(e.target.value)} aria-label="Search members" />
-        <select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</select>
+        <Select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</Select>
         <label className="small check"><input type="checkbox" checked={noRing} onChange={e => setNoRing(e.target.checked)} /> Not in a ring</label>
       </div>
       <Card title={rings.data ? `${list.length.toLocaleString()} of ${all.length.toLocaleString()} members` : 'Members'}>
@@ -331,7 +331,7 @@ export function Rings() {
       </div>}
       <div className="filters">
         <input type="search" placeholder="Search ring, rep, facilitator" value={q} onChange={e => setQ(e.target.value)} aria-label="Search rings" />
-        <select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</select>
+        <Select value={state} onChange={e => setState(e.target.value)} aria-label="State"><option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}</Select>
         <label className="small check"><input type="checkbox" checked={room} onChange={e => setRoom(e.target.checked)} /> Only rings with room</label>
       </div>
       <Card>
@@ -371,9 +371,9 @@ export function Visits() {
           <Icon name="download" size={16} /> CSV</button>} />
       {calls.error && <ErrorBox error={calls.error} retry={calls.reload} />}
       <div className="filters">
-        {team && !calls.data?.own && <select value={who} onChange={e => setWho(e.target.value)} aria-label="Who">
-          <option value="">Everyone</option>{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>}
-        <select value={result} onChange={e => setResult(e.target.value)} aria-label="Result"><option value="">Every result</option>{results.map(r => <option key={r}>{r}</option>)}</select>
+        {team && !calls.data?.own && <Select value={who} onChange={e => setWho(e.target.value)} aria-label="Who">
+          <option value="">Everyone</option>{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>}
+        <Select value={result} onChange={e => setResult(e.target.value)} aria-label="Result"><option value="">Every result</option>{results.map(r => <option key={r}>{r}</option>)}</Select>
       </div>
       <Card title={calls.data ? `${list.length} call${list.length === 1 ? '' : 's'}` : 'Calls'}>
         {!calls.data ? <Loading /> : !list.length ? <p className="muted">No calls logged{who || result ? ' that match' : ''}. Log one from a lead's card.</p> : (

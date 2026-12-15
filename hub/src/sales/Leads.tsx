@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Lead, type LeadHistory, type SalesTeam } from '../api';
-import { ago, Card, ErrorBox, fmtDate, Icon, Loading } from '../ui';
+import { ago, Card, ErrorBox, fmtDate, Icon, Loading, Select } from '../ui';
 import { areaFilter, download, toCsv, useLeads, useTeam } from './data';
 import { LeadHandoff } from './Handoffs';
 
@@ -10,11 +10,11 @@ const param = (k: string) => new URLSearchParams(window.location.search).get(k) 
 export function AreaSelect({ team, value, onChange }: { team: SalesTeam | null; value: string; onChange: (v: string) => void }) {
   if (!team) return null;
   return (
-    <select value={value} onChange={e => onChange(e.target.value)} aria-label="Whose leads">
+    <Select value={value} onChange={e => onChange(e.target.value)} aria-label="Whose leads">
       <option value="mine">{team.myStates.length ? `My area (${team.myStates.join(', ')})` : 'My area (not set: all leads)'}</option>
       <option value="all">Everyone's leads</option>
       {team.people.filter(p => p.states.length).map(p => <option key={p.userId} value={p.userId}>{p.name}'s area ({p.states.join(', ')})</option>)}
-    </select>
+    </Select>
   );
 }
 /** Dale, 8 Dec: leads missing what a rep needs to reach them */
@@ -75,15 +75,15 @@ export function Leads() {
         <label className="search"><Icon name="search" size={16} />
           <input type="search" placeholder="Search name, business, email, phone, town" value={text} onChange={e => setText(e.target.value)} aria-label="Search leads" /></label>
         <AreaSelect team={team} value={who} onChange={setArea} />
-        <select value={status} onChange={e => setStatus(e.target.value)} aria-label="Status">
+        <Select value={status} onChange={e => setStatus(e.target.value)} aria-label="Status">
           <option value="">Every status</option>{statuses.map(s => <option key={s}>{s}</option>)}<option value="(none)">No status</option>
-        </select>
-        <select value={state} onChange={e => setState(e.target.value)} aria-label="State">
+        </Select>
+        <Select value={state} onChange={e => setState(e.target.value)} aria-label="State">
           <option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}<option value="(none)">No state</option>
-        </select>
-        <select value={gap} onChange={e => setGap(e.target.value)} aria-label="Missing">
+        </Select>
+        <Select value={gap} onChange={e => setGap(e.target.value)} aria-label="Missing">
           <option value="">Missing data: show all</option>{Object.entries(GAPS).map(([k, [label]]) => <option key={k} value={k}>{label}</option>)}
-        </select>
+        </Select>
         {(text || status || state || gap) && <button className="linkish" onClick={() => { setText(''); setStatus(''); setState(''); setGap(''); }}>Clear</button>}
       </div>
 
@@ -192,19 +192,19 @@ function LogCall({ lead, team, statuses, onCancel, onDone }:
   }
   return (
     <form className="logcall" onSubmit={save}>
-      <label>How were you in touch?<select value={kind} onChange={e => { setKind(e.target.value); if (!(team.resultsByKind?.[e.target.value] || []).includes(result)) setResult(''); }}>
-        {kinds.map(k => <option key={k}>{k}</option>)}</select></label>
-      <label>How did it go?<select value={result} onChange={e => setResult(e.target.value)} required>
-        <option value="">Choose…</option>{results.map(r => <option key={r}>{r}</option>)}</select></label>
+      <label>How were you in touch?<Select value={kind} onChange={e => { setKind(e.target.value); if (!(team.resultsByKind?.[e.target.value] || []).includes(result)) setResult(''); }}>
+        {kinds.map(k => <option key={k}>{k}</option>)}</Select></label>
+      <label>How did it go?<Select value={result} onChange={e => setResult(e.target.value)} required>
+        <option value="">Choose…</option>{results.map(r => <option key={r}>{r}</option>)}</Select></label>
       <label>Notes<textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="What was said, what happens next" /></label>
       <div className="two">
         <label>When<input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} required /></label>
         {kind === 'Phone call' && <label>Minutes<input type="number" min={0} max={600} value={minutes} onChange={e => setMinutes(e.target.value)} placeholder="0" /></label>}
       </div>
       <div className="two">
-        <label>Lead status<select value={status} onChange={e => setStatus(e.target.value)}>
+        <label>Lead status<Select value={status} onChange={e => setStatus(e.target.value)}>
           {!lead.status && <option value="">No status</option>}
-          {statuses.map(s => <option key={s}>{s}</option>)}</select></label>
+          {statuses.map(s => <option key={s}>{s}</option>)}</Select></label>
         <label>Follow-up date<input type="date" value={followUp} onChange={e => setFollowUp(e.target.value)} /></label>
       </div>
       {error && <div className="alert" role="alert">{error}</div>}

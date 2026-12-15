@@ -1,7 +1,7 @@
 /* Everyone at Symbiz and which departments they are in */
 import { useMemo, useState } from 'react';
 import { api, type DirPerson } from '../api';
-import { Card, ErrorBox, Icon, Loading, useLoad } from '../ui';
+import { Card, ErrorBox, Icon, Loading, Select, useLoad } from '../ui';
 import { linkProps } from '../router';
 import { backPath, openChat } from './DirectMessages';
 
@@ -23,8 +23,8 @@ export function Directory({ meId }: { meId?: string }) {
       {dir.error && <ErrorBox error={dir.error} retry={dir.reload} />}
       <div className="filters">
         <input type="search" placeholder="Search name, email, region" value={q} onChange={e => setQ(e.target.value)} aria-label="Search people" />
-        <select value={ws} onChange={e => setWs(e.target.value)} aria-label="Department"><option value="">Every department</option>
-          {spaces.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+        <Select value={ws} onChange={e => setWs(e.target.value)} aria-label="Department"><option value="">Every department</option>
+          {spaces.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</Select>
       </div>
       <Card title={dir.data ? `${list.length} ${list.length === 1 ? 'person' : 'people'}` : 'People'}>
         {!dir.data ? <Loading /> : (

@@ -2,7 +2,7 @@
    the scorecard, rocks, to-dos, issues and headlines. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type AgendaSection, type Item, type ItemKind, type L10Data, type L10Recap, type L10Schedule, type Meeting, type Milestone, type WsTeam } from '../api';
-import { Card, ErrorBox, fmtDate, Icon, Loading, Stat, useLoad } from '../ui';
+import { Card, ErrorBox, fmtDate, Icon, Loading, Select, Stat, useLoad } from '../ui';
 import { addDaysIso, firstName, nameOf, possessive, todayIso, TOOL_SPACES, useWsTeam } from './common';
 const WS_NAME: Record<string, string> = { 'member-support': 'Member Support', sales: 'Sales', leadership: 'Leadership' };
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
@@ -180,10 +180,10 @@ function ItemRow({ i, kind, team, today, may, canManage, canEdit, votesLeft, nex
           title={i.rank ? `Number ${i.rank} of the top three. Click to take it off.` : 'Put it in the top three'} aria-label={i.rank ? `Top three: ${i.rank}` : 'Add to the top three'}>
           {i.rank || '+'}</button>
       )}
-      {kind === 'issue' && <select className="prio" value={i.priority ?? ''} disabled={!may} onChange={e => onPut({ priority: e.target.value ? Number(e.target.value) : null })} title="Priority: P1 is the most pressing" aria-label="Priority">
-        <option value="">P–</option><option value="1">P1</option><option value="2">P2</option><option value="3">P3</option></select>}
-      {kind === 'rock' && <select className={`rock-status ${i.status || ''}`} value={i.status || 'on'} disabled={!may} onChange={e => onPut({ status: e.target.value })} aria-label="Status">
-        <option value="on">On track</option><option value="off">Off track</option><option value="done">Done</option><option value="dropped">Dropped</option></select>}
+      {kind === 'issue' && <Select className="prio" value={i.priority ?? ''} disabled={!may} onChange={e => onPut({ priority: e.target.value ? Number(e.target.value) : null })} title="Priority: P1 is the most pressing" aria-label="Priority">
+        <option value="">P–</option><option value="1">P1</option><option value="2">P2</option><option value="3">P3</option></Select>}
+      {kind === 'rock' && <Select className={`rock-status ${i.status || ''}`} value={i.status || 'on'} disabled={!may} onChange={e => onPut({ status: e.target.value })} aria-label="Status">
+        <option value="on">On track</option><option value="off">Off track</option><option value="done">Done</option><option value="dropped">Dropped</option></Select>}
       <div className="item-main">
         {edit ? (
           <div className="item-edit">
@@ -203,7 +203,7 @@ function ItemRow({ i, kind, team, today, may, canManage, canEdit, votesLeft, nex
         {solving && (
           <form className="add-row solve-form" onSubmit={e => { e.preventDefault(); if (todo.title.trim()) { onSolve(todo); setSolving(false); } }}>
             <input value={todo.title} onChange={e => setTodo({ ...todo, title: e.target.value })} placeholder="The to-do that solves it" aria-label="To-do" autoFocus />
-            <select value={todo.ownerId} onChange={e => setTodo({ ...todo, ownerId: e.target.value })} aria-label="Who">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>
+            <Select value={todo.ownerId} onChange={e => setTodo({ ...todo, ownerId: e.target.value })} aria-label="Who">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>
             <input type="date" value={todo.due} onChange={e => setTodo({ ...todo, due: e.target.value })} aria-label="Due" />
             <button className="btn primary small" disabled={!todo.title.trim()}>Add the to-do and close the issue</button>
             <button type="button" className="btn ghost small" onClick={() => setSolving(false)}>Cancel</button>
@@ -224,15 +224,15 @@ function ItemRow({ i, kind, team, today, may, canManage, canEdit, votesLeft, nex
         )}
         <div className="item-meta tiny">
           {may || canManage
-            ? <select value={i.ownerId || ''} onChange={e => onPut({ ownerId: e.target.value })} aria-label="Owner">
-                {team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>
+            ? <Select value={i.ownerId || ''} onChange={e => onPut({ ownerId: e.target.value })} aria-label="Owner">
+                {team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>
             : <span>{nameOf(team, i.ownerId) || 'Nobody'}</span>}
           {(kind === 'rock' || kind === 'todo') && (may
             ? <input type="date" value={i.due || ''} onChange={e => onPut({ due: e.target.value || null })} aria-label="Due" className={late ? 'over' : ''} />
             : i.due && <span className={late ? 'over' : ''}>Due {fmtDate(i.due)}</span>)}
           {late && <span className="over">Late</span>}
-          {kind === 'todo' && may && !i.done && <select value={i.recur || ''} onChange={e => onPut({ recur: e.target.value || null })} aria-label="Repeats">
-            <option value="">Once</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select>}
+          {kind === 'todo' && may && !i.done && <Select value={i.recur || ''} onChange={e => onPut({ recur: e.target.value || null })} aria-label="Repeats">
+            <option value="">Once</option><option value="weekly">Every week</option><option value="monthly">Every month</option></Select>}
         </div>
       </div>
       <span className="item-actions nowrap">
@@ -265,10 +265,10 @@ function AddItem({ ws, kind, team, act, term }: { ws: string; kind: ItemKind; te
   return (
     <form className="add-row" onSubmit={e => { e.preventDefault(); save(); }}>
       <input value={title} onChange={e => setTitle(e.target.value)} placeholder={`Add ${kind === 'issue' ? 'an' : 'a'} ${KIND_LABEL[kind]}`} aria-label={`New ${KIND_LABEL[kind]}`} />
-      <select value={owner} onChange={e => setOwner(e.target.value)} aria-label="Owner">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>
+      <Select value={owner} onChange={e => setOwner(e.target.value)} aria-label="Owner">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>
       {(kind === 'rock' || kind === 'todo') && <input type="date" value={due} onChange={e => setDue(e.target.value)} aria-label="Due" />}
-      {kind === 'todo' && <select value={recur} onChange={e => setRecur(e.target.value)} aria-label="Repeats"><option value="">Once</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select>}
-      {kind === 'issue' && <select value={prio} onChange={e => setPrio(e.target.value)} aria-label="Priority"><option value="">Priority</option><option>1</option><option>2</option><option>3</option></select>}
+      {kind === 'todo' && <Select value={recur} onChange={e => setRecur(e.target.value)} aria-label="Repeats"><option value="">Once</option><option value="weekly">Every week</option><option value="monthly">Every month</option></Select>}
+      {kind === 'issue' && <Select value={prio} onChange={e => setPrio(e.target.value)} aria-label="Priority"><option value="">Priority</option><option>1</option><option>2</option><option>3</option></Select>}
       <button className="btn primary" disabled={!title.trim()}>Add</button>
     </form>
   );
@@ -385,8 +385,8 @@ function Scorecard({ ws, d, team, act }: { ws: string; d: L10Data; team: WsTeam;
                   <td className="right nowrap">{m.goal == null ? '–' : `${m.dir === 'max' ? '≤' : '≥'} ${m.goal}${pct(m.source)}`}</td>
                   {weekly ? <td className={`right nowrap sc-avg${hit(m.dir, m.goal, avg) === false ? ' miss' : hit(m.dir, m.goal, avg) ? ' hit' : ''}`}>{avg == null ? '–' : `${avg}${pct(m.source)}`}</td>
                     : <td className="nowrap">{d.canManage
-                      ? <select className="rollup" value={m.rollup} aria-label={`How ${m.name} adds up`} onChange={e => act(() => api(`/hub/ws/${ws}/measures/${m.id}`, { method: 'PUT', json: { rollup: e.target.value } }))}>
-                          <option value="sum">Total</option><option value="avg">Average</option></select>
+                      ? <Select className="rollup" value={m.rollup} aria-label={`How ${m.name} adds up`} onChange={e => act(() => api(`/hub/ws/${ws}/measures/${m.id}`, { method: 'PUT', json: { rollup: e.target.value } }))}>
+                          <option value="sum">Total</option><option value="avg">Average</option></Select>
                       : <span className="small">{m.rollup === 'avg' ? 'Average' : 'Total'}</span>}</td>}
                   {cols.map(c => {
                     const x = cell(m, c); const h = hit(m.dir, x.goal, x.v);
@@ -412,12 +412,12 @@ function Scorecard({ ws, d, team, act }: { ws: string; d: L10Data; team: WsTeam;
         <form className="add-row" onSubmit={e => { e.preventDefault(); if (add.name.trim()) act(async () => {
           await api(`/hub/ws/${ws}/measures`, { method: 'POST', json: { ...add, source: add.source || null } }); setAdd({ ...add, name: '', goal: '', source: '' }); }); }}>
           <input value={add.name} onChange={e => setAdd({ ...add, name: e.target.value })} placeholder="Add a measurable, e.g. Calls made" aria-label="Measurable" />
-          <select value={add.ownerId} onChange={e => setAdd({ ...add, ownerId: e.target.value })} aria-label="Owner">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</select>
-          <select value={add.source} onChange={e => setAdd({ ...add, source: e.target.value })} aria-label="Where the number comes from">
+          <Select value={add.ownerId} onChange={e => setAdd({ ...add, ownerId: e.target.value })} aria-label="Owner">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>
+          <Select value={add.source} onChange={e => setAdd({ ...add, source: e.target.value })} aria-label="Where the number comes from">
             <option value="">Typed in each week</option>
             {Object.entries(d.sources).map(([k, label]) => <option key={k} value={k}>Auto: {label}</option>)}
-          </select>
-          <select value={add.dir} onChange={e => setAdd({ ...add, dir: e.target.value })} aria-label="Goal is"><option value="min">At least</option><option value="max">At most</option></select>
+          </Select>
+          <Select value={add.dir} onChange={e => setAdd({ ...add, dir: e.target.value })} aria-label="Goal is"><option value="min">At least</option><option value="max">At most</option></Select>
           <input type="number" value={add.goal} onChange={e => setAdd({ ...add, goal: e.target.value })} placeholder="Goal" aria-label="Goal" style={{ width: 90 }} />
           <button className="btn primary" disabled={!add.name.trim()}>Add</button>
         </form>
@@ -619,10 +619,10 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
         <span><Icon name="target" size={14} /> {presenter === me ? <strong>You are presenting.</strong> : <><strong>{nameOf(team, presenter) || 'Someone'}</strong> is presenting.</>}
           <span className="muted"> {presenter === me ? 'You move the agenda; everyone follows.' : 'Your screen follows.'}</span></span>
         <span className="spacer" />
-        {runner && <label className="small">Hand over to <select value="" aria-label="Hand the meeting over to" onChange={e => { if (e.target.value) runPut({ presenter: e.target.value }); }}>
+        {runner && <label className="small">Hand over to <Select value="" aria-label="Hand the meeting over to" onChange={e => { if (e.target.value) runPut({ presenter: e.target.value }); }}>
           <option value="">choose…</option>
           {team.people.filter(p => p.userId !== presenter).sort((x, y) => Number(live.attendees.includes(y.userId)) - Number(live.attendees.includes(x.userId)))
-            .map(p => <option key={p.userId} value={p.userId}>{p.name}{live.attendees.includes(p.userId) ? '' : ' (not marked here)'}</option>)}</select></label>}
+            .map(p => <option key={p.userId} value={p.userId}>{p.name}{live.attendees.includes(p.userId) ? '' : ' (not marked here)'}</option>)}</Select></label>}
         {runner && (paused
           ? <button className="btn primary small" onClick={() => runPut({ resume: true })}>Resume the meeting</button>
           : <button className="btn ghost small" onClick={() => runPut({ pause: true })} title="Stop the clock; pick it up later today or another day">Pause</button>)}
@@ -762,7 +762,7 @@ function ScheduleForm({ s, onSave, onCancel }: { s: L10Schedule; onSave: (s: L10
   const [f, setF] = useState(s);
   return (
     <form className="form-grid" onSubmit={e => { e.preventDefault(); onSave(f); }}>
-      <label>Day<select value={f.day} onChange={e => setF({ ...f, day: Number(e.target.value) })}>{DAYS.map((x, i) => <option key={x} value={i}>{x}</option>)}</select></label>
+      <label>Day<Select value={f.day} onChange={e => setF({ ...f, day: Number(e.target.value) })}>{DAYS.map((x, i) => <option key={x} value={i}>{x}</option>)}</Select></label>
       <label>Time<input type="time" value={f.time} onChange={e => setF({ ...f, time: e.target.value })} /></label>
       <label>Minutes<input type="number" min={30} max={180} value={f.minutes} onChange={e => setF({ ...f, minutes: Number(e.target.value) })} /></label>
       <label className="wide">Video link (Google Meet)

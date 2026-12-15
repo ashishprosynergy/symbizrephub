@@ -1,51 +1,110 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Children, Fragment, isValidElement, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
-/** A choice list in the hub's own type and colours (a plain <select> opens in the computer's system font).
-    The list floats over the page, so a scrolling table never cuts it off. */
-export function Picker({ value, options, onChange, placeholder, label }:
-  { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; placeholder: string; label: string }) {
-  const [at, setAt] = useState<{ top: number; left: number; up: boolean } | null>(null);
+type Opt = { value: string; label: string; group?: string };
+
+/** Read <option> and <optgroup> children the way a plain <select> would */
+function readOptions(children: ReactNode, group?: string, out: Opt[] = []): Opt[] {
+  Children.forEach(children, c => {
+    if (!isValidElement(c)) return;
+    const el = c as ReactElement<{ value?: unknown; label?: string; children?: ReactNode }>;
+    if (el.type === Fragment) readOptions(el.props.children, group, out);
+    else if (el.type === 'optgroup') readOptions(el.props.children, el.props.label, out);
+    else if (el.type === 'option') {
+      const text = Children.toArray(el.props.children).join('');
+      out.push({ value: el.props.value != null ? String(el.props.value) : text, label: text, group });
+    }
+  });
+  return out;
+}
+
+/** A drop-down in the hub's own type and colours. A plain <select> opens its list in the computer's
+    system font; this one matches the page. Same props as <select> (value, onChange, disabled, required,
+    className, aria-label, and <option>/<optgroup> children), so it swaps in one for one.
+    The list floats over the page, so a scrolling table, drawer or map never cuts it off. */
+export function Select({ value, onChange, children, disabled, required, className = '', title, ...rest }: {
+  value: string | number | null | undefined; onChange?: (e: { target: { value: string } }) => void; children: ReactNode;
+  disabled?: boolean; required?: boolean; className?: string; title?: string; 'aria-label'?: string;
+}) {
+  const options = readOptions(children);
+  const v = String(value ?? '');
+  const [at, setAt] = useState<{ top: number; left: number; width: number; up: boolean } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const typed = useRef({ text: '', at: 0 });
   useEffect(() => {
     if (!at) return;
-    const close = (e: Event) => { if (e.type === 'keydown' ? (e as KeyboardEvent).key === 'Escape' : !list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
-    const away = () => setAt(null);
-    document.addEventListener('mousedown', close); document.addEventListener('keydown', close);
+    const inside = (t: EventTarget | null) => !!t && (list.current?.contains(t as Node) || btn.current?.contains(t as Node));
+    const down = (e: MouseEvent) => { if (!inside(e.target)) setAt(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === 'Tab') { setAt(null); if (e.key === 'Escape') btn.current?.focus(); } };
+    const away = (e: Event) => { if (!inside(e.target)) setAt(null); };
+    document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
     window.addEventListener('scroll', away, true); window.addEventListener('resize', away);
-    list.current?.querySelector<HTMLButtonElement>('button.on, button')?.focus();
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', away); };
+    const on = list.current?.querySelector<HTMLButtonElement>('button.on') || list.current?.querySelector<HTMLButtonElement>('button');
+    on?.focus(); on?.scrollIntoView({ block: 'nearest' });
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', away); };
   }, [at]);
-  function toggle() {
-    if (at) return setAt(null);
+  function open() {
     const r = btn.current!.getBoundingClientRect();
-    const up = r.bottom + 260 > window.innerHeight && r.top > 260;
-    setAt({ top: up ? r.top - 6 : r.bottom + 6, left: Math.min(r.left, window.innerWidth - 230), up });
+    const up = r.bottom + 300 > window.innerHeight && r.top > 300;
+    const width = Math.max(r.width, 200);
+    setAt({ top: up ? r.top - 4 : r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), width, up });
   }
-  const shown = options.find(o => o.value === value)?.label;
-  const all = [{ value: '', label: placeholder }, ...options];
+  function pick(x: string) { setAt(null); btn.current?.focus(); if (x !== v) onChange?.({ target: { value: x } }); }
+  /** Typing letters jumps to the first choice that starts with them, as a plain drop-down does */
+  function jump(e: React.KeyboardEvent) {
+    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const now = Date.now();
+    typed.current = { text: (now - typed.current.at < 800 ? typed.current.text : '') + e.key.toLowerCase(), at: now };
+    const i = options.findIndex(o => o.label.toLowerCase().startsWith(typed.current.text));
+    if (i < 0) return true;
+    if (at) list.current?.querySelectorAll<HTMLButtonElement>('button')[i]?.focus();
+    else pick(options[i].value);
+    return true;
+  }
+  const shown = options.find(o => o.value === v) || options[0];
+  let lastGroup: string | undefined;
   return (
-    <>
-      <button ref={btn} type="button" className="picker" aria-label={label} aria-haspopup="listbox" aria-expanded={!!at} onClick={toggle}>
-        <span className={shown ? '' : 'muted'}>{shown || placeholder}</span><Icon name="chevron" size={14} />
+    <span className="select-wrap">
+      <button ref={btn} type="button" className={`picker ${className}`.trim()} disabled={disabled} title={title}
+        aria-label={rest['aria-label']} aria-haspopup="listbox" aria-expanded={!!at}
+        onClick={() => (at ? setAt(null) : open())}
+        onKeyDown={e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); } else if (jump(e)) e.preventDefault(); }}>
+        <span className={!shown || shown.value === '' ? 'muted' : ''}>{shown?.label ?? ''}</span><Icon name="chevron" size={14} />
       </button>
+      {required && <input className="select-required" tabIndex={-1} aria-hidden required value={v} onChange={() => {}}
+        onInvalid={() => btn.current?.focus()} />}
       {at && (
-        <div ref={list} className="menu picker-menu" role="listbox" aria-label={label}
-          style={{ position: 'fixed', top: at.top, left: at.left, transform: at.up ? 'translateY(-100%)' : undefined }}
+        <div ref={list} className="menu picker-menu" role="listbox" aria-label={rest['aria-label']}
+          style={{ position: 'fixed', top: at.top, left: at.left, minWidth: at.width, transform: at.up ? 'translateY(-100%)' : undefined }}
           onKeyDown={e => {
-            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            if (jump(e)) { e.preventDefault(); return; }
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
             e.preventDefault();
             const b = [...list.current!.querySelectorAll<HTMLButtonElement>('button')];
             const i = b.indexOf(document.activeElement as HTMLButtonElement);
-            b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length]?.focus();
+            const n = e.key === 'Home' ? 0 : e.key === 'End' ? b.length - 1 : Math.max(0, Math.min(b.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+            b[n]?.focus();
           }}>
-          {all.map(o => (
-            <button key={o.value || '-'} type="button" role="option" aria-selected={o.value === value} className={o.value === value ? 'on' : ''}
-              onClick={() => { setAt(null); if (o.value !== value) onChange(o.value); }}>{o.label}</button>
-          ))}
+          {options.map((o, i) => {
+            const head = o.group !== lastGroup && o.group ? <div className="menu-sep" key={'g' + i}>{o.group}</div> : null;
+            lastGroup = o.group;
+            return [head, <button key={i} type="button" role="option" aria-selected={o.value === v} className={o.value === v ? 'on' : ''}
+              onClick={() => pick(o.value)}>{o.label}</button>];
+          })}
         </div>
       )}
-    </>
+    </span>
+  );
+}
+
+/** The same drop-down from a list: a placeholder choice first, then the options */
+export function Picker({ value, options, onChange, placeholder, label }:
+  { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; placeholder: string; label: string }) {
+  return (
+    <Select value={value} onChange={e => onChange(e.target.value)} aria-label={label}>
+      <option value="">{placeholder}</option>
+      {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </Select>
   );
 }
 

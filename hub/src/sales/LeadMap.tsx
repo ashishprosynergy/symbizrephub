@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { Lead, Ring } from '../api';
-import { Card, ErrorBox, Icon, Loading } from '../ui';
+import { Card, ErrorBox, Icon, Loading, Select } from '../ui';
 import { areaFilter, useLeads, useRings, useTeam } from './data';
 import { AreaSelect, defaultArea, LeadPanel } from './Leads';
 
@@ -114,12 +114,12 @@ export function LeadMap() {
       </div>
       <div className="filters">
         <AreaSelect team={team} value={who} onChange={setArea} />
-        <select value={state} onChange={e => setState(e.target.value)} aria-label="State">
+        <Select value={state} onChange={e => setState(e.target.value)} aria-label="State">
           <option value="">Every state</option>{states.map(s => <option key={s}>{s}</option>)}
-        </select>
-        {show.leads && <select value={status} onChange={e => setStatus(e.target.value)} aria-label="Lead status">
+        </Select>
+        {show.leads && <Select value={status} onChange={e => setStatus(e.target.value)} aria-label="Lead status">
           <option value="">Every lead status</option>{statuses.map(s => <option key={s}>{s}</option>)}
-        </select>}
+        </Select>}
       </div>
       {(leadsQ.error || ringsQ.error) && <ErrorBox error={leadsQ.error || ringsQ.error} retry={reload} />}
       <div className="map-wrap">
