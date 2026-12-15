@@ -672,6 +672,18 @@ CREATE INDEX IF NOT EXISTS idx_hub_dm_to ON hub_dm (to_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_hub_dm_from ON hub_dm (from_id, id);
 ALTER TABLE hub_dm ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
 ALTER TABLE hub_dm ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ;
+-- What a private message said before each edit
+CREATE TABLE IF NOT EXISTS hub_dm_edits (
+  id          SERIAL PRIMARY KEY,
+  dm_id       INTEGER NOT NULL,
+  body        TEXT NOT NULL,
+  edited_by   TEXT,
+  edited_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hub_dm_edits ON hub_dm_edits (dm_id);
+-- A removed meeting is hidden, never deleted
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS removed_at TIMESTAMPTZ;
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS removed_by TEXT;
 -- Devices that get a phone notification for a new private message (Web Push)
 CREATE TABLE IF NOT EXISTS hub_push (
   id          SERIAL PRIMARY KEY,

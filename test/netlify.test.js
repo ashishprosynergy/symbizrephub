@@ -3698,6 +3698,10 @@ describe('Shared tools (L10, meetings, chat, bell, directory) and Leadership', (
     const list = J(await invoke('GET', `${MS}/meetings`, { token: office })).meetings;
     assert.ok(list.some(x => x.id === mt.id && x.link.startsWith('https://meet.google.com/')));
     assert.equal((await invoke('DELETE', `${MS}/meetings/${mt.id}`, { token: office })).statusCode, 200, 'a manager removes it');
+    assert.ok(!J(await invoke('GET', `${MS}/meetings`, { token: office })).meetings.some(x => x.id === mt.id), 'gone from the list');
+    assert.equal((await invoke('DELETE', `${MS}/meetings/${mt.id}`, { token: office })).statusCode, 404, 'already removed');
+    const kept = (await db.query('SELECT title, removed_at FROM hub_meetings WHERE id = $1', [mt.id]))[0];
+    assert.ok(kept && kept.title === 'Sample huddle' && kept.removed_at, 'hidden, but still in the database');
 
     const l10 = J(await invoke('POST', `${MS}/meetings`, { token: office, body: { kind: 'l10', title: 'L10 meeting', startsAt: new Date().toISOString(), invite: false } }));
     assert.equal(l10.minutes, 90);
@@ -4312,7 +4316,7 @@ describe('Private messages: edit, the bell, the unread email and phone notificat
     [a, b, c] = users.map(u => ({ id: u.id, token: auth.issue({ id: u.id, role: u.role, name: u.name }) }));
     await db.query('DELETE FROM hub_dm');
   });
-  after(async () => { await db.query('DELETE FROM hub_dm'); await db.query('DELETE FROM hub_push'); await db.query("DELETE FROM hub_notifications WHERE link LIKE '/messages/%'"); });
+  after(async () => { await db.query('DELETE FROM hub_dm'); await db.query('DELETE FROM hub_dm_edits'); await db.query('DELETE FROM hub_push'); await db.query("DELETE FROM hub_notifications WHERE link LIKE '/messages/%'"); });
 
   test('the writer can change a message; nobody else can', async () => {
     const m = J(await invoke('POST', `/hub/messages/with/${b.id}`, { token: a.token, body: { body: 'Sample first try' } }));
@@ -4325,6 +4329,8 @@ describe('Private messages: edit, the bell, the unread email and phone notificat
     const seen = J(await invoke('GET', `/hub/messages/with/${a.id}`, { token: b.token })).messages.find(x => x.id === m.id);
     assert.equal(seen.body, 'Sample fixed');
     assert.equal(seen.edited, true, 'the reader sees it was changed');
+    const before = await db.query('SELECT body, edited_by FROM hub_dm_edits WHERE dm_id = $1', [m.id]);
+    assert.deepEqual(before.map(x => [x.body, x.edited_by]), [['Sample first try', a.id]], 'the earlier words are kept');
     await invoke('DELETE', `/hub/messages/${m.id}`, { token: a.token });
     assert.equal((await invoke('PUT', `/hub/messages/${m.id}`, { token: a.token, body: { body: 'back' } })).statusCode, 400, 'a deleted message stays deleted');
   });

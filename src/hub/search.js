@@ -65,7 +65,7 @@ function mount(r, { wrap, requireWorkspaceParam, CATALOGUE }) {
       require('../db').q.allUsers(),
       query(`SELECT id, ws, kind, title, done_at FROM hub_items WHERE ${allSpaces ? '' : 'ws = $2 AND '}(title ILIKE $1 OR notes ILIKE $1)
         ORDER BY done_at IS NOT NULL, updated_at DESC LIMIT ${LIMIT}`, allSpaces ? [like] : [like, key]),
-      query(`SELECT id, title, starts_at FROM hub_meetings WHERE ws = $2 AND title ILIKE $1 AND starts_at > now() - interval '30 days'
+      query(`SELECT id, title, starts_at FROM hub_meetings WHERE ws = $2 AND removed_at IS NULL AND title ILIKE $1 AND starts_at > now() - interval '30 days'
         ORDER BY starts_at LIMIT ${LIMIT}`, [like, key]),
       key === 'sales' ? salesHits(q, hit) : { groups: [], partial: false },
     ]);

@@ -364,7 +364,7 @@ function mount(r, deps) {
       query(`SELECT * FROM hub_items WHERE org_id = $1 AND ws = $2 AND (done_at IS NULL OR done_at > now() - interval '30 days' OR kind = 'rock')
         ORDER BY kind, COALESCE(rank, 99), COALESCE(priority, 99), created_at`, [ORG, key]),
       query('SELECT * FROM hub_measures WHERE org_id = $1 AND ws = $2 AND active = TRUE ORDER BY sort, id', [ORG, key]),
-      query(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL
+      query(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND removed_at IS NULL
         ORDER BY started_at DESC LIMIT 12`, [ORG, key]),
     ]);
     const ids = measures.map(m => m.id);
@@ -391,7 +391,7 @@ function mount(r, deps) {
   r.get('/hub/ws/:key/l10/pulse', ...tool('viewer'), wrap(async (req, res) => { res.json(await pulseOf(req.params.key)); }));
   async function pulseOf(key) {
     const [live, it, vals, votes] = await Promise.all([
-      one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL
+      one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL AND removed_at IS NULL
         ORDER BY started_at DESC LIMIT 1`, [ORG, key]),
       one('SELECT COUNT(*)::int AS c, MAX(updated_at) AS t FROM hub_items WHERE org_id = $1 AND ws = $2', [ORG, key]),
       one(`SELECT COUNT(*)::int AS c, COALESCE(SUM(v.value), 0) AS s FROM hub_measure_values v JOIN hub_measures m ON m.id = v.measure_id
@@ -437,7 +437,7 @@ function mount(r, deps) {
   /** Start this week's L10. If someone already started it, you join that one instead of starting a second. */
   r.post('/hub/ws/:key/l10/start', ...tool('member'), wrap(async (req, res) => {
     const key = req.params.key;
-    const runningNow = () => one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL
+    const runningNow = () => one(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND kind = 'l10' AND started_at IS NOT NULL AND ended_at IS NULL AND removed_at IS NULL
       ORDER BY id LIMIT 1`, [ORG, key]);
     const join = async m => {
       await adopt('here', m, key);
@@ -470,7 +470,7 @@ function mount(r, deps) {
 
   /** "I'm here": anyone in the workspace marks themselves present */
   r.post('/hub/ws/:key/meetings/:id/here', ...tool('viewer'), wrap(async (req, res) => {
-    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, req.params.key]);
+    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3 AND removed_at IS NULL', [Number(req.params.id) || 0, ORG, req.params.key]);
     if (!m) return res.status(404).json({ error: 'Not found' });
     if (m.ended_at) return res.status(400).json({ error: 'That meeting has ended' });
     await adopt('here', m, req.params.key);
@@ -481,7 +481,7 @@ function mount(r, deps) {
 
   /** Shared meeting notes: anyone in the meeting writes in them */
   r.put('/hub/ws/:key/meetings/:id/notes', ...tool('member'), wrap(async (req, res) => {
-    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, req.params.key]);
+    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3 AND removed_at IS NULL', [Number(req.params.id) || 0, ORG, req.params.key]);
     if (!m) return res.status(404).json({ error: 'Not found' });
     if (m.ended_at) return res.status(400).json({ error: 'That meeting has ended' });
     const text = String((req.body && req.body.text) || '').replace(/\r/g, '').slice(0, 20000);
@@ -697,7 +697,7 @@ function mount(r, deps) {
   /* ── meetings (and the L10 meeting) ── */
   r.get('/hub/ws/:key/meetings', ...tool('viewer'), wrap(async (req, res) => {
     const from = isoDay(req.query.from) || addDays(-30), to = isoDay(req.query.to) || addDays(120);
-    const rows = await query(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND starts_at >= $3 AND starts_at < $4
+    const rows = await query(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND starts_at >= $3 AND starts_at < $4 AND removed_at IS NULL
       ORDER BY starts_at`, [ORG, req.params.key, from + 'T00:00:00Z', nextDay(to) + 'T05:00:00Z']);
     res.json({ meetings: await meetingsOut(rows), canEdit: atLeast(req, 'member') });
   }));
@@ -725,7 +725,7 @@ function mount(r, deps) {
 
   r.put('/hub/ws/:key/meetings/:id', ...tool('member'), wrap(async (req, res) => {
     const key = req.params.key, b = req.body || {};
-    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, key]);
+    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3 AND removed_at IS NULL', [Number(req.params.id) || 0, ORG, key]);
     if (!m) return res.status(404).json({ error: 'Not found' });
     const onlyRating = m.kind === 'l10' && Object.keys(b).length > 0 && Object.keys(b).every(k => k === 'rating');
     // The presenter runs the meeting: moves the agenda, pauses it, hands over to someone else
@@ -817,11 +817,11 @@ function mount(r, deps) {
   }));
 
   r.delete('/hub/ws/:key/meetings/:id', ...tool('member'), wrap(async (req, res) => {
-    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3', [Number(req.params.id) || 0, ORG, req.params.key]);
+    const m = await one('SELECT * FROM hub_meetings WHERE id = $1 AND org_id = $2 AND ws = $3 AND removed_at IS NULL', [Number(req.params.id) || 0, ORG, req.params.key]);
     if (!m) return res.status(404).json({ error: 'Not found' });
     if (!atLeast(req, 'manager') && m.created_by !== req.user.id) return res.status(403).json({ error: 'Only whoever set it up or a manager can remove it' });
-    await query('DELETE FROM hub_meetings WHERE id = $1', [m.id]);
-    await query("DELETE FROM hub_marks WHERE kind IN ('here', 'rate') AND ref_id = $1", [m.id]);
+    // Hidden, not deleted: the notes, attendance and ratings stay in the database
+    await query('UPDATE hub_meetings SET removed_at = now(), removed_by = $2 WHERE id = $1', [m.id, req.user.id]);
     await audit(req.user.id, 'hub.meeting.remove', { ws: req.params.key, id: m.id, title: m.title }, req.ip);
     res.json({ ok: true });
   }));
@@ -956,6 +956,8 @@ function mount(r, deps) {
     if (m.deleted) return res.status(400).json({ error: 'That message was removed' });
     const body = String(req.body?.body || '').trim().slice(0, 4000);
     if (!body) return res.status(400).json({ error: 'Write a message, or remove it instead' });
+    // The words it said before are kept, so an edit never loses anything
+    if (body !== m.body) await query('INSERT INTO hub_dm_edits (dm_id, body, edited_by) VALUES ($1, $2, $3)', [m.id, m.body, req.user.id]);
     const [row] = await query('UPDATE hub_dm SET body = $2, edited_at = now() WHERE id = $1 RETURNING *', [m.id, body]);
     res.json(dmOut(row));
   }));
