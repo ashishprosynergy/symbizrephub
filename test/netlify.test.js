@@ -4367,3 +4367,15 @@ describe('Private messages: edit, the bell, the unread email and phone notificat
     assert.equal((await invoke('GET', '/hub/push')).statusCode, 401);
   });
 });
+
+describe('member numbers stay with member names', () => {
+  test('the text-message digest names members in full, with their number', () => {
+    const { renderDigestSMS } = require('../src/reminders');
+    const sms = renderDigestSMS({ name: 'Sample Rep' }, [
+      { who: 'Sample Member #0101', ring: '5', nextDue: '2026-01-01' },
+      { who: 'Test Member #0202', ring: '6', nextDue: '2099-01-01' },
+      { who: null, ring: 'Sample Ring 7', nextDue: '2099-01-01' },
+    ]);
+    assert.match(sms, /Sample Member #0101, Test Member #0202, Sample Ring 7/);
+  });
+});

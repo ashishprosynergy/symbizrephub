@@ -95,7 +95,8 @@ function renderDigestHTML(user, items) {
 
 function renderDigestSMS(user, items) {
   const overdue = items.filter(i => daysUntil(i.nextDue) < 0).length;
-  const names = items.slice(0, 4).map(i => i.who.split(' ')[0]).join(', ');
+  // Whole name with the member number ("Devon Miller #1738"): first names alone can't tell two Millers apart
+  const names = items.slice(0, 4).map(i => i.who || i.ring || 'a ring').join(', ');
   return `Symbiz: ${items.length} call${items.length === 1 ? '' : 's'} due${overdue ? ` (${overdue} overdue)` : ''}: ${names}${items.length > 4 ? '…' : ''}. ${cfg.appUrl}`;
 }
 

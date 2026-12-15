@@ -12881,7 +12881,7 @@ function printMemberList(){
   const body = keys.map(k => {
     const g = ring(k), fc = g && g.facId ? facById(g.facId) : null;
     const rows = groups.get(k).sort((a, b) => a.name.localeCompare(b.name)).map(m => `<tr>
-      <td><strong>${esc(m.name)}</strong>${m.memberNo ? ` <span style="color:#5A6455">#${esc(String(m.memberNo))}</span>` : ''}
+      <td><strong>${esc(m.name)}</strong>${m.memberNo && !/#\s*\d/.test(m.name || '') ? ` <span style="color:#5A6455">#${esc(String(m.memberNo))}</span>` : ''}
         ${m.status !== 'active' ? `<br><span style="font-size:10.5px;color:#8a3b1e">${esc(m.status)}</span>` : ''}</td>
       <td>${esc(m.business && m.business !== '—' ? m.business : '')}</td>
       <td class="num">${phoneOf(m)}</td>
