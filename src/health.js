@@ -171,6 +171,33 @@ async function load(zoho, meetingModule, ringIds, since) {
 }
 
 /**
+ * Fill a blank average rating from the members' own ratings (Keturah, 16 Dec).
+ * Since July 2026 the average box on the meeting is left empty, though each
+ * member's rating is typed into the Attendance_N lines. Changes rows in place;
+ * a row so filled gets ratingFrom: 'members'.
+ */
+async function fillRatingsFromMembers(zoho, rows) {
+  const need = rows.filter(r => r.rating === null && r.meetingId);
+  if (!need.length) return rows;
+  const ids = [...new Set(need.map(r => String(r.meetingId).replace(/[^0-9A-Za-z]/g, '')))];
+  const batches = Array.from({ length: Math.ceil(ids.length / 50) }, (_, i) => ids.slice(i * 50, i * 50 + 50));
+  const lines = (await Promise.all(batches.map(b => zoho.coql(
+    `select Parent_Id, Meeting_Rating, Attended from Attendance_N where Parent_Id in (${b.map(i => `'${i}'`).join(',')}) limit 2000`)
+    .catch(() => [])))).flat();
+  const want = new Set(ids), by = new Map();
+  lines.forEach(l => {
+    const p = l.Parent_Id && String(l.Parent_Id.id), v = num(l.Meeting_Rating);
+    if (!p || !want.has(p) || v === null || l.Attended === 'No') return;
+    (by.get(p) || by.set(p, []).get(p)).push(v);
+  });
+  need.forEach(r => {
+    const v = by.get(String(r.meetingId));
+    if (v && v.length) { r.rating = Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10; r.ratingFrom = 'members'; }
+  });
+  return rows;
+}
+
+/**
  * Everything one meeting's health report holds, for the rep to read in full
  * (Keturah, 16 Dec): the meeting's own totals and answers, and each member's
  * line from the Attendance_N subform. The office's internal notes stay out.
@@ -186,7 +213,7 @@ function fullReport(m) {
     facilitator: !!a.Facilitator,
     goalsSet: num(a.Goal_Set), goalsMade: num(a.Goal_Achieved), rating: num(a.Meeting_Rating),
   })).sort((a, b) => (b.attended === true) - (a.attended === true) || String(a.name).localeCompare(String(b.name)));
-  const rated = members.map(x => x.rating).filter(x => x !== null);
+  const rated = members.filter(x => x.attended !== false).map(x => x.rating).filter(x => x !== null);
   const typed = num(m.Average_Meeting_Rating);
   const sum = k => members.some(x => x[k] !== null) ? members.reduce((t, x) => t + (x[k] || 0), 0) : null;
   return {
@@ -221,4 +248,4 @@ function fullReport(m) {
   };
 }
 
-module.exports = { load, combine, fullReport, countsFromScore, averageLooksWrong, dedupeScores, meetingHasNumbers, easternDate };
+module.exports = { load, combine, fullReport, fillRatingsFromMembers, countsFromScore, averageLooksWrong, dedupeScores, meetingHasNumbers, easternDate };

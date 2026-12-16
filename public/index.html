@@ -3032,7 +3032,7 @@ function ringHealthReportsHTML(r){
           <td style="${td};white-space:nowrap">${h.date ? fmt(h.date) : '–'}</td>
           <td style="${td}">${v(h.attended)}${h.absent ? ' / ' + v(h.absent) + ' absent' : ''}</td>
           <td style="${td}">${h.goalsSet === null && h.goalsMade === null ? '–' : v(h.goalsMade) + ' of ' + v(h.goalsSet)}</td>
-          <td style="${td}">${v(h.rating)}</td>
+          <td style="${td}" ${h.ratingFrom === 'members' ? 'title="Average of the members’ own ratings"' : ''}>${v(h.rating)}</td>
           <td style="${td};white-space:nowrap;text-align:right">${notes(h)}</td></tr>`).join('')}</tbody>
       </table></div>`;
   return `<h3 class="sub-h">Health reports${Array.isArray(list) && list.length ? ' · ' + list.length + ' in the last year' : ''}</h3><div class="card">${body}</div>`;

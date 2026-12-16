@@ -654,6 +654,29 @@ describe('netlify function handler', () => {
     } finally { store.Growth_Ring_Meetings_N = keep; }
   });
 
+  test('a blank average rating is worked out from the members\' ratings (Keturah, 16 Dec)', async () => {
+    const older = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+    const keep = { m: store.Growth_Ring_Meetings_N, a: store.Attendance_N };
+    store.Growth_Ring_Group_Scores = [];
+    store.Growth_Ring_Meetings_N = [
+      { id: 'AV1', Growth_Ring_Group: { id: '77', name: '77' }, Meeting_Datetime: older + 'T15:00:00+00:00', Meeting_Status: 'Completed',
+        Members_Attended: 3, Total_Goals_Set: '9', Total_Goals_Achieved: '8', Average_Meeting_Rating: null },
+    ];
+    store.Attendance_N = [
+      { id: 'AL1', Parent_Id: { id: 'AV1' }, Attended: 'Yes', Meeting_Rating: '5' },
+      { id: 'AL2', Parent_Id: { id: 'AV1' }, Attended: 'Yes', Meeting_Rating: '4' },
+      { id: 'AL3', Parent_Id: { id: 'AV1' }, Attended: 'Yes', Meeting_Rating: '4' },
+      { id: 'AL4', Parent_Id: { id: 'AV1' }, Attended: 'No', Meeting_Rating: '1' },
+      { id: 'AL5', Parent_Id: { id: 'OTHER' }, Attended: 'Yes', Meeting_Rating: '1' },
+    ];
+    try {
+      const rows = J(await invoke('GET', '/rings/77/health-reports', { token: officeToken }));
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].rating, 4.3, 'present members only, this meeting only');
+      assert.equal(rows[0].ratingFrom, 'members');
+    } finally { store.Growth_Ring_Meetings_N = keep.m; store.Attendance_N = keep.a; }
+  });
+
   test('health report maths: points back to counts, duplicates, broken averages, matching meetings', () => {
     const h = require('../src/health');
     assert.deepEqual(h.countsFromScore({ Member_Attended: 8, Members_Not_Attended: 0, Goals_Set: 32, Goals_Achieved: 520 }),

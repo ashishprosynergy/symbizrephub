@@ -1044,6 +1044,7 @@ r.get('/rings/:id/health-reports', auth.authRequired, wrap(async (req, res) => {
   // them, else worked back from the portal's points; the portal's points shown
   // apart as points. Duplicates folded, broken averages left out.
   const rows = await health.load(zoho, M.MEETING, [id], since);
+  await health.fillRatingsFromMembers(zoho, rows);
   res.json(rows.filter(h => h.ringId === id).map(({ ringId, ringName, ...h }) => h));
 }));
 
