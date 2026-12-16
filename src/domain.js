@@ -418,6 +418,14 @@ const queries = {
             from ${M.GROUP_MEMBER} where Growth_Ring_Groups in (${ids || "''"}) limit 200`;
   },
 
+  /**
+   * Groups the office has switched off. A disbanded group is now marked
+   * inactive rather than deleted (Keturah, 15 Dec), so its member links stay
+   * in Zoho and must not count as "in a group".
+   */
+  inactiveRings: () =>
+    `select id, Name, Active from ${M.RING} where Active = false limit 200`,
+
   /** Every membership link, used to work out who has no group at all. */
   allGroupMembers: () =>
     `select id, Growth_Ring_Groups, Members from ${M.GROUP_MEMBER}

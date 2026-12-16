@@ -1257,6 +1257,24 @@ function withMembership(m, by) {
 }
 
 /**
+ * Groups marked inactive in Zoho. Checked again here, not only in the query,
+ * so a group is skipped only when Zoho itself says Active is false.
+ */
+async function inactiveRingIds() {
+  const rows = await zoho.coql(queries.inactiveRings());
+  return new Set(rows.filter(r => r.Active === false).map(r => r.id));
+}
+/** Contact ids with at least one link to a group that is not switched off */
+function membersInLiveGroups(links, inactive) {
+  const ids = new Set();
+  links.forEach(l => {
+    const c = l.Members?.id, g = l.Growth_Ring_Groups?.id;
+    if (c && !(g && inactive.has(g))) ids.add(c);
+  });
+  return ids;
+}
+
+/**
  * Members with no Growth Ring at all — Keturah's request #1.
  * Worked out by diffing active members against the join table, because
  * Contacts cannot be filtered on the group lookup.
@@ -1266,12 +1284,12 @@ r.get('/members/no-ring', auth.authRequired, wrap(async (req, res) => {
   // slowest calls in the app and they do not depend on each other.
   // Every row of each (paged inside zoho.coql). A failure is reported, not
   // turned into a shorter list that looks right.
-  const [links, members] = await Promise.all([
+  const [links, members, off] = await Promise.all([
     zoho.coql(queries.allGroupMembers()), zoho.coql(queries.allActiveMembers().replace(' from ', ', Region_Rep from ')),
+    inactiveRingIds(),
   ]);
-  const linkPages = [links], memberPages = [members];
-  const inAGroup = new Set();
-  linkPages.flat().forEach(l => { if (l.Members?.id) inAGroup.add(l.Members.id); });
+  const memberPages = [members];
+  const inAGroup = membersInLiveGroups(links, off);
 
   // A rep should see the unaffiliated members in THEIR patch, not the whole
   // network. Their patch is the set of states their own rings cover.
@@ -3811,12 +3829,13 @@ const REPORTS = {
     name: 'Members without a Growth Ring',
     cols: ['Member', 'Member no', 'Business', 'State', 'Phone', 'Email', 'Member since'],
     build: async () => {
-      const inAGroup = new Set();
+      const links = [];
       for (let offset = 0; offset < 2000; offset += 200) {
         const batch = await zoho.coql(queries.allGroupMembers(offset));
-        batch.forEach(l => { if (l.Members?.id) inAGroup.add(l.Members.id); });
+        links.push(...batch);
         if (batch.length < 200) break;
       }
+      const inAGroup = membersInLiveGroups(links, await inactiveRingIds());
       const out = [];
       for (let offset = 0; offset < 2000; offset += 200) {
         const batch = await zoho.coql(queries.allActiveMembers(offset));

@@ -539,6 +539,21 @@ describe('netlify function handler', () => {
     } finally { store.Contacts = before.c; store.Group_Members = before.g; }
   });
 
+  test('a member whose only group was switched off counts as not in a group (Keturah, 15 Dec)', async () => {
+    const before = { c: store.Contacts, g: store.Group_Members, r: store.Growth_Ring_Groups };
+    store.Contacts = [{ id: 'OFF1', Full_Name: 'Sample Disbanded #9101', Active: true, Status: 'Active', Region_Rep: { id: 'CONTACT_REP_1' } },
+      { id: 'OFF2', Full_Name: 'Sample Still Grouped #9102', Active: true, Status: 'Active', Region_Rep: { id: 'CONTACT_REP_1' } }];
+    store.Growth_Ring_Groups = [{ id: 'GOFF', Name: 'Test Closed Group', Active: false }, { id: 'GON', Name: 'Test Open Group', Active: true }];
+    store.Group_Members = [{ id: 'L1', Members: { id: 'OFF1' }, Growth_Ring_Groups: { id: 'GOFF' } },
+      { id: 'L2', Members: { id: 'OFF2' }, Growth_Ring_Groups: { id: 'GOFF' } },
+      { id: 'L3', Members: { id: 'OFF2' }, Growth_Ring_Groups: { id: 'GON' } }];
+    try {
+      const res = await invoke('GET', '/members/no-ring', { token: officeToken });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.deepEqual(J(res).map(m => m.id), ['OFF1'], 'only the member left with no live group');
+    } finally { store.Contacts = before.c; store.Group_Members = before.g; store.Growth_Ring_Groups = before.r; }
+  });
+
   test('inactive members with no group can still be found by the office (Keturah, 2 Dec)', async () => {
     const before = { c: store.Contacts, g: store.Group_Members };
     store.Contacts = [{ id: 'IN1', Full_Name: 'Sample Former #0123', Member_Id: 123, Active: false, Status: 'Inactive', Group_s: '60' },
