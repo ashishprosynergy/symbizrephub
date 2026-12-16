@@ -3012,14 +3012,11 @@ function ringHealthReportsHTML(r){
   const v = x => (x === null || x === undefined) ? '–' : esc(String(x));
   const td = 'padding:5px 6px';
   // Counts are real counts: typed into the meeting record by the office, or
-  // worked back from the portal's points. The portal's own points stay apart.
-  const ptsTitle = p => p ? esc([['Goals', p.goals], ['Vision memorized', p.vision], ['Vision not memorized', p.visionNot],
-      ['Core value stories', p.stories], ['Symbuzz posts', p.symbuzz], ['Dev. resources done', p.dev], ['New members', p.newMembers]]
-    .filter(x => x[1] !== null && x[1] !== undefined).map(x => x[0] + ': ' + x[1] + ' pts').join('\n')) : '';
+  // worked back from the portal's points. The portal's scoring is not shown
+  // until it is set up properly in CRM (Keturah, 16 Dec).
   const notes = h => [
-    h.pending ? '<span class="tag soon" title="The report\'s numbers are on the meeting record in Zoho, but the Symbiz portal has not sent its score">Score pending</span>' : '',
+    h.meetingId ? `<button class="btn sm" onclick="openHealthReport('${esc(r.id)}','${esc(h.meetingId)}')">Full report</button>` : '',
     h.meetingDate && h.meetingDate !== h.date ? `<span class="row-sub">meeting ${fmtShort(h.meetingDate)}</span>` : '',
-    h.hiddenDuplicates ? `<span class="row-sub" title="Zoho has more than one score for this ring on this date; one is shown">+${h.hiddenDuplicates} duplicate hidden</span>` : '',
   ].filter(Boolean).join(' ');
   const body = !list ? `<div class="row-sub">Loading…</div>`
     : list.error ? `<div class="row-sub">${esc(list.error)}</div>`
@@ -3030,19 +3027,60 @@ function ringHealthReportsHTML(r){
           <th style="${td}" title="Members present / members absent">Present</th>
           <th style="${td}" title="Goals made out of goals set">Goals made</th>
           <th style="${td}" title="Average meeting rating, 1 to 5">Rating</th>
-          <th style="${td}" title="The Symbiz portal's score for the meeting. Hover a number to see how it is made up.">Score (points)</th>
-          <th style="${td}" title="Points per member, from the portal">Per member</th>
           <th style="${td}"></th></tr></thead>
         <tbody>${list.map(h => `<tr style="border-bottom:1px solid var(--line,#eee)">
           <td style="${td};white-space:nowrap">${h.date ? fmt(h.date) : '–'}</td>
           <td style="${td}">${v(h.attended)}${h.absent ? ' / ' + v(h.absent) + ' absent' : ''}</td>
           <td style="${td}">${h.goalsSet === null && h.goalsMade === null ? '–' : v(h.goalsMade) + ' of ' + v(h.goalsSet)}</td>
           <td style="${td}">${v(h.rating)}</td>
-          <td style="${td}" title="${ptsTitle(h.points)}"><strong>${h.points ? v(h.points.total) : '–'}</strong></td>
-          <td style="${td}" ${h.averageHidden ? 'title="The portal saved the ring\'s total here instead of the average, so it is not shown"' : ''}>${h.points ? v(h.points.average) : '–'}</td>
-          <td style="${td}">${notes(h)}</td></tr>`).join('')}</tbody>
+          <td style="${td};white-space:nowrap;text-align:right">${notes(h)}</td></tr>`).join('')}</tbody>
       </table></div>`;
   return `<h3 class="sub-h">Health reports${Array.isArray(list) && list.length ? ' · ' + list.length + ' in the last year' : ''}</h3><div class="card">${body}</div>`;
+}
+
+/* One health report in full: the meeting's totals and answers, then every
+   member's line (Keturah, 16 Dec — reps see the whole report, not a summary). */
+function openHealthReport(ringId, meetingId){
+  openModal(`<h3>Health report</h3><div class="row-sub">Loading…</div>
+    <div class="m-actions"><button class="btn" onclick="closeModal()">Close</button></div>`);
+  API.call('/rings/' + encodeURIComponent(ringId) + '/health-reports/' + encodeURIComponent(meetingId))
+    .then(rep => openModal(healthReportHTML(rep)))
+    .catch(e => openModal(`<h3>Health report</h3><div class="callout">${esc(e.message)}</div>
+      <div class="m-actions"><button class="btn" onclick="closeModal()">Close</button></div>`));
+}
+function healthReportHTML(rep){
+  const v = x => (x === null || x === undefined || x === '') ? '–' : esc(String(x));
+  const td = 'padding:5px 6px';
+  const facts = [
+    ['Facilitator', rep.facilitator], ['Host', rep.host], ['Location', rep.location],
+    ['Book / resource', rep.resource], ['Members in group', rep.groupSize],
+    ['Present', rep.attended !== null ? rep.attended : (rep.members.length ? rep.memberTotals.present : null)],
+    ['Goals made', rep.goalsSet === null && rep.goalsMade === null ? null : v(rep.goalsMade) + ' of ' + v(rep.goalsSet)],
+    ['Average rating', rep.rating === null ? null : rep.rating + (rep.ratingFrom === 'members' ? ' (from members’ ratings)' : '')],
+    ['Vision memorized', rep.visionMemorized], ['Book impact applications', rep.bookImpact],
+    ['Core value stories', rep.coreValueStories], ['Members added', rep.membersAdded], ['New groups started', rep.newGroups],
+  ].filter(x => x[1] !== null && x[1] !== undefined && x[1] !== '');
+  const texts = [['Report notes', rep.notes], ['Meeting notes', rep.meetingNotes], ['Group news', rep.news],
+    ['Prayer requests', rep.prayerRequests], ['Networking requests', rep.networking], ['Symbuzz report', rep.symbuzzReport]]
+    .filter(x => x[1]);
+  const att = a => a === true ? '<span class="tag ok">Present</span>' : a === false ? '<span class="tag overdue">Absent</span>' : '–';
+  const people = rep.members.length ? `<div style="overflow-x:auto"><table class="tbl" style="width:100%;font-size:12.5px;border-collapse:collapse">
+      <thead><tr style="text-align:left;border-bottom:1px solid var(--line,#ddd)">
+        <th style="${td}">Member</th><th style="${td}"></th><th style="${td}">Goals set</th><th style="${td}">Goals made</th><th style="${td}">Rating</th></tr></thead>
+      <tbody>${rep.members.map(m => `<tr style="border-bottom:1px solid var(--line,#eee)">
+        <td style="${td}">${v(m.name)}${m.facilitator ? ' <span class="row-sub">facilitator</span>' : ''}</td>
+        <td style="${td}">${att(m.attended)}</td>
+        <td style="${td}">${v(m.goalsSet)}</td><td style="${td}">${v(m.goalsMade)}</td><td style="${td}">${v(m.rating)}</td></tr>`).join('')}
+        <tr><td style="${td}"><strong>Total</strong></td><td style="${td}">${rep.memberTotals.present} present${rep.memberTotals.absent ? ', ' + rep.memberTotals.absent + ' absent' : ''}</td>
+        <td style="${td}"><strong>${v(rep.memberTotals.goalsSet)}</strong></td><td style="${td}"><strong>${v(rep.memberTotals.goalsMade)}</strong></td><td style="${td}"></td></tr>
+      </tbody></table></div>`
+    : `<div class="row-sub">The office hasn't entered this report member by member yet, so only the totals above are in Zoho.</div>`;
+  return `<h3>Health report · Group ${esc(rep.ringName || '')}</h3>
+    <p class="lead">${rep.date ? fmt(rep.date) : ''}${rep.status ? ' · ' + esc(rep.status) : ''}</p>
+    <div class="card">${facts.map(([k, x]) => `<div class="row tight"><div class="row-main"><div class="row-sub">${esc(k)}</div></div><div>${k === 'Goals made' ? x : v(x)}</div></div>`).join('')}</div>
+    <h3 class="sub-h">Members</h3><div class="card">${people}</div>
+    ${texts.map(([k, x]) => `<h3 class="sub-h">${esc(k)}</h3><div class="card"><div style="white-space:pre-wrap">${esc(x)}</div></div>`).join('')}
+    <div class="m-actions"><button class="btn" onclick="closeModal()">Close</button></div>`;
 }
 
 /* Notes for whoever looks after the ring — what one rep knows, passed to the

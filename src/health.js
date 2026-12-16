@@ -170,4 +170,55 @@ async function load(zoho, meetingModule, ringIds, since) {
   return combine(scores.flat(), meetings.flat()).filter(r => r.date >= since);
 }
 
-module.exports = { load, combine, countsFromScore, averageLooksWrong, dedupeScores, meetingHasNumbers, easternDate };
+/**
+ * Everything one meeting's health report holds, for the rep to read in full
+ * (Keturah, 16 Dec): the meeting's own totals and answers, and each member's
+ * line from the Attendance_N subform. The office's internal notes stay out.
+ * Where the office left the average rating blank, it is worked out from the
+ * members' own ratings.
+ */
+function fullReport(m) {
+  const name = x => (x && x.name) || null;
+  const text = v => (v === null || v === undefined || v === '') ? null : String(v);
+  const members = (Array.isArray(m.Attendance_N) ? m.Attendance_N : []).map(a => ({
+    name: name(a.Member), memberId: (a.Member && a.Member.id) || null,
+    attended: a.Attended === 'Yes' ? true : a.Attended === 'No' ? false : null,
+    facilitator: !!a.Facilitator,
+    goalsSet: num(a.Goal_Set), goalsMade: num(a.Goal_Achieved), rating: num(a.Meeting_Rating),
+  })).sort((a, b) => (b.attended === true) - (a.attended === true) || String(a.name).localeCompare(String(b.name)));
+  const rated = members.map(x => x.rating).filter(x => x !== null);
+  const typed = num(m.Average_Meeting_Rating);
+  const sum = k => members.some(x => x[k] !== null) ? members.reduce((t, x) => t + (x[k] || 0), 0) : null;
+  return {
+    meetingId: m.id,
+    ringId: (m.Growth_Ring_Group && String(m.Growth_Ring_Group.id)) || null,
+    ringName: name(m.Growth_Ring_Group),
+    date: m.Meeting_Datetime ? easternDate(m.Meeting_Datetime) : null,
+    status: text(m.Meeting_Status),
+    facilitator: name(m.Group_Facilitator1) || name(m.Group_Facilitator),
+    host: name(m.Host) || text(m.Other_Host),
+    location: [text(m.Other_City) || text(m.Host_City), text(m.Other_State) || text(m.Host_State_Province)].filter(Boolean).join(', ') || null,
+    resource: name(m.Development_Resource),
+    groupSize: num(m.Total_Group_Members),
+    attended: num(m.Members_Attended),
+    goalsSet: num(m.Total_Goals_Set), goalsMade: num(m.Total_Goals_Achieved),
+    rating: typed !== null ? typed : rated.length ? Math.round(rated.reduce((a, b) => a + b, 0) / rated.length * 10) / 10 : null,
+    ratingFrom: typed !== null ? 'meeting' : rated.length ? 'members' : null,
+    visionMemorized: num(m.Members_With_Symbiz_Vision_Memorized),
+    bookImpact: num(m.Book_Impact_Completed_App_Made),
+    coreValueStories: text(m.Symbiz_Core_Value_Stories),
+    membersAdded: text(m.Members_Added_To_Group),
+    newGroups: text(m.New_Groups_Started),
+    notes: text(m.Health_Report_Notes),
+    meetingNotes: text(m.Growth_Ring_Meeting_Notes),
+    news: text(m.Growth_Ring_News),
+    prayerRequests: text(m.Prayer_Requests_Post) || text(m.Symbuzz_Prayer_Requests),
+    networking: text(m.Networking_Requests_Post) || text(m.Symbuzz_Networking),
+    symbuzzReport: text(m.Symbuzz_Meeting_Report),
+    members,
+    memberTotals: { goalsSet: sum('goalsSet'), goalsMade: sum('goalsMade'),
+      present: members.filter(x => x.attended === true).length, absent: members.filter(x => x.attended === false).length },
+  };
+}
+
+module.exports = { load, combine, fullReport, countsFromScore, averageLooksWrong, dedupeScores, meetingHasNumbers, easternDate };

@@ -1047,6 +1047,18 @@ r.get('/rings/:id/health-reports', auth.authRequired, wrap(async (req, res) => {
   res.json(rows.filter(h => h.ringId === id).map(({ ringId, ringName, ...h }) => h));
 }));
 
+/** One meeting's health report in full, member by member (Keturah, 16 Dec). */
+r.get('/rings/:id/health-reports/:meetingId', auth.authRequired, wrap(async (req, res) => {
+  const id = String(req.params.id || '').replace(/[^0-9A-Za-z]/g, '');
+  const mid = String(req.params.meetingId || '').replace(/[^0-9A-Za-z]/g, '');
+  if (!id || !mid || !(await mayUseRing(req.user, id))) return res.status(403).json({ error: 'Not your ring' });
+  const z = await zoho.getRecord(M.MEETING, mid).catch(() => null);
+  // The meeting must belong to the ring asked about, or a rep could read any
+  // ring's report by pairing their own ring with someone else's meeting id.
+  if (!z || !z.Growth_Ring_Group || String(z.Growth_Ring_Group.id) !== id) return res.status(404).json({ error: 'No such report for this ring' });
+  res.json(health.fullReport(z));
+}));
+
 /**
  * Log a call. This is the most-used write in the whole system.
  * next_due is computed SERVER side — never trusted from the client, so the

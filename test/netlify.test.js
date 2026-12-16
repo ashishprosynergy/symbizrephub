@@ -624,6 +624,36 @@ describe('netlify function handler', () => {
     } finally { store.Growth_Ring_Group_Scores = []; store.Growth_Ring_Meetings_N = keep; }
   });
 
+  test('a rep can open one health report in full, member by member (Keturah, 16 Dec)', async () => {
+    const keep = store.Growth_Ring_Meetings_N;
+    store.Growth_Ring_Meetings_N = [
+      { id: 'FR1', Growth_Ring_Group: { id: '77', name: '77' }, Meeting_Datetime: '2026-12-04T16:30:00+05:30', Meeting_Status: 'Completed',
+        Members_Attended: 2, Total_Goals_Set: '8', Total_Goals_Achieved: '7', Average_Meeting_Rating: null,
+        Group_Facilitator1: { id: 'C1', name: 'Sample Facilitator #9001' }, Internal_Meeting_Notes: 'office only',
+        Attendance_N: [
+          { Member: { id: 'C1', name: 'Sample Facilitator #9001' }, Attended: 'Yes', Facilitator: true, Goal_Set: '4', Goal_Achieved: '4', Meeting_Rating: '4' },
+          { Member: { id: 'C2', name: 'Test Member #9002' }, Attended: 'Yes', Facilitator: false, Goal_Set: '4', Goal_Achieved: '3', Meeting_Rating: '5' },
+          { Member: { id: 'C3', name: 'Test Absent #9003' }, Attended: 'No', Facilitator: false, Goal_Set: null, Goal_Achieved: null, Meeting_Rating: null },
+        ] },
+      { id: 'FR2', Growth_Ring_Group: { id: 'OTHER', name: '99' }, Meeting_Datetime: '2026-12-04T16:30:00+05:30', Attendance_N: [] },
+    ];
+    try {
+      const res = await invoke('GET', '/rings/77/health-reports/FR1', { token: officeToken });
+      assert.equal(res.statusCode, 200, res.body);
+      const rep = J(res);
+      assert.equal(rep.date, '2026-12-04');
+      assert.equal(rep.facilitator, 'Sample Facilitator #9001');
+      assert.equal(rep.rating, 4.5, 'blank average worked out from the members');
+      assert.equal(rep.ratingFrom, 'members');
+      assert.deepEqual(rep.members.map(m => [m.name, m.attended]), [['Sample Facilitator #9001', true], ['Test Member #9002', true], ['Test Absent #9003', false]]);
+      assert.deepEqual(rep.memberTotals, { goalsSet: 8, goalsMade: 7, present: 2, absent: 1 });
+      assert.ok(!JSON.stringify(rep).includes('office only'), 'internal notes stay out');
+      assert.equal((await invoke('GET', '/rings/77/health-reports/FR2', { token: officeToken })).statusCode, 404, 'meeting must be this ring\'s');
+      assert.equal((await invoke('GET', '/rings/NOT_THEIRS_999/health-reports/FR2', { token: repToken })).statusCode, 403);
+      assert.equal((await invoke('GET', '/rings/77/health-reports/FR1', {})).statusCode, 401);
+    } finally { store.Growth_Ring_Meetings_N = keep; }
+  });
+
   test('health report maths: points back to counts, duplicates, broken averages, matching meetings', () => {
     const h = require('../src/health');
     assert.deepEqual(h.countsFromScore({ Member_Attended: 8, Members_Not_Attended: 0, Goals_Set: 32, Goals_Achieved: 520 }),
