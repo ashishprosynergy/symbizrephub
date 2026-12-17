@@ -159,14 +159,24 @@ export function App() {
   } else page = <NotFound />;
 
   // Member Support: Rep Hub's screens in one frame that stays loaded, with the
-  // hub's own pages (L10, Meetings, Chat) shown in its place when picked
+  // hub's own pages (L10, Meetings, Chat) shown in its place when picked.
+  // The frame sits outside the page's guard, which starts afresh on every
+  // address: inside it, each click in the menu reloaded all of Rep Hub, and a
+  // few quick clicks froze the browser (Mel, 17 Dec).
+  let frame: React.ReactNode = null;
   if (ws?.key === 'member-support' && ws.role) {
     const repView = repViewOf(tool, homeOf(repNav));
     const onRep = repView !== null || tool === '';
-    page = <>{<RepHubFrame key="rephub" view={repView} hidden={!onRep} />}{onRep ? null : page}</>;
+    frame = <RepHubFrame view={repView} hidden={!onRep} />;
+    if (onRep) page = null;
   }
 
-  return <Shell me={me} current={navWs} nav={nav} path={path} onSignOut={signOut}><PageGuard key={path + window.location.search}>{page}</PageGuard></Shell>;
+  return (
+    <Shell me={me} current={navWs} nav={nav} path={path} onSignOut={signOut}>
+      <PageGuard key="rephub">{frame}</PageGuard>
+      <PageGuard key={path + window.location.search}>{page}</PageGuard>
+    </Shell>
+  );
 }
 
 function NoAccess({ name, planned, people }: { name: string; planned?: boolean; people?: boolean }) {
