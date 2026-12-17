@@ -473,8 +473,8 @@ describe('netlify function handler', () => {
     assert.equal((phoned.Rep && (phoned.Rep.id || phoned.Rep)), 'CONTACT_REP_1');
   });
 
-  test('user activity: time, pages and actions, for directors only (Ashish & Jeremy, 17 Dec)', async () => {
-    const get = (token, qs) => handler({ httpMethod: 'GET', path: '/.netlify/functions/api/admin/usage', rawUrl: 'https://example.netlify.app/.netlify/functions/api/admin/usage',
+  test('user activity across Rep Hub and the hub, on Leadership for admins only (Ashish & Jeremy, 17 Dec)', async () => {
+    const get = (token, qs) => handler({ httpMethod: 'GET', path: '/.netlify/functions/api/hub/leadership/activity', rawUrl: 'https://example.netlify.app/.netlify/functions/api/hub/leadership/activity',
       headers: { authorization: `Bearer ${token}` }, queryStringParameters: qs, body: null, isBase64Encoded: false }, {});
     const adminToken = J(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).token;
     assert.ok(adminToken);
@@ -485,19 +485,23 @@ describe('netlify function handler', () => {
       { view: 'x'.repeat(100), label: 'Too long a name is cut', at: '1999-01-01T00:00:00Z' }] } });
     assert.equal(sent.statusCode, 204, sent.body);
     await invoke('POST', '/usage', { token: repToken, body: { active: true, views: [] } });
+    // The same minute in the hub (Member Support shows Rep Hub inside it): counted for the hub, not twice overall
+    await invoke('POST', '/usage', { token: repToken, body: { app: 'hub', active: true, views: [{ view: '/sales/leads', label: 'Sales · Leads', at: new Date().toISOString() }] } });
     assert.equal((await invoke('POST', '/usage', { body: { active: true } })).statusCode, 401, 'signed in only');
 
     const all = J(await get(adminToken, { days: '1' }));
     const rep = all.users.find(u => u.id === 'rep1');
     assert.ok(rep, JSON.stringify(all.users.map(u => u.id)));
     assert.equal(rep.minutes, 1, 'two signals in the same minute are one minute');
-    assert.equal(rep.pages, 3);
+    assert.equal(rep.repHubMinutes, 1); assert.equal(rep.hubMinutes, 1);
+    assert.equal(rep.pages, 4);
     assert.equal(rep.daysActive, 1);
     const one = J(await get(adminToken, { days: '7', user: 'rep1' }));
-    assert.ok(one.user.timeline.some(t => t.kind === 'page' && t.what === 'Ring 77'));
+    assert.ok(one.user.timeline.some(t => t.kind === 'page' && t.what === 'Ring 77' && t.app === 'rephub'));
+    assert.ok(one.user.timeline.some(t => t.kind === 'page' && t.what === 'Sales · Leads' && t.app === 'hub'));
     assert.ok(one.user.timeline.some(t => t.kind === 'signin'), 'sign-ins come from the audit log');
     assert.equal(one.user.perDay[0].minutes, 1);
-    // Reps and office staff without the permission can't see it
+    // Only Leadership admins (and the owner) see it
     assert.equal((await get(repToken, { days: '7' })).statusCode, 403);
     assert.equal((await get(officeToken, { days: '7' })).statusCode, 403);
   });

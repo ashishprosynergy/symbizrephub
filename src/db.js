@@ -727,21 +727,25 @@ CREATE INDEX IF NOT EXISTS idx_time_user ON time_entries (user_id, entry_date);
 CREATE INDEX IF NOT EXISTS idx_exp_user  ON expenses (user_id, entry_date);
 CREATE INDEX IF NOT EXISTS idx_queue_status ON sync_queue (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_user   ON audit (user_id, created_at);
-CREATE TABLE IF NOT EXISTS usage_days (
+DROP TABLE IF EXISTS usage_days;
+CREATE TABLE IF NOT EXISTS usage_time (
   user_id  TEXT NOT NULL,
   day      TEXT NOT NULL,
+  app      TEXT NOT NULL,
   minutes  INTEGER NOT NULL DEFAULT 0,
   first_at TIMESTAMPTZ,
   last_at  TIMESTAMPTZ,
-  PRIMARY KEY (user_id, day)
+  PRIMARY KEY (user_id, day, app)
 );
 CREATE TABLE IF NOT EXISTS usage_views (
   id      SERIAL PRIMARY KEY,
   user_id TEXT NOT NULL,
+  app     TEXT NOT NULL DEFAULT 'rephub',
   view    TEXT NOT NULL,
   label   TEXT,
   at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE usage_views ADD COLUMN IF NOT EXISTS app TEXT NOT NULL DEFAULT 'rephub';
 CREATE INDEX IF NOT EXISTS idx_usage_views_at ON usage_views (at);
 CREATE INDEX IF NOT EXISTS idx_usage_audit_at ON audit (created_at);
 `;

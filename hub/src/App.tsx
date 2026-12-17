@@ -21,8 +21,10 @@ import { Messages } from './tools/DirectMessages';
 import { RepHubFrame, RepScreen, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
 import { forgetWsTeams } from './tools/common';
 import { Access, LeadershipOverview, LeadershipSettings, PeopleTabs } from './leadership/Leadership';
+import { UserActivity } from './leadership/Activity';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
+import { useUsage } from './usage';
 
 /* Who I am and my workspaces, kept from the last visit (for this sign-in only),
    so the hub opens at once and is brought up to date behind. */
@@ -42,6 +44,7 @@ export function App() {
   const [error, setError] = useState('');
   const path = usePath();
   const repNav = useRepNav();
+  useUsage(path, me, signedIn);
 
   const loadMe = useCallback(() => {
     setError('');
@@ -108,6 +111,7 @@ export function App() {
     ...tools('leadership'),
     ...(navWs.role === 'admin' ? [
       { path: '/leadership/access', label: 'People & access', icon: 'people', group: 'Setup', also: ['/leadership/people'] },
+      { path: '/leadership/activity', label: 'User activity', icon: 'chart', group: 'Setup' },
     ] : []),
     ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/audit', '/leadership/health'] }] : []),
   ] : [];
@@ -128,6 +132,7 @@ export function App() {
   else if (ws.key === 'leadership') {
     page = path === '/leadership' ? <LeadershipOverview />
       : path === '/leadership/access' && ws.role === 'admin' ? <Access />
+      : path === '/leadership/activity' && ws.role === 'admin' ? <UserActivity />
         : (path === '/leadership/settings' || path === '/leadership/audit') && ws.role === 'admin' ? <LeadershipSettings tab="audit" />
           : (path === '/leadership/settings/health' || path === '/leadership/health') && ws.role === 'admin' ? <LeadershipSettings tab="health" /> : <NotFound />;
   } else if (ws.key === 'sales') {

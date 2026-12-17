@@ -2133,7 +2133,7 @@ function can(cap){
 /* Which switch each office screen sits behind (Overview is always there) */
 const VIEW_CAP = { ar:'members', events:'calendar', manager:'manager', approvals:'approvals', calendar:'calendar', members:'members', map:'members', summits:'summits', summitDetail:'summits', allrings:'rings',
   visits:'visits', unaffiliated:'unaffiliated', reports:'reports', coverage:'reports', insights:'reports', team:'team', repAccount:'team',
-  reminders:'reminders', timesheet:'accounting', checks:'system', usage:'usage' };
+  reminders:'reminders', timesheet:'accounting', checks:'system' };
 function canView(v){
   if(!isOffice()) return true;
   if(v === 'settings') return can('settings') || can('books');
@@ -2398,7 +2398,7 @@ const VIEW_ICONS = { today:'home', dash:'grid', rings:'ring', allrings:'ring', p
   calendar:'calendar', timesheet:'clock', resources:'folder', callsheet:'printer', manager:'briefcase',
   approvals:'check', ar:'receipt', events:'flag', visits:'pin', unaffiliated:'userplus', reports:'chart', coverage:'map', insights:'trend',
   onboarding:'trend', devel:'users', candidates:'userplus',
-  progress:'trend', team:'user', reminders:'bell', settings:'sliders', checks:'pulse', requests:'inbox', access:'shield', map:'pin', summits:'flag', usage:'pulse' };
+  progress:'trend', team:'user', reminders:'bell', settings:'sliders', checks:'pulse', requests:'inbox', access:'shield', map:'pin', summits:'flag' };
 function icon(name, size){
   const p = ICON_PATHS[VIEW_ICONS[name] || name] || ICON_PATHS.grid;
   const fill = name === 'more' ? 'currentColor' : 'none';
@@ -8689,7 +8689,7 @@ function navGroups(){
     ['', [['dash','Overview'],['manager','Rep manager'],['approvals','Approvals'],['calendar','Calendar'],['summits','Summits']]],
     ['Records', [['members','Members'],['ar','A/R over 60 days'],['map','Member map'],['allrings','Rings'],['visits','Visits'],['unaffiliated','Not in a Growth Ring'],['onboarding','Onboarding']]],
     ['Member Development', [...(teamCan('devel') ? [['devel','Hand-offs & coaches']] : []), ...(teamCan('candidates') ? [['candidates','Rep candidates']] : [])]],
-    ['Reporting', [['reports','Reports'],['coverage','Coverage'],['insights','Retention'],['usage','User activity'],['timesheet','Hours & expenses']]],
+    ['Reporting', [['reports','Reports'],['coverage','Coverage'],['insights','Retention'],['timesheet','Hours & expenses']]],
     ['Setup', [['team','Reps'],['reminders','Reminders'],['settings','Settings'],
       ...(isAdmin() ? [['checks','System check']] : []), ['access','Access & security']]],
   ];
@@ -10192,7 +10192,7 @@ function renderContentSafe(el){
 const VIEW_TITLE = { manager:'Rep manager', approvals:'Approvals', calendar:'Calendar', members:'Members', map:'Member map', summits:'Summits', summitDetail:'Summits', allrings:'Rings',
   visits:'Visits', unaffiliated:'Not in a Growth Ring', reports:'Reports', coverage:'Coverage', insights:'Retention', team:'Reps', repAccount:'Reps',
   reminders:'Reminders', ar:'A/R over 60 days', events:'Events & summits', timesheet:'Hours and expenses', checks:'System check', settings:'Settings', access:'Access & security',
-  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates', doc:'Forms', usage:'User activity' };
+  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates', doc:'Forms' };
 
 /* ═══ Documents inside Rep Hub ═══
    The job description, the manual and the forms open on a Rep Hub page,
@@ -10245,7 +10245,6 @@ function renderContentInner(el){
   if(v==='callsheet'){ el.innerHTML=vCallSheet(); return; }
   if(v==='calendar'){ el.innerHTML=vCalendar(); return; }
   if(v==='checks'){ el.innerHTML=can('system')?vChecks():noAccess('System check'); return; }
-  if(v==='usage'){ el.innerHTML=can('usage')?vUsage():noAccess('User activity'); return; }
   if(v==='eventDetail'){ el.innerHTML=vEventDetail(); return; }
   if(v==='unaffiliated'){ el.innerHTML=vUnaffiliated(); return; }
   if(v==='resources'){ el.innerHTML=vResources(); return; }
@@ -13564,6 +13563,7 @@ function runChecks() {
 }
 
 /* ══════════════ USER ACTIVITY (Ashish & Jeremy, 17 Dec) ══════════════
+   Shown to Leadership admins in Symbiz Hub (Leadership → User activity).
    Each screen opened is noted, and once a minute, while this tab is in view
    and the person has touched it in the last five minutes, the server is told
    they are active: that is the time in Rep Hub. Sent in small batches. */
@@ -13597,7 +13597,7 @@ function usageFlush(active, leaving){
   if(!views.length && !active) return;
   fetch(API.base + '/usage', { method: 'POST', keepalive: !!leaving,
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + API.token },
-    body: JSON.stringify({ views, active: !!active }) })
+    body: JSON.stringify({ app: 'rephub', views, active: !!active }) })
     .then(r => { if(!r.ok && r.status !== 401) usageQ = views.concat(usageQ).slice(-50); })
     .catch(() => { usageQ = views.concat(usageQ).slice(-50); });
 }
@@ -13606,82 +13606,6 @@ setInterval(() => {
   usageFlush(active, false);
 }, 60e3);
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') usageFlush(false, true); });
-
-var usageData = null, usageBusy = false, usageDays = 7, usageUser = null;
-function loadUsage(force){
-  if(usageBusy || (usageData && !force)) return;
-  usageBusy = true;
-  API.call('/admin/usage?days=' + usageDays + (usageUser ? '&user=' + encodeURIComponent(usageUser) : ''))
-    .then(d => { usageData = d; }).catch(e => { usageData = { error: e.message }; })
-    .finally(() => { usageBusy = false; if(ui.view === 'usage') renderContent(); });
-}
-function usageSet(days, user){ usageDays = days; usageUser = user; usageData = null; loadUsage(true); renderContent(); }
-const usageTime = m => { m = Number(m) || 0; const h = Math.floor(m / 60); return h ? `${h} h ${m % 60} min` : `${m} min`; };
-function usageAgo(iso){
-  if(!iso) return '—';
-  const mins = Math.round((Date.now() - new Date(iso)) / 60000);
-  if(mins < 2) return 'just now';
-  if(mins < 60) return mins + ' min ago';
-  if(mins < 1440) return Math.round(mins / 60) + ' h ago';
-  return new Date(iso).toLocaleDateString('en-US', { month:'short', day:'numeric' });
-}
-const usageClock = iso => iso ? new Date(iso).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit', timeZone:'America/New_York' }) : '';
-const usageRole = r => r === 'rep' ? 'Rep' : r === 'admin' ? 'Director' : r === 'staff' ? 'Office' : (r || '');
-function vUsage(){
-  if(!API.live) return `<div class="empty">This needs the live server.</div>`;
-  loadUsage();
-  const chips = [1, 7, 30, 90].map(d => `<button class="chip ${usageDays === d ? 'on' : ''}" onclick="usageSet(${d}, usageUser)">${d === 1 ? 'Today' : 'Last ' + d + ' days'}</button>`).join('');
-  const head = `<div class="section-head"><div><h2>User activity</h2>
-      <div class="sub">Time spent in Rep Hub, pages opened and what each person saved. Time counts only while Rep Hub is open on screen and being used; a tab left open counts nothing after five minutes. Page and time tracking started on 17 Dec 2026; saved actions go back further.</div>
-      <div class="chips" style="margin:8px 0 0">${chips}</div></div>
-    <button class="btn sm" onclick="loadUsage(true)" ${usageBusy ? 'disabled' : ''}>${usageBusy ? 'Loading…' : 'Refresh'}</button></div>`;
-  if(!usageData) return head + skeleton(6);
-  if(usageData.error) return head + `<div class="callout rust"><strong>Could not load activity</strong>${esc(usageData.error)}</div>`;
-  const d = usageData, td = 'padding:6px 8px', th = `${td};text-align:left;white-space:nowrap`;
-  if(usageUser){
-    const u = d.users.find(x => x.id === usageUser) || { name: 'This person' }, x = d.user || { perDay: [], timeline: [] };
-    const icon = k => k === 'page' ? '<span class="tag later">Page</span>' : k === 'signin' ? '<span class="tag info">Sign-in</span>' : '<span class="tag ok">Action</span>';
-    let lastDay = '';
-    const tl = x.timeline.map(t => {
-      const day = new Date(t.at).toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric', timeZone:'America/New_York' });
-      const sep = day !== lastDay ? `<div class="row-sub" style="margin:12px 0 4px;font-weight:600">${esc(day)}</div>` : '';
-      lastDay = day;
-      return sep + `<div class="row tight"><div class="row-main"><div>${icon(t.kind)} ${esc(t.what)}${t.info ? ` <span class="row-sub">${esc(t.info)}</span>` : ''}</div></div><div class="row-sub">${usageClock(t.at)}</div></div>`;
-    }).join('');
-    return head + `<button class="back" onclick="usageSet(usageDays, null)">← Everyone</button>
-      <h3 class="sub-h">${esc(u.name)} <span class="row-sub">${esc(usageRole(u.role))}${u.email ? ' · ' + esc(u.email) : ''}</span></h3>
-      <div class="stats"><div class="stat"><div class="n">${usageTime(u.minutes)}</div><div class="l">in Rep Hub</div></div>
-        <div class="stat"><div class="n">${u.daysActive || 0}</div><div class="l">days used</div></div>
-        <div class="stat"><div class="n">${u.pages || 0}</div><div class="l">pages opened</div></div>
-        <div class="stat"><div class="n">${u.actions || 0}</div><div class="l">things saved</div></div></div>
-      <h3 class="sub-h">By day</h3>
-      <div class="card" style="overflow-x:auto">${x.perDay.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px">
-        <thead><tr style="border-bottom:1px solid var(--line)"><th style="${th}">Day</th><th style="${th}">Time</th><th style="${th}">First seen</th><th style="${th}">Last seen</th><th style="${th}">Pages</th><th style="${th}">Saved</th></tr></thead>
-        <tbody>${x.perDay.map(p => `<tr style="border-bottom:1px solid var(--line)"><td style="${td}">${fmt(p.day)}</td><td style="${td}">${usageTime(p.minutes)}</td>
-          <td style="${td}">${usageClock(p.first) || '—'}</td><td style="${td}">${usageClock(p.last) || '—'}</td><td style="${td}">${p.pages}</td><td style="${td}">${p.actions}</td></tr>`).join('')}</tbody></table>`
-        : '<div class="row-sub">Nothing in these days.</div>'}</div>
-      <h3 class="sub-h">Everything, newest first</h3>
-      <div class="card">${tl || '<div class="row-sub">Nothing in these days.</div>'}</div>
-      <div class="row-sub" style="margin-top:6px">Times are US Eastern.</div>`;
-  }
-  const list = d.users;
-  const used = list.filter(u => u.minutes || u.pages || u.actions);
-  const total = used.reduce((s, u) => s + u.minutes, 0);
-  const rows = list.map(u => `<tr style="border-bottom:1px solid var(--line);cursor:pointer" onclick="usageSet(usageDays, '${esc(u.id)}')">
-      <td style="${td}"><a href="#" class="inline-link" onclick="event.preventDefault()">${esc(u.name || u.email)}</a><div class="row-sub">${esc(usageRole(u.role))}</div></td>
-      <td style="${td}">${u.minutes ? usageTime(u.minutes) : '—'}</td><td style="${td}">${u.daysActive || '—'}</td>
-      <td style="${td}">${u.pages || '—'}</td><td style="${td}">${u.actions || '—'}</td><td style="${td}">${u.signIns || '—'}</td>
-      <td style="${td}">${usageAgo(u.lastSeen || u.lastLogin)}</td>
-      <td style="${td}" class="row-sub">${u.topPages.map(p => esc(usageLabel(p.view)) + ' (' + p.n + ')').join(', ') || '—'}</td></tr>`).join('');
-  return head + `<div class="stats"><div class="stat"><div class="n">${used.length}</div><div class="l">people used Rep Hub</div></div>
-      <div class="stat"><div class="n">${list.length - used.length}</div><div class="l">didn't</div></div>
-      <div class="stat"><div class="n">${usageTime(total)}</div><div class="l">time in total</div></div></div>
-    <div class="card" style="overflow-x:auto;padding:4px 8px"><table style="width:100%;border-collapse:collapse;font-size:13px">
-      <thead><tr style="border-bottom:1px solid var(--line)"><th style="${th}">Person</th><th style="${th}">Time</th><th style="${th}">Days used</th><th style="${th}">Pages</th>
-        <th style="${th}">Saved</th><th style="${th}">Sign-ins</th><th style="${th}">Last seen</th><th style="${th}">Used most</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-    <div class="row-sub" style="margin-top:6px">Click a person to see their days and everything they opened and saved.</div>`;
-}
 
 function vChecks() {
   const groups = [...new Set(CHECKS.map(c => c.group))];

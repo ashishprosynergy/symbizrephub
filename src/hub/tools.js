@@ -1103,6 +1103,11 @@ function mount(r, deps) {
       roles: ROLES.map(k => ({ key: k, label: ROLE_LABEL[k] })), isOwner: await isOrgOwner(req.user) });
   }));
 
+  /** User activity across Rep Hub and the hub: time, pages, actions (Ashish & Jeremy, 17 Dec) */
+  r.get('/hub/leadership/activity', ...lead('admin'), wrap(async (req, res) => {
+    res.json(await require('../usage').report({ days: req.query.days, user: clean(req.query.user, 60) || null }));
+  }));
+
   /** The audit log: who changed what, and when */
   r.get('/hub/leadership/audit', ...lead('admin'), wrap(async (req, res) => {
     const before = Number(req.query.before) || 0;
