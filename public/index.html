@@ -9934,7 +9934,11 @@ async function loadFromServer(){
     settle(API.time(),              v => S.timeEntries = (v||[]).map(adapt.timeEntry)),
     settle(API.expenses(),          v => S.expenses    = (v||[]).map(adapt.expense)),
     settle(API.pending(),           v => S.pending     = v || []),
-    settle(API.me(),                v => { if(v && v.prefs) Object.assign(S.settings, v.prefs); }),
+    settle(API.me(),                v => { if(v && v.prefs) Object.assign(S.settings, v.prefs);
+      // What this person may see, fresh each load: a screen the owner switched on
+      // (or a new one, like User activity) shows after a refresh, not a new sign-in
+      const p = v && v.user && PEOPLE.find(x => x.loginId === v.user.id);
+      if(p && v.user.perms){ p.perms = v.user.perms; p.owner = !!v.user.owner; } }),
     settle(API.meetings(asRep),     v => S.meetings    = (v||[]).map(adapt.meeting)),
     // Forms page links, the same for everyone. One the office typed in before
     // they were kept on the server is handed over now rather than lost.
