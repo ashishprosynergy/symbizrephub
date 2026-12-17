@@ -53,6 +53,10 @@
 [functions."sales-weekly"]
   schedule = "30 12 * * 1"
 
+# Symbiz Hub, Leadership: last week across every department (once a Leadership admin switches it on)
+[functions."leadership-weekly"]
+  schedule = "15 12 * * 1"
+
 [functions."office-summary"]
   schedule = "0 11 1 * *"
 
