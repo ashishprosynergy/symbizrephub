@@ -198,6 +198,28 @@ async function fillRatingsFromMembers(zoho, rows) {
 }
 
 /**
+ * A ring meeting's full address (Keturah, 16 Dec: city and state alone aren't
+ * enough). The meeting's own "Other" place when it has one, else the host's
+ * address; nothing for a virtual meeting.
+ */
+function meetingAddress(z) {
+  if (/virtual/i.test(z.Meeting_Location || '')) return '';
+  const host = [z.Host_Street_Address, z.Host_City, [z.Host_State_Province, z.Host_Zip_Postal_Code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  if (z.Meeting_Location === 'Other' || (z.Meeting_Location !== 'Host Address' && (z.Other_City || z.Other_Street))) {
+    // The meeting's own address only. The host's town is used only when the
+    // place has no town, state or zip at all, so a place with a street and a
+    // zip never picks up the host's town in another state.
+    const street = z.Other_Street && /\d/.test(z.Other_Street) ? z.Other_Street : '';
+    const own = [z.Other_City, [z.Other_State, z.Other_Zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    if (own) return [street, own].filter(Boolean).join(', ');
+    const hostTown = [z.Host_City, [z.Host_State_Province, z.Host_Zip_Postal_Code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    if (street) return street;
+    return z.Other_Street && !/to be determined|tbd/i.test(z.Other_Street) ? hostTown : '';
+  }
+  return host;
+}
+
+/**
  * Everything one meeting's health report holds, for the rep to read in full
  * (Keturah, 16 Dec): the meeting's own totals and answers, and each member's
  * line from the Attendance_N subform. The office's internal notes stay out.
@@ -224,7 +246,10 @@ function fullReport(m) {
     status: text(m.Meeting_Status),
     facilitator: name(m.Group_Facilitator1) || name(m.Group_Facilitator),
     host: name(m.Host) || text(m.Other_Host),
-    location: [text(m.Other_City) || text(m.Host_City), text(m.Other_State) || text(m.Host_State_Province)].filter(Boolean).join(', ') || null,
+    location: /virtual/i.test(m.Meeting_Location || '') ? 'Online'
+      : meetingAddress(m) || [text(m.Other_City) || text(m.Host_City), text(m.Other_State) || text(m.Host_State_Province)].filter(Boolean).join(', ') || null,
+    // A named place (a workshop, a restaurant) rather than a street address
+    venue: m.Meeting_Location === 'Other' && m.Other_Street && !/\d/.test(m.Other_Street) && !/to be determined|tbd/i.test(m.Other_Street) ? m.Other_Street : null,
     resource: name(m.Development_Resource),
     groupSize: num(m.Total_Group_Members),
     attended: num(m.Members_Attended),
@@ -248,4 +273,4 @@ function fullReport(m) {
   };
 }
 
-module.exports = { load, combine, fullReport, fillRatingsFromMembers, countsFromScore, averageLooksWrong, dedupeScores, meetingHasNumbers, easternDate };
+module.exports = { meetingAddress, load, combine, fullReport, fillRatingsFromMembers, countsFromScore, averageLooksWrong, dedupeScores, meetingHasNumbers, easternDate };

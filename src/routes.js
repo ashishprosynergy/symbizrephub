@@ -1173,11 +1173,57 @@ r.post('/activities', auth.authRequired, writesAllowed, wrap(async (req, res) =>
   const id = out[0]?.details?.id;
 
   if (ref && id) keptPut(ref, { id, nextDue });
-  await audit(req.user.id, 'activity.logged', { id, type: b.type, ringId: b.ringId, repZohoId }, req.ip);
+  // A call from the A/R page also goes in Zoho's Calls, on the member (Jeremy, 16 Dec)
+  let callId = null;
+  if (b.ar && b.memberId && id && !isExit) {
+    callId = await arCallToZoho({ contactId: b.memberId, outcome: b.outcome, date: b.date, notes: b.notes,
+      by: req.user.name, repZohoId, activityId: id }).catch(e => { console.error('[ar] call not filed in Calls:', e.message); return null; });
+  }
+  await audit(req.user.id, 'activity.logged', { id, type: b.type, ringId: b.ringId, repZohoId, ar: !!b.ar || undefined, callId: callId || undefined }, req.ip);
   // The paper form is filed only when there are answers to put on it
   if (hasAnswers) await fileExitInterview(req, b, ringRec, id).catch(e => console.error('[exit] could not queue the form:', e.message));
   res.status(201).json({ id, nextDue });
 }));
+
+/* ── A/R calls in Zoho's Calls module (Jeremy, 16 Dec) ──
+ * A call logged from the A/R page went only to Rep_Visit_Trackings, which a
+ * Contact's Calls list doesn't show, so a "Left voicemail" with no note left
+ * no trace on the member in CRM. It is now also a Call on the member, the way
+ * the Sales Hub files its calls. Zoho's Call Result list has no "voicemail",
+ * so the exact result is in the subject and the description too. */
+const AR_CALL_RESULT = { 'No answer': 'No response/Busy', 'Left voicemail': 'No response/Busy', 'Rescheduled': 'Requested call back' };
+async function arCallToZoho({ contactId, outcome, date, notes, by, repZohoId, activityId }) {
+  const cid = String(contactId || '').replace(/[^0-9]/g, '');
+  if (!cid) return null;
+  const c = await zoho.getRecord(M.CONTACT, cid).catch(() => null);
+  const who = (c && (c.Full_Name || [c.First_Name, c.Last_Name].filter(Boolean).join(' '))) || 'member';
+  let repName = '';
+  if (repZohoId && String(repZohoId) !== cid) {
+    const rep = await zoho.getRecord(M.CONTACT, String(repZohoId).replace(/[^0-9]/g, '')).catch(() => null);
+    repName = (rep && (rep.Full_Name || [rep.First_Name, rep.Last_Name].filter(Boolean).join(' '))) || '';
+  }
+  const result = outcome || 'Connected';
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : today();
+  // Noon US Eastern on the day it was logged: the form keeps the day, not the time
+  const start = `${day}T12:00:00-05:00`;
+  const owner = await recordOwner().catch(() => ({}));
+  const [made] = await zoho.insertRecords('Calls', [{
+    ...owner,
+    Subject: `A/R call with ${who} · ${result}`,
+    Call_Type: 'Outbound',
+    Call_Purpose: 'Administrative',
+    Call_Start_Time: start,
+    Call_Duration: '00:00',
+    ...(AR_CALL_RESULT[result] ? { Call_Result: AR_CALL_RESULT[result] } : {}),
+    Who_Id: { id: cid },
+    Description: [`A/R call: ${result}`, String(notes || '').trim(), `Logged in Rep Hub by ${by || 'Rep Hub'}${repName && repName !== by ? ` (rep: ${repName})` : ''} on ${day}.`]
+      .filter(Boolean).join('\n\n'),
+  }]);
+  const callId = made && made.details && made.details.id;
+  if (!callId) throw new Error((made && made.message) || 'Zoho did not save the call');
+  if (activityId) keptPut('arcall:' + activityId, { callId });
+  return callId;
+}
 
 /** The addresses saved in a Settings list (registrationApprovers, exitInterviewNotify) */
 async function emailList(key) {
@@ -1792,7 +1838,7 @@ r.get('/meetings', auth.authRequired, wrap(async (req, res) => {
     chunk(ringIds, 20).map(b => zoho.coql(
       `select id, Name, Growth_Ring_Group, Meeting_Datetime, Meeting_Status, Meeting_Location, Other_City, Other_State,
               Other_Street, Other_Zip, Host, Other_Host, Host_Street_Address, Host_City, Host_State_Province, Host_Zip_Postal_Code,
-              Virtual_Meeting_Link, Growth_Ring_Meeting_Link, Internal_Meeting_Notes, Regional_Rep
+              Virtual_Meeting_Link, Growth_Ring_Meeting_Link, Internal_Meeting_Notes, Health_Report_Notes, Regional_Rep
        from ${M.MEETING}
        where Growth_Ring_Group in (${b.map(i => `'${String(i).replace(/'/g,'')}'`).join(',')}) and Meeting_Datetime >= '${since}'
        order by Meeting_Datetime desc limit 200`
@@ -1826,26 +1872,12 @@ r.get('/meetings', auth.authRequired, wrap(async (req, res) => {
       locationType: z.Meeting_Location || '',
       // A named place (a workshop, a restaurant); a street address is shown as the address instead
       venue: z.Meeting_Location === 'Other' && z.Other_Street && !/\d/.test(z.Other_Street) && !/to be determined|tbd/i.test(z.Other_Street) ? z.Other_Street : '',
-      address: (() => {
-        if (/virtual/i.test(z.Meeting_Location || '')) return '';
-        const host = [z.Host_Street_Address, z.Host_City, [z.Host_State_Province, z.Host_Zip_Postal_Code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-        if (z.Meeting_Location === 'Other' || (z.Meeting_Location !== 'Host Address' && (z.Other_City || z.Other_Street))) {
-          // The meeting's own address only. The host's town is used only when the
-          // place has no town, state or zip at all. A meeting place with only a street and
-          // a zip, whose host lives in another state, came out as the host's town with
-          // the meeting's zip: the wrong town in the wrong state.
-          const street = z.Other_Street && /\d/.test(z.Other_Street) ? z.Other_Street : '';
-          const own = [z.Other_City, [z.Other_State, z.Other_Zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-          if (own) return [street, own].filter(Boolean).join(', ');
-          const hostTown = [z.Host_City, [z.Host_State_Province, z.Host_Zip_Postal_Code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-          // A street on its own, or a named place in the host's town; "To be determined" gives nothing
-          if (street) return street;
-          return z.Other_Street && !/to be determined|tbd/i.test(z.Other_Street) ? hostTown : '';
-        }
-        return host;
-      })(),
+      address: health.meetingAddress(z),
       link: z.Virtual_Meeting_Link || z.Growth_Ring_Meeting_Link || '',
       notes: z.Internal_Meeting_Notes || '',
+      // The members' own notes from the health report form, which the portal
+      // saves on the meeting (Keturah, 16 Dec)
+      reportNotes: z.Health_Report_Notes || '',
       repZohoId: z.Regional_Rep?.id || null,
     };
   }));
@@ -4608,6 +4640,52 @@ r.post('/admin/books-disconnect', auth.authRequired, auth.requireAdmin, access.r
  */
 const manager = require('./manager');
 const mgrGuard = [auth.authRequired, auth.requireOffice, access.requirePerm('manager')];
+
+/* The A/R calls logged before they went to Calls (Jeremy, 16 Dec): every
+ * member or facilitator call on someone now on the 60+ list, made since their
+ * oldest unpaid invoice turned 60 days, that has no Call on the member for
+ * that day. GET lists them; POST files them. Office managers only. */
+async function arCallBackfillList() {
+  const list = (await arOver(60)).filter(a => a.contactId && a.invoices.length);
+  if (!list.length) return [];
+  const since = new Map(list.map(a => [String(a.contactId), addDays(a.invoices[0].date, 60)]));
+  const ids = [...since.keys()];
+  const acts = (await Promise.all(chunk(ids, 50).map(b => zoho.coqlPaged(
+    `select id, Visit_Date, Visit_Type, Visit_Notes, Outcome, Member, Rep from ${M.ACTIVITY}
+     where Member in (${b.map(i => `'${i}'`).join(',')}) and Visit_Type in ('Member Call','Facilitator Call') limit 200`
+  ).catch(() => [])))).flat()
+    .filter(x => x.Member && since.has(String(x.Member.id)) && x.Visit_Date && x.Visit_Date >= since.get(String(x.Member.id)));
+  if (!acts.length) return [];
+  const calls = (await Promise.all(chunk(ids, 50).map(b => zoho.coqlPaged(
+    `select id, Who_Id, Call_Start_Time from Calls where Who_Id in (${b.map(i => `'${i}'`).join(',')}) limit 200`
+  ).catch(() => [])))).flat();
+  const have = new Set(calls.filter(c => c.Who_Id).map(c => `${c.Who_Id.id}|${String(c.Call_Start_Time || '').slice(0, 10)}`));
+  const out = [];
+  for (const x of acts) {
+    if (have.has(`${x.Member.id}|${x.Visit_Date}`)) continue;
+    if (await keptGet('arcall:' + x.id, 365 * 864e5)) continue;
+    out.push({ activityId: x.id, contactId: String(x.Member.id), member: x.Member.name, date: x.Visit_Date,
+      outcome: x.Outcome || 'Connected', notes: x.Visit_Notes || '', repZohoId: x.Rep ? x.Rep.id : null, rep: x.Rep ? x.Rep.name : '' });
+  }
+  return out.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+r.get('/admin/ar-calls/backfill', ...mgrGuard, wrap(async (req, res) => {
+  res.json({ calls: await arCallBackfillList() });
+}));
+r.post('/admin/ar-calls/backfill', ...mgrGuard, writesAllowed, wrap(async (req, res) => {
+  const list = await arCallBackfillList();
+  const done = [], failed = [];
+  for (const x of list) {
+    try {
+      const callId = await arCallToZoho({ contactId: x.contactId, outcome: x.outcome, date: x.date,
+        notes: String(x.notes || '').replace(/\s*\(away from the app \d+s\)\s*$/, ''),
+        by: x.rep ? `${x.rep} (brought over from Rep Hub's call log)` : "Rep Hub's call log", repZohoId: null, activityId: x.activityId });
+      done.push({ ...x, callId });
+    } catch (e) { failed.push({ ...x, why: e.message }); }
+  }
+  await audit(req.user.id, 'ar.calls.backfill', { done: done.length, failed: failed.length }, req.ip);
+  res.json({ done, failed });
+}));
 // The team picture is ~10 Zoho reads: kept 5 minutes, shared by every copy of the server
 async function snapshot(fresh) {
   if (!fresh) { const kept = await keptGet('team', 5 * 60 * 1000); if (kept) return kept; }

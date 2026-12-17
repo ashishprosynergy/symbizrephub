@@ -1793,7 +1793,7 @@ function callButtons(m){
 }
 
 function noteCallStarted(memberId, name, number){
-  callAttempt = { memberId, name, number, at: Date.now(), ring: ui.ringId || null };
+  callAttempt = { memberId, name, number, at: Date.now(), ring: ui.ringId || null, ar: ui.view === 'ar' };
 }
 
 /** Fired when the rep returns to the app after the dialler took over. */
@@ -1814,7 +1814,7 @@ function onReturnFromCall(){
       You were away from the app for <strong>${spent}</strong>.
       That's a guess at the call length, not a measurement — the phone doesn't
       tell the app anything, so please confirm what actually happened.</div>
-    <form onsubmit="submitCallOutcome(event,'${esc(a.memberId)}',${away})">
+    <form onsubmit="submitCallOutcome(event,'${esc(a.memberId)}',${away},${a.ar ? 'true' : 'false'})">
       <div class="field"><label>What happened?</label>
         <select name="outcome">
           ${['Connected','No answer','Left voicemail','Rescheduled'].map(o =>
@@ -1828,7 +1828,7 @@ function onReturnFromCall(){
         <button type="submit" class="btn primary">Log the call</button></div></form>`);
 }
 
-async function submitCallOutcome(ev, memberId, awaySeconds){
+async function submitCallOutcome(ev, memberId, awaySeconds, fromAR){
   ev.preventDefault();
   const f = ev.target.elements, err = document.getElementById('callErr');
   const outcome = f.namedItem('outcome').value;
@@ -1843,6 +1843,7 @@ async function submitCallOutcome(ev, memberId, awaySeconds){
       outcome,
       // Recorded as what it is: time away from the app, not a verified duration.
       notes: [notes, `(away from the app ${awaySeconds}s)`].filter(Boolean).join(' '),
+      ar: fromAR || undefined,
     };
     const how = API.live
       ? await sendActivity(body, { ...body, repId: ui.me, who: m ? m.name : '', nextDue: null }, `the call with ${m ? m.name : 'a member'}`)
@@ -3052,7 +3053,7 @@ function healthReportHTML(rep){
   const v = x => (x === null || x === undefined || x === '') ? '–' : esc(String(x));
   const td = 'padding:5px 6px';
   const facts = [
-    ['Facilitator', rep.facilitator], ['Host', rep.host], ['Location', rep.location],
+    ['Facilitator', rep.facilitator], ['Host', rep.host], ['Place', rep.venue], ['Address', rep.location],
     ['Book / resource', rep.resource], ['Members in group', rep.groupSize],
     ['Present', rep.attended !== null ? rep.attended : (rep.members.length ? rep.memberTotals.present : null)],
     ['Goals made', rep.goalsSet === null && rep.goalsMade === null ? null : v(rep.goalsMade) + ' of ' + v(rep.goalsSet)],
@@ -3077,7 +3078,7 @@ function healthReportHTML(rep){
     : `<div class="row-sub">The office hasn't entered this report member by member yet, so only the totals above are in Zoho.</div>`;
   return `<h3>Health report · Group ${esc(rep.ringName || '')}</h3>
     <p class="lead">${rep.date ? fmt(rep.date) : ''}${rep.status ? ' · ' + esc(rep.status) : ''}</p>
-    <div class="card">${facts.map(([k, x]) => `<div class="row tight"><div class="row-main"><div class="row-sub">${esc(k)}</div></div><div>${k === 'Goals made' ? x : v(x)}</div></div>`).join('')}</div>
+    <div class="card">${facts.map(([k, x]) => `<div class="row tight"><div class="row-main"><div class="row-sub">${esc(k)}</div></div><div>${k === 'Goals made' ? x : k === 'Address' && x !== 'Online' ? mapLink(x) : v(x)}</div></div>`).join('')}</div>
     <h3 class="sub-h">Members</h3><div class="card">${people}</div>
     ${texts.map(([k, x]) => `<h3 class="sub-h">${esc(k)}</h3><div class="card"><div style="white-space:pre-wrap">${esc(x)}</div></div>`).join('')}
     <div class="m-actions"><button class="btn" onclick="closeModal()">Close</button></div>`;
@@ -5986,8 +5987,8 @@ function vAR(){
         ${contact}${fu}</div>
       <div class="row-actions">
         ${a.contactId ? `<button class="btn sm" onclick="openNote('${a.contactId}')">Add note</button>` : ''}
-        ${phone ? `<a class="btn sm" href="${telHref(phone)}">Call</a>` : ''}
-        ${m ? `<button class="btn sm primary" onclick='openLog(${JSON.stringify({ ringId: m.ringId, who: m.name, type: "Member Call", memberId: m.id })})'>Log a call</button>
+        ${phone ? `<a class="btn sm" href="${telHref(phone)}"${m ? ` onclick="noteCallStarted('${esc(m.id)}','${esc(m.name)}','${esc(phone)}')"` : ''}>Call</a>` : ''}
+        ${m ? `<button class="btn sm primary" onclick='openLog(${JSON.stringify({ ringId: m.ringId, who: m.name, type: "Member Call", memberId: m.id, ar: true })})'>Log a call</button>
           <button class="btn sm" onclick="openMember('${m.id}')">Open</button>` : ''}</div></div>`; };
   const total = list.reduce((s, a) => s + a.balance, 0);
   const toCall = list.filter(a => { const lc = a.contactId ? lastContact(a.contactId) : null;
@@ -8129,9 +8130,12 @@ function closeModal(){ document.getElementById('overlay').classList.remove('open
 function fv(f,n){ const el=f.elements.namedItem(n); return el?el.value:''; }
 
 let logOutcome='Connected', logType='Member Call';
+var logFromAR = false;
 function openLog(o){
   o=o||{};
   logFromAppt = o.apptId || null;
+  // From the A/R page: the call is also filed in Zoho's Calls on the member (Jeremy, 16 Dec)
+  logFromAR = !!o.ar;
   // An exit interview has its own form (every answer, the office told, the
   // membership ended). Logged here it was saved empty (Mel, 19 Nov).
   if(/exit/i.test(o.type||'') && o.memberId && member(o.memberId)) return openExit(o.memberId);
@@ -8266,7 +8270,7 @@ async function submitLog(e,memberId,facId){
       // Zoho keeps the person as a link to their record; anyone else is named in the notes
       notes: contact ? notes : [`With ${who}`, notes].filter(Boolean).join('. '),
       repZohoId: !byMe && picked ? owner : undefined,
-      madeBy: byMe ? 'me' : undefined };
+      madeBy: byMe ? 'me' : undefined, ar: logFromAR || undefined };
     // Shown at once, before the refresh brings back Zoho's copy
     const selfRep = byMe ? (myRepSelf() || {}).id : null;
     const localRep = byMe ? (selfRep || g.repId) : picked ? owner : ui.me;
@@ -9789,7 +9793,7 @@ const adapt = {
       // Always lists of member ids (empty when Zoho has no attendance), so
       // every screen can count and look people up the same way
       attended: Array.isArray(m.attended) ? m.attended : [], absent: Array.isArray(m.absent) ? m.absent : [],
-      notes: m.notes || '',
+      notes: m.notes || '', reportNotes: m.reportNotes || '',
     };
   },
 
@@ -10675,6 +10679,8 @@ function calendarItems(repId, range) {
       // A town opens in Maps; "at the host's home" is just words
       where: mt.address || (/host|^other$|^virtual/i.test(mt.place || '') ? '' : mt.place),
       host: mt.host ? splitRepName(mt.host).name : '', hostId: mt.hostId, venue: mt.venue, link: mt.link,
+      // What the members wrote on the health report for this meeting (Keturah, 16 Dec)
+      reportNotes: mt.reportNotes || '',
       online: /virtual/i.test(mt.locationType || ''),
       go: `openRing('${g.id}')`,
     });
@@ -10736,6 +10742,7 @@ function openCalItem(key){
       + kv('Host', i.host ? esc(i.host) + (hostM && (hostM.phone || hostM.mobile) ? ' · ' + phoneLink(hostM.phone || hostM.mobile) : '') : '')
       + kv('Where', i.online ? 'Online' : [i.venue ? esc(i.venue) : '', i.where ? mapLink(i.where) : ''].filter(Boolean).join('<br>') || esc(g.meetPlace || 'Not set in Zoho'))
       + kv('Facilitator', g.facName ? esc(g.facName) + (fac && fac.phone ? ' · ' + phoneLink(fac.phone) : '') : '')
+      + kv('Health report notes', i.reportNotes ? esc(i.reportNotes).replace(/\n/g, '<br>') : '')
       + kv('Rep', g.repId ? esc(pname(g.repId)) : '')
       + kv('Status', i.cancelled ? 'Cancelled' : i.held ? 'Held' + (i.sub ? ' · ' + esc(i.sub) : '') : '');
     buttons = `${join}${i.where && !i.online ? `<a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(i.where)}" target="_blank" rel="noopener">Directions</a>` : ''}

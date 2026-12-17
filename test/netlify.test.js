@@ -473,6 +473,30 @@ describe('netlify function handler', () => {
     assert.equal((phoned.Rep && (phoned.Rep.id || phoned.Rep)), 'CONTACT_REP_1');
   });
 
+  test('a call logged from the A/R page is also a Call on the member in Zoho (Jeremy, 16 Dec)', async () => {
+    const ring = JSON.parse((await invoke('POST', '/rings', {
+      token: repToken, body: { name: 'AR Calls Ring', facFreq: 'Quarterly', memFreq: 'Annual' },
+    })).body);
+    const keepC = store.Contacts;
+    store.Contacts = [...(store.Contacts || []), { id: '9301001', Full_Name: 'Sample Overdue #9301' }];
+    try {
+      const callsBefore = (store.Calls || []).length;
+      const res = await invoke('POST', '/activities', { token: repToken,
+        body: { ringId: ring.id, memberId: '9301001', type: 'Member Call', date: '2026-12-03', outcome: 'Left voicemail', ar: true } });
+      assert.equal(res.statusCode, 201, res.body);
+      const made = (store.Calls || []).slice(callsBefore);
+      assert.equal(made.length, 1, 'one Call in Zoho');
+      assert.equal(made[0].Who_Id.id, '9301001');
+      assert.equal(made[0].Call_Result, 'No response/Busy');
+      assert.ok(made[0].Subject.includes('Left voicemail'), made[0].Subject);
+      assert.ok(made[0].Call_Start_Time.startsWith('2026-12-03'));
+      // A ring call logged anywhere else stays out of Calls
+      await invoke('POST', '/activities', { token: repToken,
+        body: { ringId: ring.id, memberId: '9301001', type: 'Member Call', date: '2026-12-04', outcome: 'Connected', notes: 'Ring call' } });
+      assert.equal((store.Calls || []).length, callsBefore + 1);
+    } finally { store.Contacts = keepC; }
+  });
+
   test('the same call is never saved twice: a resend, a double save, or an empty repeat', async () => {
     const ring = JSON.parse((await invoke('POST', '/rings', {
       token: repToken, body: { name: 'Dup Ring', facFreq: 'Quarterly', memFreq: 'Annual' },
@@ -630,6 +654,8 @@ describe('netlify function handler', () => {
       { id: 'FR1', Growth_Ring_Group: { id: '77', name: '77' }, Meeting_Datetime: '2026-12-04T16:30:00+05:30', Meeting_Status: 'Completed',
         Members_Attended: 2, Total_Goals_Set: '8', Total_Goals_Achieved: '7', Average_Meeting_Rating: null,
         Group_Facilitator1: { id: 'C1', name: 'Sample Facilitator #9001' }, Internal_Meeting_Notes: 'office only',
+        Meeting_Location: 'Other', Other_Street: '60 Sample Dr', Other_City: 'Sampletown', Other_State: 'PA', Other_Zip: '17000',
+        Host_City: 'Elsewhere', Host_State_Province: 'OH', Health_Report_Notes: 'Sample members\' notes',
         Attendance_N: [
           { Member: { id: 'C1', name: 'Sample Facilitator #9001' }, Attended: 'Yes', Facilitator: true, Goal_Set: '4', Goal_Achieved: '4', Meeting_Rating: '4' },
           { Member: { id: 'C2', name: 'Test Member #9002' }, Attended: 'Yes', Facilitator: false, Goal_Set: '4', Goal_Achieved: '3', Meeting_Rating: '5' },
@@ -648,6 +674,8 @@ describe('netlify function handler', () => {
       assert.deepEqual(rep.members.map(m => [m.name, m.attended]), [['Sample Facilitator #9001', true], ['Test Member #9002', true], ['Test Absent #9003', false]]);
       assert.deepEqual(rep.memberTotals, { goalsSet: 8, goalsMade: 7, present: 2, absent: 1 });
       assert.ok(!JSON.stringify(rep).includes('office only'), 'internal notes stay out');
+      assert.equal(rep.location, '60 Sample Dr, Sampletown, PA 17000', 'the full address, not just the town (Keturah, 16 Dec)');
+      assert.equal(rep.notes, 'Sample members\' notes');
       assert.equal((await invoke('GET', '/rings/77/health-reports/FR2', { token: officeToken })).statusCode, 404, 'meeting must be this ring\'s');
       assert.equal((await invoke('GET', '/rings/NOT_THEIRS_999/health-reports/FR2', { token: repToken })).statusCode, 403);
       assert.equal((await invoke('GET', '/rings/77/health-reports/FR1', {})).statusCode, 401);
