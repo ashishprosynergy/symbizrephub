@@ -10748,7 +10748,9 @@ function openCalItem(key){
       + kv('Host', i.host ? esc(i.host) + (hostM && (hostM.phone || hostM.mobile) ? ' · ' + phoneLink(hostM.phone || hostM.mobile) : '') : '')
       + kv('Where', i.online ? 'Online' : [i.venue ? esc(i.venue) : '', i.where ? mapLink(i.where) : ''].filter(Boolean).join('<br>') || esc(g.meetPlace || 'Not set in Zoho'))
       + kv('Facilitator', g.facName ? esc(g.facName) + (fac && fac.phone ? ' · ' + phoneLink(fac.phone) : '') : '')
-      + kv('Health report notes', i.reportNotes ? esc(i.reportNotes).replace(/\n/g, '<br>') : '')
+      // One Zoho field, two meanings (Keturah, 17 Dec): the portal's Next Meeting
+      // Notes land on the upcoming meeting, its Health Report Notes on the one reported
+      + kv(i.held ? 'Health report notes' : 'Next meeting notes', i.reportNotes ? esc(i.reportNotes).replace(/\n/g, '<br>') : '')
       + kv('Rep', g.repId ? esc(pname(g.repId)) : '')
       + kv('Status', i.cancelled ? 'Cancelled' : i.held ? 'Held' + (i.sub ? ' · ' + esc(i.sub) : '') : '');
     buttons = `${join}${i.where && !i.online ? `<a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(i.where)}" target="_blank" rel="noopener">Directions</a>` : ''}

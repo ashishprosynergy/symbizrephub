@@ -1057,7 +1057,10 @@ r.get('/rings/:id/health-reports/:meetingId', auth.authRequired, wrap(async (req
   // The meeting must belong to the ring asked about, or a rep could read any
   // ring's report by pairing their own ring with someone else's meeting id.
   if (!z || !z.Growth_Ring_Group || String(z.Growth_Ring_Group.id) !== id) return res.status(404).json({ error: 'No such report for this ring' });
-  res.json(health.fullReport(z));
+  const report = health.fullReport(z);
+  // "Growth Ring Meeting Notes (Internal)" is the office's own: never to a rep
+  if (req.user.role === 'rep') delete report.meetingNotes;
+  res.json(report);
 }));
 
 /**

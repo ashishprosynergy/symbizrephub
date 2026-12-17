@@ -690,7 +690,7 @@ describe('netlify function handler', () => {
         Members_Attended: 2, Total_Goals_Set: '8', Total_Goals_Achieved: '7', Average_Meeting_Rating: null,
         Group_Facilitator1: { id: 'C1', name: 'Sample Facilitator #9001' }, Internal_Meeting_Notes: 'office only',
         Meeting_Location: 'Other', Other_Street: '60 Sample Dr', Other_City: 'Sampletown', Other_State: 'PA', Other_Zip: '17000',
-        Host_City: 'Elsewhere', Host_State_Province: 'OH', Health_Report_Notes: 'Sample members\' notes',
+        Host_City: 'Elsewhere', Host_State_Province: 'OH', Health_Report_Notes: 'Sample members\' notes', Growth_Ring_Meeting_Notes: 'internal ring note',
         Attendance_N: [
           { Member: { id: 'C1', name: 'Sample Facilitator #9001' }, Attended: 'Yes', Facilitator: true, Goal_Set: '4', Goal_Achieved: '4', Meeting_Rating: '4' },
           { Member: { id: 'C2', name: 'Test Member #9002' }, Attended: 'Yes', Facilitator: false, Goal_Set: '4', Goal_Achieved: '3', Meeting_Rating: '5' },
@@ -711,6 +711,13 @@ describe('netlify function handler', () => {
       assert.ok(!JSON.stringify(rep).includes('office only'), 'internal notes stay out');
       assert.equal(rep.location, '60 Sample Dr, Sampletown, PA 17000', 'the full address, not just the town (Keturah, 16 Dec)');
       assert.equal(rep.notes, 'Sample members\' notes');
+      assert.equal(rep.meetingNotes, 'internal ring note', 'the office sees its internal notes');
+      // Zoho marks Growth Ring Meeting Notes as internal: a rep never gets them
+      const keepRings = store.Growth_Ring_Groups;
+      store.Growth_Ring_Groups = [...keepRings, { id: '77', Name: 'Group 77', Active: true, Regional_Rep: { id: 'CONTACT_REP_1', name: 'Test Rep' } }];
+      const asRep = await invoke('GET', '/rings/77/health-reports/FR1', { token: repToken });
+      store.Growth_Ring_Groups = keepRings;
+      assert.equal(asRep.statusCode, 200, 'the ring\'s rep can open it: ' + asRep.body); assert.ok(!asRep.body.includes('internal ring note'), 'internal ring note kept from reps');
       assert.equal((await invoke('GET', '/rings/77/health-reports/FR2', { token: officeToken })).statusCode, 404, 'meeting must be this ring\'s');
       assert.equal((await invoke('GET', '/rings/NOT_THEIRS_999/health-reports/FR2', { token: repToken })).statusCode, 403);
       assert.equal((await invoke('GET', '/rings/77/health-reports/FR1', {})).statusCode, 401);
