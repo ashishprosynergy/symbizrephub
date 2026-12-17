@@ -1128,4 +1128,16 @@ const placeholders = (n, from) => Array.from({ length: n }, (_, i) => "$" + (i +
 function nextDay(d) { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); }
 function addDays(n) { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
 
-module.exports = { mount, notify, mondayOf, weeksBack, TOOL_SPACES };
+/** A workspace's scorecard (its L10 measurables and their weekly numbers), for Leadership */
+async function scorecardOf(key, weeks) {
+  const measures = await query('SELECT * FROM hub_measures WHERE org_id = $1 AND ws = $2 AND active = TRUE ORDER BY sort, id', [ORG, key]);
+  const manual = measures.filter(m => !m.source).map(m => m.id);
+  const [values, auto] = await Promise.all([
+    manual.length ? query(`SELECT measure_id, week, value FROM hub_measure_values WHERE week >= $1 AND measure_id IN (${placeholders(manual.length, 2)})`, [weeks[weeks.length - 1], ...manual]) : [],
+    autoValues(key, measures, weeks),
+  ]);
+  return { measures: measures.map(measureOut),
+    values: [...values.map(v => ({ measureId: v.measure_id, week: dayOf(v.week), value: num(v.value) })), ...auto] };
+}
+
+module.exports = { mount, notify, mondayOf, weeksBack, TOOL_SPACES, scorecardOf };

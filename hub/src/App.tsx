@@ -22,6 +22,7 @@ import { RepHubFrame, RepScreen, homeOf, repPath, repViewOf, useRepNav } from '.
 import { forgetWsTeams } from './tools/common';
 import { Access, LeadershipOverview, LeadershipSettings, PeopleTabs } from './leadership/Leadership';
 import { UserActivity } from './leadership/Activity';
+import { Scorecards, TeamPerformance } from './leadership/Director';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
 import { useUsage } from './usage';
@@ -108,12 +109,14 @@ export function App() {
   ] : navWs?.key === 'member-support' && navWs.role ? memberSupportNav(repNav, [...tools('member-support'),
     ...(navWs.canManage ? [{ path: '/member-support/people', label: 'People', icon: 'people', group: 'Setup' }] : [])]) : navWs?.key === 'leadership' && navWs.role ? [
     { path: '/leadership', label: 'Overview', icon: 'chart', group: 'Leadership' },
+    { path: '/leadership/scorecards', label: 'Scorecards', icon: 'target', group: 'Leadership' },
+    { path: '/leadership/team', label: 'Team performance', icon: 'trend', group: 'Leadership' },
     ...tools('leadership'),
     ...(navWs.role === 'admin' ? [
       { path: '/leadership/access', label: 'People & access', icon: 'people', group: 'Setup', also: ['/leadership/people'] },
-      { path: '/leadership/activity', label: 'User activity', icon: 'chart', group: 'Setup' },
+      { path: '/leadership/activity', label: 'User activity', icon: 'list', group: 'Setup' },
     ] : []),
-    ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/audit', '/leadership/health'] }] : []),
+    ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/settings/email', '/leadership/audit', '/leadership/health'] }] : []),
   ] : [];
 
   let page;
@@ -133,6 +136,9 @@ export function App() {
     page = path === '/leadership' ? <LeadershipOverview />
       : path === '/leadership/access' && ws.role === 'admin' ? <Access />
       : path === '/leadership/activity' && ws.role === 'admin' ? <UserActivity />
+      : path === '/leadership/scorecards' ? <Scorecards />
+      : path === '/leadership/team' ? <TeamPerformance />
+      : path === '/leadership/settings/email' && ws.role === 'admin' ? <LeadershipSettings tab="email" />
         : (path === '/leadership/settings' || path === '/leadership/audit') && ws.role === 'admin' ? <LeadershipSettings tab="audit" />
           : (path === '/leadership/settings/health' || path === '/leadership/health') && ws.role === 'admin' ? <LeadershipSettings tab="health" /> : <NotFound />;
   } else if (ws.key === 'sales') {

@@ -300,6 +300,7 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
     res.json(await require('../errorlog').summary(req.query.days));
   }));
   require('./tools').mount(r, { wrap, requireWorkspaceParam, requireWorkspace, peopleIn, isOrgOwner, roleIn, rank, byKey, CATALOGUE, wsId, ROLES, ROLE_LABEL, storedRole, seed });
+  require('./leadership').mount(r, { wrap, lead: min => requireWorkspace('leadership', min), siteUrl });
 }
 
 /** Everyone in a workspace, with their role there (the owner counts as admin) */

@@ -156,16 +156,63 @@ const ACTION: Record<string, string> = {
 };
 
 /* ── Settings: the audit log and system health, for Leadership admins ── */
-function SettingsTabs({ on }: { on: 'audit' | 'health' }) {
+function SettingsTabs({ on }: { on: 'audit' | 'health' | 'email' }) {
   return (
     <div className="seg tabs" role="tablist" aria-label="Settings">
       <a role="tab" aria-selected={on === 'audit'} className={`seg-link${on === 'audit' ? ' on' : ''}`} {...linkProps('/leadership/settings')}>Audit log</a>
       <a role="tab" aria-selected={on === 'health'} className={`seg-link${on === 'health' ? ' on' : ''}`} {...linkProps('/leadership/settings/health')}>System health</a>
+      <a role="tab" aria-selected={on === 'email'} className={`seg-link${on === 'email' ? ' on' : ''}`} {...linkProps('/leadership/settings/email')}>Weekly email</a>
     </div>
   );
 }
-export function LeadershipSettings({ tab }: { tab: 'audit' | 'health' }) {
-  return tab === 'health' ? <SystemHealth inSettings /> : <AuditLog inSettings />;
+export function LeadershipSettings({ tab }: { tab: 'audit' | 'health' | 'email' }) {
+  return tab === 'health' ? <SystemHealth inSettings /> : tab === 'email' ? <WeeklyEmail /> : <AuditLog inSettings />;
+}
+
+/** The Monday email to Leadership's admins: on or off, who gets it, and what it looks like */
+function WeeklyEmail() {
+  type Info = { on: boolean; recipients: { id: string; name: string; email: string }[]; last: { at: string; sent: { to: string; ok: boolean }[] } | null; mail: boolean };
+  const info = useLoad(() => api<Info>('/hub/leadership/weekly-email'), []);
+  const [html, setHtml] = useState('');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [problem, setProblem] = useState('');
+  async function act(what: 'on' | 'preview' | 'send') {
+    setBusy(what); setMsg(''); setProblem('');
+    try {
+      if (what === 'on') { const r = await api<{ on: boolean }>('/hub/leadership/weekly-email', { method: 'PUT', body: JSON.stringify({ on: !info.data?.on }) }); info.set({ ...info.data!, on: r.on }); }
+      if (what === 'preview') setHtml((await api<{ html: string }>('/hub/leadership/weekly-email/preview')).html);
+      if (what === 'send') setMsg(`Sent to ${(await api<{ to: string }>('/hub/leadership/weekly-email/send-me', { method: 'POST', body: '{}' })).to}.`);
+    } catch (e) { setProblem((e as Error).message); } finally { setBusy(''); }
+  }
+  const d = info.data;
+  return (
+    <div className="page">
+      <div className="page-head"><div><h1>Settings</h1><p className="muted">A Monday email to Leadership's admins: last week's scorecards, who on the team may need a word, and who used the apps.</p></div></div>
+      <SettingsTabs on="email" />
+      {(info.error || problem) && <ErrorBox error={info.error || problem} />}
+      {!d && info.busy && <Loading />}
+      {d && (
+        <Card title="Weekly email" action={<button className={`btn${d.on ? '' : ' primary'}`} disabled={!!busy} onClick={() => act('on')}>{d.on ? 'Switch off' : 'Switch on'}</button>}>
+          <p>{d.on ? <>On: sent every <strong>Monday morning</strong> to:</> : <>Off. Once switched on it goes every <strong>Monday morning</strong> to:</>}</p>
+          <ul>{d.recipients.map(r => <li key={r.id}>{r.name} <span className="muted">· {r.email}</span></li>)}</ul>
+          <p className="muted small">Everyone who is an Admin in Leadership, and the hub owner. Change who is an Admin on People &amp; access.</p>
+          {!d.mail && <p className="alert">Email is not set up on this site, so nothing can be sent.</p>}
+          {d.last && <p className="muted small">Last sent {fmtDate(d.last.at)} to {d.last.sent.filter(x => x.ok).map(x => x.to).join(', ') || 'nobody'}.</p>}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button className="btn" disabled={!!busy} onClick={() => act('preview')}>{busy === 'preview' ? 'Building…' : 'Preview this week\'s email'}</button>
+            <button className="btn" disabled={!!busy || !d.mail} onClick={() => act('send')}>{busy === 'send' ? 'Sending…' : 'Send me a copy now'}</button>
+          </div>
+          {msg && <p className="small">{msg}</p>}
+        </Card>
+      )}
+      {html && (
+        <Card title="Preview" action={<button className="linkish" onClick={() => setHtml('')}>Close</button>}>
+          <iframe title="Weekly email preview" srcDoc={html} sandbox="" style={{ width: '100%', height: 900, border: '1px solid var(--line)', borderRadius: 6, background: '#fff' }} />
+        </Card>
+      )}
+    </div>
+  );
 }
 
 export function AuditLog({ inSettings = false }: { inSettings?: boolean }) {

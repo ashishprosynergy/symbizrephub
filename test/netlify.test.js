@@ -3937,6 +3937,33 @@ describe('Shared tools (L10, meetings, chat, bell, directory) and Leadership', (
       await db.query("DELETE FROM memberships WHERE workspace_id = 'symbiz:leadership' AND user_id = 'off1'"); access.clear();
     }
   });
+
+  test('Leadership for the director: scorecards, team performance and the Monday email (Ashish & Jeremy, 17 Dec)', async () => {
+    const sc = J(await invoke('GET', '/hub/leadership/scorecards', { token: owner }));
+    assert.equal(sc.weeks.length, 13);
+    assert.deepEqual(sc.departments.map(d => d.key), ['member-support', 'sales', 'leadership']);
+    const sales = sc.departments.find(d => d.key === 'sales');
+    assert.ok(sales.built.some(r => r.key === 'sales.calls') && sales.built.every(r => r.values.length === 13));
+    assert.ok(sales.built[0].values.slice(1).every(v => v === null || typeof v === 'number'), 'past weeks are numbers or empty');
+    const team = J(await invoke('GET', '/hub/leadership/team', { token: owner }));
+    assert.ok(Array.isArray(team.reps) && Array.isArray(team.sellers) && Array.isArray(team.warnings));
+    assert.equal(typeof team.quota, 'number');
+    // The Monday email: off until switched on, admins only, and a preview that sends nothing
+    const mail = J(await invoke('GET', '/hub/leadership/weekly-email', { token: owner }));
+    assert.equal(mail.on, false);
+    assert.ok(mail.recipients.some(r => r.id === 'adm1'), 'the owner gets it');
+    assert.deepEqual(await require('../src/hub/leadership').runLeadershipWeekly({ dryRun: true }), { skipped: 'switched off' });
+    const pv = J(await invoke('GET', '/hub/leadership/weekly-email/preview', { token: owner }));
+    assert.ok(/Symbiz this week/.test(pv.html) && /Sales/.test(pv.html));
+    assert.equal(J(await invoke('PUT', '/hub/leadership/weekly-email', { token: owner, body: { on: true } })).on, true);
+    const dry = await require('../src/hub/leadership').runLeadershipWeekly({ dryRun: true });
+    assert.ok(dry.sent.length >= 1 && dry.sent.every(x => x.ok));
+    await invoke('PUT', '/hub/leadership/weekly-email', { token: owner, body: { on: false } });
+    // Office staff outside Leadership see none of it; the email settings are admins only
+    assert.equal((await invoke('GET', '/hub/leadership/scorecards', { token: office })).statusCode, 403);
+    assert.equal((await invoke('GET', '/hub/leadership/team', { token: office })).statusCode, 403);
+    assert.equal((await invoke('GET', '/hub/leadership/weekly-email', { token: office })).statusCode, 403);
+  });
 });
 
 describe('The L10 as a working meeting: schedule, shared steps, attendance, recap, automatic numbers', () => {

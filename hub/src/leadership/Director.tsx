@@ -1,0 +1,201 @@
+import { useState } from 'react';
+import { api } from '../api';
+import { Card, ErrorBox, Loading, Select, ago, fmtDate, useLoad } from '../ui';
+import { linkProps } from '../router';
+
+/* For the director (Ashish & Jeremy, 17 Dec): every department's weekly
+   numbers side by side, and how each rep and salesperson is doing. */
+
+interface Row { key: string; name: string; goal: number | null; dir: 'min' | 'max'; unit: string; hint?: string; values: (number | null)[] }
+interface Dept { key: string; name: string; built: Row[]; measures: Row[] }
+interface Scorecards { weeks: string[]; thisWeek: string; departments: Dept[] }
+
+const short = (w: string) => new Date(w + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const fmtN = (v: number | null) => v == null ? '' : Number.isInteger(v) ? String(v) : v.toFixed(1);
+const hit = (r: Row, v: number | null) => v == null || r.goal == null ? '' : (r.dir === 'max' ? v <= r.goal : v >= r.goal) ? ' hit' : ' miss';
+
+function ScoreTable({ title, rows, weeks, thisWeek, note }: { title: string; rows: Row[]; weeks: string[]; thisWeek: string; note?: string }) {
+  if (!rows.length) return null;
+  return (
+    <>
+      <h3 className="small" style={{ margin: '14px 0 6px', textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--ink-muted)' }}>{title}</h3>
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr>
+            <th>Number</th><th className="right">Goal</th>
+            {weeks.map(w => <th key={w} className="right nowrap" title={`Week of ${fmtDate(w)}`}>{w === thisWeek ? 'This wk' : short(w)}</th>)}
+          </tr></thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.key}>
+                <td title={r.hint || undefined}>{r.name}{r.hint && <div className="muted tiny">{r.hint}</div>}</td>
+                <td className="right nowrap muted">{r.goal == null ? '–' : `${r.dir === 'max' ? '≤' : '≥'} ${fmtN(r.goal)}${r.unit}`}</td>
+                {r.values.map((v, i) => (
+                  <td key={weeks[i]} className={`right sc-cell${weeks[i] === thisWeek ? '' : hit(r, v)}`}
+                    title={v == null ? 'Nothing yet' : `${r.name}, week of ${fmtDate(weeks[i])}: ${fmtN(v)}${r.unit}${weeks[i] === thisWeek ? ' so far' : ''}`}>
+                    {v == null ? <span className="muted">·</span> : `${fmtN(v)}${r.unit}`}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {note && <p className="muted tiny">{note}</p>}
+    </>
+  );
+}
+
+export function Scorecards() {
+  const { data, error, busy, reload } = useLoad(() => api<Scorecards>('/hub/leadership/scorecards'), []);
+  const [only, setOnly] = useState('');
+  const depts = (data?.departments || []).filter(d => !only || d.key === only);
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>Scorecards</h1>
+          <p className="muted">Every department's weekly numbers for the last 13 weeks. Green met the goal, red missed it; this week is still running.</p>
+        </div>
+        {data && (
+          <Select value={only} onChange={e => setOnly(e.target.value)} aria-label="Department">
+            <option value="">All departments</option>
+            {data.departments.map(d => <option key={d.key} value={d.key}>{d.name}</option>)}
+          </Select>
+        )}
+      </header>
+      {error && <ErrorBox error={error} retry={reload} />}
+      {!data && busy && <Loading />}
+      {data && depts.map(d => (
+        <Card key={d.key} title={d.name}>
+          <ScoreTable title="Counted by the hub" rows={d.built} weeks={data.weeks} thisWeek={data.thisWeek}
+            note={d.key === 'member-support' ? 'Calls and visits logged in Rep Hub. Ones typed straight into Zoho are not counted here.'
+              : d.key === 'leadership' ? 'Counted from 17 Dec 2026, when activity tracking began.' : undefined} />
+          {d.measures.length
+            ? <ScoreTable title="The team's own L10 scorecard" rows={d.measures} weeks={data.weeks} thisWeek={data.thisWeek} />
+            : <p className="muted small">{d.name} has no L10 scorecard measurables yet. Add them in {d.name} → L10 → Scorecard.</p>}
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+interface Rep {
+  id: string; name: string; hasAccount: boolean; lastLogin: string | null; minutes7: number; rings: number;
+  calls7: number; calls30: number; callsQuarter: number; visitsQuarter: number;
+  goal: { calls: number | null; visits: number | null; newMembers: number | null } | null;
+  lastCall: string | null; overdue: number; facLate: number; quietRings: number; needVisit: number; upcoming: number; nextCheckin: string | null;
+}
+interface Seller {
+  userId: string; name: string; role: string; states: string[];
+  callsThisWeek: number; callsLastWeek: number; calls30: number; otherContacts30: number;
+  leads: number; untouched30: number; lastCall: string | null; lastLogin: string | null; minutes7: number;
+}
+interface Team {
+  at: string; quarter: string; quota: number; reps: Rep[]; repError: string | null; repAt?: string;
+  sellers: Seller[]; salesError: string | null; warnings: { dept: string; rep: string; text: string; kind: string }[];
+}
+const hm = (m: number) => !m ? '0m' : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+const ofGoal = (v: number, g: number | null | undefined) => g ? <span className={v >= g ? '' : 'muted'}>{v} <span className="muted">/ {g}</span></span> : <>{v}</>;
+const bad = (n: number) => n ? <span style={{ color: 'var(--rust)', fontWeight: 600 }}>{n}</span> : <span className="muted">0</span>;
+
+export function TeamPerformance() {
+  const [fresh, setFresh] = useState(0);
+  const { data, error, busy, reload } = useLoad(() => api<Team>(`/hub/leadership/team${fresh ? '?fresh=1' : ''}`), [fresh]);
+  const [dept, setDept] = useState('');
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>Team performance</h1>
+          <p className="muted">How each rep and salesperson is doing, against their goals, and who may need a word.
+            {data?.repAt && <> Rep numbers from Zoho, {ago(data.repAt) === 'today' ? `as of ${new Date(data.repAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : ago(data.repAt)}.</>}</p>
+        </div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <Select value={dept} onChange={e => setDept(e.target.value)} aria-label="Department">
+            <option value="">Both departments</option>
+            <option value="ms">Member Support</option>
+            <option value="sales">Sales</option>
+          </Select>
+          <button className="btn" disabled={busy} onClick={() => setFresh(f => f + 1)}>Refresh from Zoho</button>
+        </div>
+      </header>
+      {error && <ErrorBox error={error} retry={reload} />}
+      {!data && busy && <Loading label="Reading the team from Zoho…" />}
+      {data && (
+        <>
+          {data.warnings.filter(w => !dept || (dept === 'ms' ? w.dept === 'Member Support' : w.dept === 'Sales')).length > 0 && (
+            <Card title="Needs a word">
+              <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
+                {data.warnings.filter(w => !dept || (dept === 'ms' ? w.dept === 'Member Support' : w.dept === 'Sales'))
+                  .map((w, i) => <li key={i}><strong>{w.rep}</strong> <span className="muted">({w.dept})</span> {w.text}</li>)}
+              </ul>
+            </Card>
+          )}
+          {dept !== 'sales' && (
+            <Card title={`Member Support reps · ${data.quarter}`} action={<a className="small" {...linkProps('/member-support/manager')}>Open Rep manager</a>}>
+              {data.repError ? <ErrorBox error={`Could not read the reps from Zoho: ${data.repError}`} retry={() => setFresh(f => f + 1)} /> : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead><tr>
+                      <th>Rep</th><th className="right">Rings</th><th className="right">Calls 7d</th><th className="right">Calls 30d</th>
+                      <th className="right">Calls this qtr</th><th className="right">Visits this qtr</th><th className="right" title="Members and facilitators past their next call date">Overdue</th>
+                      <th className="right" title="Facilitator calls more than 30 days overdue">Fac. late</th><th className="right" title="Rings with no meeting in 60 days">Quiet rings</th>
+                      <th className="right" title="Rings not visited in 6 months">Need visit</th><th>Last call</th><th>Time 7d</th><th>Last sign-in</th>
+                    </tr></thead>
+                    <tbody>
+                      {data.reps.map(r => (
+                        <tr key={r.id}>
+                          <td><strong>{r.name}</strong>{!r.hasAccount && <div className="muted tiny">no Rep Hub account</div>}</td>
+                          <td className="right">{r.rings}</td><td className="right">{r.calls7}</td><td className="right">{r.calls30}</td>
+                          <td className="right">{ofGoal(r.callsQuarter, r.goal?.calls)}</td><td className="right">{ofGoal(r.visitsQuarter, r.goal?.visits)}</td>
+                          <td className="right">{bad(r.overdue)}</td><td className="right">{bad(r.facLate)}</td><td className="right">{bad(r.quietRings)}</td><td className="right">{bad(r.needVisit)}</td>
+                          <td className="nowrap">{r.lastCall ? ago(r.lastCall) : <span className="muted">never</span>}</td>
+                          <td>{hm(r.minutes7)}</td>
+                          <td className="nowrap">{r.lastLogin ? ago(r.lastLogin) : <span className="muted">{r.hasAccount ? 'never' : '—'}</span>}</td>
+                        </tr>
+                      ))}
+                      {!data.reps.length && <tr><td colSpan={13} className="muted">No reps with rings.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <p className="muted tiny">Quarter goals are set per rep in Rep manager. Calls and visits include ones typed into Zoho.</p>
+            </Card>
+          )}
+          {dept !== 'ms' && (
+            <Card title="Sales" action={<span className="muted small">quota {data.quota} calls a week</span>}>
+              {data.salesError ? <ErrorBox error={data.salesError} /> : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead><tr>
+                      <th>Person</th><th>Area</th><th className="right">Calls this wk</th><th className="right">Last wk</th><th className="right">Calls 30d</th>
+                      <th className="right" title="In person, email, text and other contacts">Other 30d</th><th className="right">Leads</th>
+                      <th className="right" title="Their leads nobody has contacted in 30 days">Untouched 30d</th><th>Last contact</th><th>Time 7d</th><th>Last sign-in</th>
+                    </tr></thead>
+                    <tbody>
+                      {data.sellers.map(s => (
+                        <tr key={s.userId}>
+                          <td><strong>{s.name}</strong><div className="muted tiny">{s.role}</div></td>
+                          <td className="small">{s.states.join(', ') || <span className="muted">—</span>}</td>
+                          <td className="right">{ofGoal(s.callsThisWeek, data.quota)}</td>
+                          <td className="right"><span style={s.callsLastWeek < data.quota ? { color: 'var(--rust)', fontWeight: 600 } : undefined}>{s.callsLastWeek}</span></td>
+                          <td className="right">{s.calls30}</td><td className="right">{s.otherContacts30}</td><td className="right">{s.leads}</td>
+                          <td className="right">{bad(s.untouched30)}</td>
+                          <td className="nowrap">{s.lastCall ? ago(s.lastCall) : <span className="muted">never</span>}</td>
+                          <td>{hm(s.minutes7)}</td>
+                          <td className="nowrap">{s.lastLogin ? ago(s.lastLogin) : <span className="muted">never</span>}</td>
+                        </tr>
+                      ))}
+                      {!data.sellers.length && <tr><td colSpan={11} className="muted">Nobody in Sales yet.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
