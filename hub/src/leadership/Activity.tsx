@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { Card, ErrorBox, Loading, Stat, ago, fmtDate, useLoad } from '../ui';
+import { Card, ErrorBox, Loading, Select, Stat, ago, fmtDate, useLoad } from '../ui';
 
 /* User activity (Ashish & Jeremy, 17 Dec): how much each person uses Rep Hub
    and the hub, which pages they open and what they save. Leadership admins and
    the owner only. */
 interface Person {
   id: string; name: string; email: string; role: string; active: boolean;
+  departments: { key: string; name: string; role: string }[];
   lastLogin: string | null; lastSeen: string | null;
   minutes: number; repHubMinutes: number; hubMinutes: number;
   daysActive: number; pages: number; actions: number; signIns: number;
@@ -14,24 +15,35 @@ interface Person {
 }
 interface Day { day: string; minutes: number; repHubMinutes: number; hubMinutes: number; first: string | null; last: string | null; pages: number; actions: number }
 interface Item { at: string; kind: 'page' | 'action' | 'signin'; app: string; what: string; info?: string }
-interface Report { from: string; to: string; days: number; users: Person[]; user?: { id: string; perDay: Day[]; timeline: Item[] } }
+interface Report { from: string; to: string; days: number; users: Person[]; departments: { key: string; name: string }[]; user?: { id: string; perDay: Day[]; timeline: Item[] } }
 
 const RANGES = [{ d: 1, label: 'Today' }, { d: 7, label: '7 days' }, { d: 30, label: '30 days' }, { d: 90, label: '90 days' }];
 const APP = { rephub: 'Rep Hub', hub: 'Symbiz Hub' } as Record<string, string>;
 const hm = (m: number) => !m ? '0m' : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 const time = (d: string | null) => d ? new Date(d).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
 const when = (d: string) => `${fmtDate(d)} ${time(d)}`;
+const ROLE: Record<string, string> = { admin: 'Admin', manager: 'Manager', member: 'Member', viewer: 'Viewer' };
+const used = (u: Person) => !!(u.minutes || u.pages || u.actions);
 
 export function UserActivity() {
   const [days, setDays] = useState(7);
   const [pick, setPick] = useState<string | null>(null);
+  const [dept, setDept] = useState('');
+  const [onlyUsed, setOnlyUsed] = useState(false);
   const { data, error, busy, reload } = useLoad(
     () => api<Report>(`/hub/leadership/activity?days=${days}${pick ? `&user=${encodeURIComponent(pick)}` : ''}`), [days, pick]);
 
-  const users = data?.users || [];
-  const person = pick ? users.find(u => u.id === pick) : null;
-  const total = users.reduce((s, u) => s + u.minutes, 0);
-  const activeNow = users.filter(u => u.minutes || u.pages || u.actions).length;
+  const everyone = data?.users || [];
+  const inDept = dept ? everyone.filter(u => u.departments.some(d => d.key === dept)) : everyone;
+  const users = onlyUsed ? inDept.filter(used) : inDept;
+  const person = pick ? everyone.find(u => u.id === pick) : null;
+  const total = inDept.reduce((s, u) => s + u.minutes, 0);
+  const activeNow = inDept.filter(used).length;
+  const deptName = data?.departments.find(d => d.key === dept)?.name;
+  const byDept = (data?.departments || []).map(d => {
+    const p = everyone.filter(u => u.departments.some(x => x.key === d.key));
+    return { ...d, people: p.length, active: p.filter(used).length, minutes: p.reduce((s, u) => s + u.minutes, 0), saved: p.reduce((s, u) => s + u.actions, 0) };
+  });
 
   return (
     <div className="page">
@@ -51,22 +63,49 @@ export function UserActivity() {
       {data && !person && (
         <>
           <div className="stats">
-            <Stat label="People active" value={activeNow} hint={`of ${users.filter(u => u.active).length} with access`} />
+            <Stat label="People active" value={activeNow} hint={`of ${inDept.filter(u => u.active).length} ${deptName ? `in ${deptName}` : 'with access'}`} />
             <Stat label="Time in the apps" value={hm(total)} hint={data.days === 1 ? 'today' : `${fmtDate(data.from)} – ${fmtDate(data.to)}`} />
-            <Stat label="Things saved" value={users.reduce((s, u) => s + u.actions, 0).toLocaleString()} hint="calls, notes, registrations…" />
-            <Stat label="Pages opened" value={users.reduce((s, u) => s + u.pages, 0).toLocaleString()} />
+            <Stat label="Things saved" value={inDept.reduce((s, u) => s + u.actions, 0).toLocaleString()} hint="calls, notes, registrations…" />
+            <Stat label="Pages opened" value={inDept.reduce((s, u) => s + u.pages, 0).toLocaleString()} />
           </div>
-          <Card title="Everyone">
+          {!dept && (
+            <Card title="By department">
+              <div className="table-wrap">
+                <table className="table hover">
+                  <thead><tr><th>Department</th><th>People</th><th>Active</th><th>Time</th><th>Saved</th></tr></thead>
+                  <tbody>
+                    {byDept.map(d => (
+                      <tr key={d.key} onClick={() => setDept(d.key)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') setDept(d.key); }}>
+                        <td><strong>{d.name}</strong></td><td>{d.people}</td><td>{d.active}</td><td>{hm(d.minutes)}</td><td>{d.saved}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="muted small">Someone in more than one department is counted in each.</p>
+            </Card>
+          )}
+          <Card title={deptName || 'Everyone'} action={
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input type="checkbox" checked={onlyUsed} onChange={e => setOnlyUsed(e.target.checked)} /> Only people who used it
+              </label>
+              <Select value={dept} onChange={e => setDept(e.target.value)} aria-label="Department">
+                <option value="">All departments</option>
+                {data.departments.map(d => <option key={d.key} value={d.key}>{d.name}</option>)}
+              </Select>
+            </div>}>
             <div className="table-wrap">
               <table className="table hover">
                 <thead><tr>
-                  <th>Person</th><th>Time</th><th>Rep Hub</th><th>Symbiz Hub</th><th>Days used</th>
+                  <th>Person</th><th>Department</th><th>Time</th><th>Rep Hub</th><th>Symbiz Hub</th><th>Days used</th>
                   <th>Pages</th><th>Saved</th><th>Sign-ins</th><th>Last seen</th><th>Most used</th>
                 </tr></thead>
                 <tbody>
                   {users.map(u => (
                     <tr key={u.id} onClick={() => setPick(u.id)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') setPick(u.id); }}>
-                      <td><strong>{u.name || u.email}</strong><div className="muted small">{u.role}{!u.active ? ' · no longer active' : ''}</div></td>
+                      <td><strong>{u.name || u.email}</strong>{!u.active && <div className="muted small">no longer active</div>}</td>
+                      <td className="small">{u.departments.length ? u.departments.map(d => <div key={d.key}>{d.name} <span className="muted">· {ROLE[d.role] || d.role}</span></div>) : <span className="muted">none</span>}</td>
                       <td>{hm(u.minutes)}</td>
                       <td>{hm(u.repHubMinutes)}</td>
                       <td>{hm(u.hubMinutes)}</td>
@@ -78,7 +117,7 @@ export function UserActivity() {
                       <td className="muted small">{u.topPages.map(p => p.label).join(', ')}</td>
                     </tr>
                   ))}
-                  {!users.length && <tr><td colSpan={10} className="muted">No one yet.</td></tr>}
+                  {!users.length && <tr><td colSpan={11} className="muted">{onlyUsed ? 'No one used the apps in this period.' : 'No one yet.'}</td></tr>}
                 </tbody>
               </table>
             </div>

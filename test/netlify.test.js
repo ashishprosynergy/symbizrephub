@@ -496,6 +496,8 @@ describe('netlify function handler', () => {
     assert.equal(rep.repHubMinutes, 1); assert.equal(rep.hubMinutes, 1);
     assert.equal(rep.pages, 4);
     assert.equal(rep.daysActive, 1);
+    assert.ok(rep.departments.some(d => d.key === 'member-support'), 'a rep is in Member Support');
+    assert.deepEqual(all.departments.map(d => d.key), ['member-support', 'sales', 'leadership']);
     const one = J(await get(adminToken, { days: '7', user: 'rep1' }));
     assert.ok(one.user.timeline.some(t => t.kind === 'page' && t.what === 'Ring 77' && t.app === 'rephub'));
     assert.ok(one.user.timeline.some(t => t.kind === 'page' && t.what === 'Sales · Leads' && t.app === 'hub'));

@@ -324,4 +324,21 @@ async function otherAdmins(key, userId) {
   return !!(row && row.c);
 }
 
-module.exports = { mount, meOf, CATALOGUE, ROLES, roleIn, isOrgOwner, requireWorkspace, ORG, peopleIn };
+/** Each person's departments (live workspaces they are in), for many people at once */
+async function departmentsOf(users) {
+  await seed();
+  const rows = await query('SELECT m.user_id, w.key, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id');
+  const by = new Map();
+  rows.forEach(r => { const k = String(r.user_id); if (!by.has(k)) by.set(k, new Map()); by.get(k).set(r.key, r); });
+  const out = {};
+  for (const u of users) {
+    const owner = await isOrgOwner(u);
+    const direct = by.get(String(u.id)) || new Map();
+    out[u.id] = CATALOGUE.filter(w => w.status === 'live')
+      .map(w => ({ key: w.key, name: w.name, role: owner ? 'admin' : storedRole(w.key, u.role, direct.get(w.key)) }))
+      .filter(w => w.role);
+  }
+  return out;
+}
+
+module.exports = { mount, meOf, departmentsOf, CATALOGUE, ROLES, roleIn, isOrgOwner, requireWorkspace, ORG, peopleIn };

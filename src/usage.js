@@ -97,6 +97,7 @@ async function report({ days: d, user: pick } = {}) {
   const viewRows = (await query('SELECT user_id, app, view, label, at FROM usage_views WHERE at >= $1 ORDER BY at DESC', [since])).filter(v => inRange(v.at));
   const actRows = (await query('SELECT user_id, action, detail, created_at FROM audit WHERE created_at >= $1 AND user_id IS NOT NULL ORDER BY created_at DESC', [since]))
     .filter(a => inRange(a.created_at));
+  const depts = await require('./hub').departmentsOf(users);
   const mins = (rows, app) => rows.filter(x => x.app === app).reduce((s, x) => s + (Number(x.minutes) || 0), 0);
 
   const summary = users.map(u => {
@@ -110,6 +111,7 @@ async function report({ days: d, user: pick } = {}) {
       .map(x => new Date(x).toISOString()).sort().pop() || null;
     return {
       id, name: u.name, email: u.email, role: u.role, active: u.active !== false,
+      departments: (depts[u.id] || []).map(w => ({ key: w.key, name: w.name, role: w.role })),
       lastLogin: u.last_login_at || null, lastSeen,
       minutes: mins(t, 'all'), repHubMinutes: mins(t, 'rephub'), hubMinutes: mins(t, 'hub'),
       daysActive: new Set([...t.map(x => x.day), ...v.map(x => easternDay(new Date(x.at))), ...a.map(x => easternDay(new Date(x.created_at)))]).size,
@@ -120,7 +122,8 @@ async function report({ days: d, user: pick } = {}) {
   }).filter(u => u.active || u.minutes || u.pages || u.actions)
     .sort((x, y) => y.minutes - x.minutes || y.actions - x.actions || String(x.name).localeCompare(String(y.name)));
 
-  const out = { from: fromDay, to, days, users: summary };
+  const out = { from: fromDay, to, days, users: summary,
+    departments: require('./hub').CATALOGUE.filter(w => w.status === 'live').map(w => ({ key: w.key, name: w.name })) };
   if (pick) {
     const id = String(pick);
     const t = timeRows.filter(x => String(x.user_id) === id);
