@@ -4363,6 +4363,9 @@ r.delete('/admin/users/:id', auth.authRequired, access.requirePerm('users'), wra
   res.json({ ok: true, removed: target.email });
 }));
 
+// User activity: time in Rep Hub, pages opened, actions (Ashish & Jeremy, 17 Dec)
+require('./usage').mount(r, { wrap });
+
 r.get('/admin/audit', auth.authRequired, access.requirePerm('system'), wrap(async (req, res) => {
   res.json(await q.recentAudit(parseInt(req.query.limit || '100', 10)));
 }));

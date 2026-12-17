@@ -473,6 +473,35 @@ describe('netlify function handler', () => {
     assert.equal((phoned.Rep && (phoned.Rep.id || phoned.Rep)), 'CONTACT_REP_1');
   });
 
+  test('user activity: time, pages and actions, for directors only (Ashish & Jeremy, 17 Dec)', async () => {
+    const get = (token, qs) => handler({ httpMethod: 'GET', path: '/.netlify/functions/api/admin/usage', rawUrl: 'https://example.netlify.app/.netlify/functions/api/admin/usage',
+      headers: { authorization: `Bearer ${token}` }, queryStringParameters: qs, body: null, isBase64Encoded: false }, {});
+    const adminToken = J(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).token;
+    assert.ok(adminToken);
+    // The rep opens two screens and is active; a second signal straight after is the same minute
+    const sent = await invoke('POST', '/usage', { token: repToken, body: { active: true, views: [
+      { view: 'today', label: 'Today', at: new Date().toISOString() },
+      { view: 'ringDetail', label: 'Ring 77', at: new Date().toISOString() },
+      { view: 'x'.repeat(100), label: 'Too long a name is cut', at: '1999-01-01T00:00:00Z' }] } });
+    assert.equal(sent.statusCode, 204, sent.body);
+    await invoke('POST', '/usage', { token: repToken, body: { active: true, views: [] } });
+    assert.equal((await invoke('POST', '/usage', { body: { active: true } })).statusCode, 401, 'signed in only');
+
+    const all = J(await get(adminToken, { days: '1' }));
+    const rep = all.users.find(u => u.id === 'rep1');
+    assert.ok(rep, JSON.stringify(all.users.map(u => u.id)));
+    assert.equal(rep.minutes, 1, 'two signals in the same minute are one minute');
+    assert.equal(rep.pages, 3);
+    assert.equal(rep.daysActive, 1);
+    const one = J(await get(adminToken, { days: '7', user: 'rep1' }));
+    assert.ok(one.user.timeline.some(t => t.kind === 'page' && t.what === 'Ring 77'));
+    assert.ok(one.user.timeline.some(t => t.kind === 'signin'), 'sign-ins come from the audit log');
+    assert.equal(one.user.perDay[0].minutes, 1);
+    // Reps and office staff without the permission can't see it
+    assert.equal((await get(repToken, { days: '7' })).statusCode, 403);
+    assert.equal((await get(officeToken, { days: '7' })).statusCode, 403);
+  });
+
   test('a call logged from the A/R page is also a Call on the member in Zoho (Jeremy, 16 Dec)', async () => {
     const ring = JSON.parse((await invoke('POST', '/rings', {
       token: repToken, body: { name: 'AR Calls Ring', facFreq: 'Quarterly', memFreq: 'Annual' },

@@ -37,6 +37,9 @@ const CAPS = {
   settings: { group: 'sensitive', label: 'App settings',
     detail: 'Call cadence, reminders, announcements and forms.',
     defaults: { admin: true, staff: true } },
+  usage: { group: 'sensitive', label: 'User activity',
+    detail: 'How long each person spends in Rep Hub, the pages they open and what they save.',
+    defaults: { admin: true, staff: false } },
   system: { group: 'sensitive', label: 'System check and activity log',
     detail: 'Email and Zoho diagnostics and the record of who did what.',
     defaults: { admin: false, staff: false } },
@@ -48,8 +51,8 @@ const ROLES = ['admin', 'staff'];
 const SCREENS = Object.keys(CAPS).filter(k => CAPS[k].group === 'screens');
 const allScreens = Object.fromEntries(SCREENS.map(k => [k, true]));
 const LEGACY = {
-  admin: { ...allScreens, accounting: true, books: true, users: true, settings: true, system: true },
-  staff: { ...allScreens, accounting: true, books: true, users: false, settings: true, system: false },
+  admin: { ...allScreens, accounting: true, books: true, users: true, settings: true, system: true, usage: true },
+  staff: { ...allScreens, accounting: true, books: true, users: false, settings: true, system: false, usage: false },
 };
 
 const TWO_STEP_DEFAULTS = { admin: true, staff: true, rep: false };
