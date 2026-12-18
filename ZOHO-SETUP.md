@@ -153,7 +153,7 @@ New fields to add:
 3. "Generate Code" tab, paste these scopes:
 
    ```
-   ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.coql.READ
+   ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.users.READ,ZohoCRM.coql.READ
    ```
 
    Duration 10 minutes, enter the org domain, Create.

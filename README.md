@@ -45,7 +45,7 @@ from `.env.example`. The three that must be right:
 1. <https://api-console.zoho.com> → **Self Client** → Create
 2. Put the Client ID and Secret in Netlify's env vars
 3. On the "Generate Code" tab, use these scopes:
-   `ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.coql.READ`
+   `ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.users.READ,ZohoCRM.coql.READ`
 4. Locally: `node scripts/zoho-token.js <grant-code>`
 5. Put the printed `ZOHO_REFRESH_TOKEN` into Netlify
 

@@ -7,7 +7,7 @@
  * 2. Copy the Client ID and Client Secret into .env
  * 3. In the console's "Generate Code" tab, paste this scope string:
  *
- *      ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.coql.READ
+ *      ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.users.READ,ZohoCRM.coql.READ
  *
  *    Set duration 10 minutes, enter the org domain, click Create.
  * 4. Run:  node scripts/zoho-token.js <the-grant-code>

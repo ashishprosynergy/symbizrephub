@@ -123,7 +123,10 @@ app.use('/', routes);
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  const status = err.status || (err.name === 'ZohoError' ? 502 : 500);
+  // Zoho's own 401/403 (a missing scope, a revoked token) is not the user's
+  // session: passed on as 401 it signed them out and showed "SESSION_EXPIRED"
+  const status = err.name === 'ZohoError' && (err.status === 401 || err.status === 403) ? 502
+    : err.status || (err.name === 'ZohoError' ? 502 : 500);
   console.error(`[error] ${req.method} ${req.path}:`, err.message, err.stack ? err.stack.split('\n')[1] : '');
   // Error monitoring (Leadership → System health): faults, not refusals
   if (status >= 500) require('../../src/errorlog').record({ source: 'server', status, place: `${req.method} ${req.path}`,

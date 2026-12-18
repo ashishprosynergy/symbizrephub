@@ -53,7 +53,7 @@ Symbiz is on `.com`, so the default Zoho domains are already correct.
 1. <https://api-console.zoho.com> → **Self Client** → Create
 2. Client ID and Secret into Netlify
 3. "Generate Code" tab, scopes:
-   `ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.coql.READ`
+   `ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.users.READ,ZohoCRM.coql.READ`
    Duration 10 minutes → Create
 4. On your machine: `node scripts/zoho-token.js <grant-code>`
 5. Paste the printed `ZOHO_REFRESH_TOKEN` into Netlify

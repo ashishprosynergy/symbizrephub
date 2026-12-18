@@ -2957,7 +2957,15 @@ async function recordOwner() {
 
 /** Zoho users, to choose who owns the records Rep Hub creates (Settings) */
 r.get('/admin/zoho-users', auth.authRequired, auth.requireOffice, access.requirePerm('settings'), wrap(async (req, res) => {
-  const out = await zoho.request('/users', { query: { type: 'ActiveConfirmedUsers', per_page: 200 } });
+  let out;
+  try { out = await zoho.request('/users', { query: { type: 'ActiveConfirmedUsers', per_page: 200 } }); }
+  catch (e) {
+    if (e.name !== 'ZohoError' || (e.status !== 401 && e.status !== 403)) throw e;
+    // Older connections were made without the users scope (README step 4)
+    return res.json({ error: 'Rep Hub\'s Zoho connection is not allowed to read the list of Zoho users, so records it creates are owned '
+      + 'by whoever connected Zoho. Reconnect Zoho with ZohoCRM.users.READ added to the scopes (README, "Connect Zoho"). Zoho said: '
+      + ((e.body && e.body.code) || e.message) });
+  }
   const current = await recordOwner();
   res.json({ users: ((out && out.users) || []).map(u => ({ id: u.id, name: u.full_name, email: u.email, timeZone: u.time_zone })),
     current: current.Owner ? current.Owner.id : null, chosen: await setting('zohoRecordOwner', '') });

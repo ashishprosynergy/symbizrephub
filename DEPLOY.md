@@ -50,7 +50,7 @@ connection string into Netlify as `DATABASE_URL` (keep `?sslmode=require`).
 1. <https://api-console.zoho.com> → **Self Client** → Create
 2. Client ID and Secret into Netlify's environment variables
 3. "Generate Code" tab, scopes:
-   `ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.coql.READ`
+   `ZohoCRM.modules.ALL,ZohoCRM.settings.ALL,ZohoCRM.org.READ,ZohoCRM.users.READ,ZohoCRM.coql.READ`
 4. Locally: `node scripts/zoho-token.js <grant-code>`
 5. Paste the printed `ZOHO_REFRESH_TOKEN` into Netlify
 
