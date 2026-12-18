@@ -297,7 +297,16 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
   }));
   /** Leadership admins: what has gone wrong, grouped */
   r.get('/hub/leadership/errors', ...requireWorkspace('leadership', 'admin'), wrap(async (req, res) => {
-    res.json(await require('../errorlog').summary(req.query.days));
+    const out = await require('../errorlog').summary(req.query.days);
+    // Emails Rep Hub has queued but not sent (Keturah, 18 Dec: exit emails sat a month unseen)
+    const { query } = require('../db');
+    const mail = await query(`SELECT count(*) FILTER (WHERE status IN ('pending','sending')) AS waiting,
+        count(*) FILTER (WHERE status = 'failed' AND created_at > now() - interval '30 days') AS failed,
+        min(created_at) FILTER (WHERE status IN ('pending','sending')) AS oldest,
+        max(error) FILTER (WHERE status = 'failed' AND created_at > now() - interval '30 days') AS error
+      FROM mail_outbox`).catch(() => []);
+    const m = mail[0] || {};
+    res.json({ ...out, outbox: { waiting: Number(m.waiting) || 0, failed: Number(m.failed) || 0, oldest: m.oldest || null, error: m.error || null } });
   }));
   require('./tools').mount(r, { wrap, requireWorkspaceParam, requireWorkspace, peopleIn, isOrgOwner, roleIn, rank, byKey, CATALOGUE, wsId, ROLES, ROLE_LABEL, storedRole, seed });
   require('./leadership').mount(r, { wrap, lead: min => requireWorkspace('leadership', min), siteUrl });

@@ -264,10 +264,11 @@ export function AuditLog({ inSettings = false }: { inSettings?: boolean }) {
 }
 
 /* ── System health: what has gone wrong, for Leadership admins ── */
+interface Outbox { waiting: number; failed: number; oldest: string | null; error: string | null }
 interface ErrorGroup { id: string; source: string; status: number | null; count: number; people: number; first: string; last: string; place: string; message: string; stack: string }
 export function SystemHealth({ inSettings = false }: { inSettings?: boolean }) {
   const [days, setDays] = useState(7);
-  const log = useLoad(() => api<{ days: number; total: number; capped?: boolean; groups: ErrorGroup[] }>(`/hub/leadership/errors?days=${days}`), [days]);
+  const log = useLoad(() => api<{ days: number; total: number; capped?: boolean; groups: ErrorGroup[]; outbox?: Outbox }>(`/hub/leadership/errors?days=${days}`), [days]);
   const [open, setOpen] = useState('');
   const when = (d: string) => new Date(d).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const g = log.data?.groups || [];
@@ -289,6 +290,14 @@ export function SystemHealth({ inSettings = false }: { inSettings?: boolean }) {
         <Stat label="On the server" value={g.filter(x => x.source === 'server').reduce((s, x) => s + x.count, 0)} />
         <Stat label="In browsers" value={g.filter(x => x.source === 'browser').reduce((s, x) => s + x.count, 0)} />
       </div>}
+      {log.data?.outbox && (() => {
+        const o = log.data.outbox; const stale = o.oldest && Date.now() - new Date(o.oldest).getTime() > 30 * 60e3;
+        if (!stale && !o.failed) return null;
+        return <Card><p style={{ margin: 0 }}><strong>Emails not going out.</strong>{' '}
+          {stale ? `${o.waiting.toLocaleString()} waiting to send, the oldest since ${when(o.oldest as string)}. ` : ''}
+          {o.failed ? `${o.failed.toLocaleString()} failed in the last 30 days${o.error ? `: ${o.error}` : ''}.` : ''}</p>
+          <p className="small muted" style={{ margin: '6px 0 0' }}>Rep Hub sends through the Google account set up for email. If this stays, check that account's app password.</p></Card>;
+      })()}
       <Card>
         {!log.data ? <Loading /> : !g.length ? <p className="muted">Nothing has gone wrong in this period.</p> : (
           <div className="table-wrap">

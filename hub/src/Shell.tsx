@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type Me, type Note, type Workspace } from './api';
 import { Icon, Logo } from './ui';
 import { go, linkProps, workspaceLink } from './router';
-import { ChatDock, openChat } from './tools/DirectMessages';
+import { ChatDock, openChat, prefetchMessages } from './tools/DirectMessages';
 
 export interface NavItem { path: string; label: string; icon: string; group?: string; badge?: number; also?: string[] }
 
@@ -41,6 +41,7 @@ export function Shell({ me, current, nav, path, onSignOut, children }:
 /** Private messages, with how many are waiting. Checked every 30 seconds and on every page change. */
 function MessagesLink({ path }: { path: string }) {
   const [unread, setUnread] = useState(0);
+  useEffect(() => { prefetchMessages(); }, []);
   useEffect(() => {
     const load = () => { if (document.visibilityState === 'visible') api<{ unread: number }>('/hub/messages/unread').then(r => setUnread(r.unread)).catch(() => {}); };
     load();
@@ -63,8 +64,10 @@ function useOutside(open: boolean, close: () => void) {
     if (!open) return;
     const on = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) close(); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('mousedown', on); document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('mousedown', on); document.removeEventListener('keydown', key); };
+    // A click inside the Rep Hub frame never reaches this page; the window losing focus to it is the only sign
+    const away = () => setTimeout(() => { if (document.activeElement instanceof HTMLIFrameElement) close(); }, 0);
+    document.addEventListener('mousedown', on); document.addEventListener('keydown', key); window.addEventListener('blur', away);
+    return () => { document.removeEventListener('mousedown', on); document.removeEventListener('keydown', key); window.removeEventListener('blur', away); };
   }, [open, close]);
   return ref;
 }
@@ -111,7 +114,16 @@ function Bell() {
     const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
     return () => clearInterval(t);
   }, []);
-  const read = async (ids?: number[]) => { await api('/hub/notifications/read', { method: 'POST', json: { ids } }).catch(() => {}); load(); };
+  const [problem, setProblem] = useState('');
+  // Shown read at once, then confirmed: a refusal is said, not swallowed (it looked like the button did nothing)
+  const read = async (ids?: number[]) => {
+    setProblem('');
+    setData(d => d && { unread: ids ? Math.max(0, d.unread - d.notifications.filter(n => ids.includes(n.id) && !n.read).length) : 0,
+      notifications: d.notifications.map(n => (!ids || ids.includes(n.id) ? { ...n, read: true } : n)) });
+    try { await api('/hub/notifications/read', { method: 'POST', json: { ids: ids || [] } }); }
+    catch (e) { setProblem((e as Error).message || 'Could not mark them read'); }
+    load();
+  };
   const unread = data?.unread || 0;
   return (
     <div className="bell" ref={ref}>
@@ -121,7 +133,10 @@ function Bell() {
       </button>
       {open && (
         <div className="menu right bell-menu" role="menu">
-          <div className="menu-sep bell-head">Notifications{unread > 0 && <button className="linkish tiny" onClick={() => read()}>Mark all read</button>}</div>
+          <div className="menu-sep bell-head"><span>Notifications</span><span className="bell-actions">
+            {unread > 0 && <button className="linkish tiny" onClick={() => read()}>Mark all read</button>}
+            <button className="bell-close" onClick={() => setOpen(false)} aria-label="Close" title="Close"><Icon name="x" size={14} /></button></span></div>
+          {problem && <div className="menu-empty" role="alert">{problem}</div>}
           {!data ? <div className="menu-empty">Loading…</div> : !data.notifications.length ? <div className="menu-empty">Nothing new.</div>
             : data.notifications.map(n => (
               <button key={n.id} role="menuitem" className={`bell-item${n.read ? '' : ' unread'}`} onClick={() => { setOpen(false); read([n.id]); if (n.link) go(n.link); }}>

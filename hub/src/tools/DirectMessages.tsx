@@ -3,7 +3,7 @@
    close), and the full Messages page. Both use the same list and conversation. */
 import { useEffect, useRef, useState } from 'react';
 import { api, type Convo, type DirPerson, type DM } from '../api';
-import { ErrorBox, Icon, Loading, useLoad } from '../ui';
+import { ErrorBox, Icon, Loading } from '../ui';
 import { go, linkProps } from '../router';
 import { timeOf } from './common';
 import { PhoneAlerts } from './PhoneAlerts';
@@ -22,10 +22,44 @@ export function backPath() {
 
 /* ── shared pieces ── */
 
-function useConvos(active: boolean) {
-  const [convos, setConvos] = useState<Convo[] | null>(null);
+/* Kept between openings, and fetched once the Hub has loaded, so the box opens
+   on what was there last time instead of "Loading…" while the server wakes up */
+const KEEP = 'hub_dm_cache';
+let convoCache: Convo[] | null = (() => { try { return JSON.parse(sessionStorage.getItem(KEEP) || 'null'); } catch { return null; } })();
+let peopleCache: DirPerson[] | null = null;
+let peopleAsking: Promise<DirPerson[]> | null = null;
+function fetchConvos() {
+  return api<{ conversations: Convo[] }>('/hub/messages').then(r => {
+    convoCache = r.conversations; try { sessionStorage.setItem(KEEP, JSON.stringify(r.conversations)); } catch { /* private mode */ }
+    return r.conversations;
+  });
+}
+function fetchPeople(): Promise<DirPerson[]> {
+  if (peopleCache) return Promise.resolve(peopleCache);
+  if (!peopleAsking) peopleAsking = api<{ people: DirPerson[] }>('/hub/directory')
+    .then(r => (peopleCache = r.people)).finally(() => { peopleAsking = null; });
+  return peopleAsking;
+}
+/** Warm both, quietly, a moment after the Hub opens */
+export function prefetchMessages() {
+  const warm = () => { fetchConvos().catch(() => {}); fetchPeople().catch(() => {}); };
+  const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
+  if (idle) idle(warm); else setTimeout(warm, 1500);
+}
+function usePeople(active: boolean, meId: string) {
+  const [people, setPeople] = useState<DirPerson[] | null>(peopleCache);
   const [problem, setProblem] = useState('');
-  const load = () => api<{ conversations: Convo[] }>('/hub/messages').then(r => { setConvos(r.conversations); setProblem(''); }).catch(e => setProblem(e.message));
+  useEffect(() => {
+    if (!active || people) return;
+    fetchPeople().then(setPeople).catch(e => setProblem((e as Error).message || 'Could not load people'));
+  }, [active]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return { people: (people || []).filter(p => p.userId !== meId), ready: !!people, problem };
+}
+
+function useConvos(active: boolean) {
+  const [convos, setConvos] = useState<Convo[] | null>(convoCache);
+  const [problem, setProblem] = useState('');
+  const load = () => fetchConvos().then(c => { setConvos(c); setProblem(''); }).catch(e => setProblem(e.message));
   useEffect(() => {
     if (!active) return;
     load();
@@ -36,7 +70,7 @@ function useConvos(active: boolean) {
 }
 
 /** Type a name to start a conversation. The matches stay inside the box, however many people there are. */
-function NewMessage({ people, onPick }: { people: DirPerson[]; onPick: (id: string) => void }) {
+function NewMessage({ people, onPick, ready = true, problem = '' }: { people: DirPerson[]; onPick: (id: string) => void; ready?: boolean; problem?: string }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
@@ -71,7 +105,7 @@ function NewMessage({ people, onPick }: { people: DirPerson[]; onPick: (id: stri
               <strong>{p.name}</strong>{p.title && <span className="muted"> · {p.title}</span>}
             </li>
           ))}
-          {!hits.length && <li className="muted none">{people.length ? 'Nobody by that name.' : 'Loading people…'}</li>}
+          {!hits.length && <li className="muted none">{problem ? `Could not load people: ${problem}` : ready ? 'Nobody by that name.' : 'Loading people…'}</li>}
         </ul>
       )}
     </div>
@@ -93,8 +127,7 @@ function ConvoList({ convos, withId, onPick }: { convos: Convo[] | null; withId:
 
 export function Messages({ meId, withId }: { meId: string; withId: string }) {
   const { convos, problem, reload } = useConvos(true);
-  const dir = useLoad(() => api<{ people: DirPerson[] }>('/hub/directory'));
-  const people = (dir.data?.people || []).filter(p => p.userId !== meId);
+  const { people, ready, problem: peopleProblem } = usePeople(true, meId);
   const nameOf = (id: string) => people.find(p => p.userId === id)?.name || convos?.find(c => c.userId === id)?.name || '';
   // The full page and the chat box are the same thing: close the box while the page is open
   useEffect(() => { window.dispatchEvent(new Event('hub:dm-hide')); }, []);
@@ -113,7 +146,7 @@ export function Messages({ meId, withId }: { meId: string; withId: string }) {
       <div className={`dm card${withId ? ' has-thread' : ''}`}>
         <aside className="dm-side">
           <PhoneAlerts />
-          <div className="dm-new"><NewMessage people={people} onPick={id => go('/messages/' + id)} /></div>
+          <div className="dm-new"><NewMessage people={people} ready={ready} problem={peopleProblem} onPick={id => go('/messages/' + id)} /></div>
           <div className="dm-list"><ConvoList convos={convos} withId={withId} onPick={id => go('/messages/' + id)} /></div>
         </aside>
         <section className="dm-thread">
@@ -151,8 +184,7 @@ export function ChatDock({ meId, path }: { meId: string; path: string }) {
   const onPage = path === '/messages' || path.startsWith('/messages/');
   const live = s.open && !onPage;
   const { convos, reload } = useConvos(live);
-  const [people, setPeople] = useState<DirPerson[]>([]);
-  useEffect(() => { if (live && !people.length) api<{ people: DirPerson[] }>('/hub/directory').then(r => setPeople(r.people.filter(p => p.userId !== meId))).catch(() => {}); }, [live]);
+  const { people, ready, problem: peopleProblem } = usePeople(live, meId);
   if (!live) return null;
   const unread = (convos || []).reduce((n, c) => n + c.unread, 0);
   const who = s.withId ? (people.find(p => p.userId === s.withId)?.name || convos?.find(c => c.userId === s.withId)?.name || 'Message') : 'Messages';
@@ -172,7 +204,7 @@ export function ChatDock({ meId, path }: { meId: string; path: string }) {
         ? <div className="dock-body dm-thread"><Thread key={s.withId} withId={s.withId} name={who} onChange={reload} compact /></div>
         : <div className="dock-body">
             <PhoneAlerts compact />
-            <div className="dm-new"><NewMessage people={people} onPick={id => set({ withId: id })} /></div>
+            <div className="dm-new"><NewMessage people={people} ready={ready} problem={peopleProblem} onPick={id => set({ withId: id })} /></div>
             <div className="dm-list"><ConvoList convos={convos} withId="" onPick={id => set({ withId: id })} /></div>
           </div>)}
     </div>

@@ -129,6 +129,8 @@ export function LeadPanel({ lead: l, statuses, onClose, onLogged }:
   const loadCalls = () => { setHistErr(''); api<LeadHistory>(`/hub/sales/leads/${l.id}/history`).then(setHist)
     .catch(e => { setHistErr((e as Error).message); setHist({ entries: [], internalNotes: '', leadNotes: '', partial: true }); }); };
   useEffect(() => { setHist(null); loadCalls(); }, [l.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Esc closes it, as every other pop-up does
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [onClose]);
 
   const rows: [string, React.ReactNode][] = [
     ['Business', l.business], ['Status', l.status], ['Source', l.source],

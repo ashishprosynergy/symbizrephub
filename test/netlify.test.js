@@ -2456,6 +2456,22 @@ describe('scheduled functions', () => {
     const res = await handler({}, {});
     assert.equal(res.statusCode, 200);
   });
+
+  test('sync-flush still sends queued emails when a Zoho step fails (Keturah, 18 Dec)', async () => {
+    const db = require('../src/db'), cfg = require('../src/config'), reminders = require('../src/reminders'), sync = require('../src/sync');
+    const realSend = reminders.sendEmail, realMail = { ...cfg.mail }, realFlush = sync.flushQueue, sent = [];
+    cfg.mail.enabled = true; cfg.mail.host = 'smtp.test';
+    reminders.sendEmail = async (to, subject) => { sent.push({ to, subject }); return { ok: true }; };
+    sync.flushQueue = async () => { throw new Error('Zoho said INVALID_TOKEN'); };
+    try {
+      await db.query('DELETE FROM mail_outbox');
+      await reminders.queueEmail('office@x.test', 'Exit interview to enter in Zoho: Sample Member #0903', '<p>x</p>');
+      await require('../netlify/functions/sync-flush').run();
+      assert.deepEqual(sent.map(m => m.subject), ['Exit interview to enter in Zoho: Sample Member #0903']);
+    } finally {
+      reminders.sendEmail = realSend; Object.assign(cfg.mail, realMail); sync.flushQueue = realFlush;
+    }
+  });
 });
 
 describe('emails', () => {
@@ -3562,6 +3578,12 @@ describe('Symbiz Hub: one sign-in, a workspace per department', () => {
     const server = h.groups.find(g => /broke/.test(g.message));
     assert.equal(server.count, 2, 'the same fault on two leads is one problem'); assert.equal(server.people, 2);
     assert.ok(h.groups.some(g => g.source === 'browser' && /sample crash/.test(g.message)));
+    // Emails stuck in the outbox show there too
+    await db.query('DELETE FROM mail_outbox');
+    await db.query("INSERT INTO mail_outbox (to_addr, subject, html, created_at) VALUES ('office@x.test', 'Sample stuck', '<p>x</p>', now() - interval '2 hours')");
+    const o = J(await invoke('GET', '/hub/leadership/errors?days=7', { token: owner })).outbox;
+    assert.equal(o.waiting, 1); assert.ok(o.oldest);
+    await db.query('DELETE FROM mail_outbox');
   });
 
   test('settings are for Sales admins; the Monday email goes to members once switched on', async () => {

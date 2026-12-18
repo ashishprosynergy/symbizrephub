@@ -38,10 +38,10 @@ export function Select({ value, onChange, children, disabled, required, classNam
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === 'Tab') { setAt(null); if (e.key === 'Escape') btn.current?.focus(); } };
     const away = (e: Event) => { if (!inside(e.target)) setAt(null); };
     document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
-    window.addEventListener('scroll', away, true); window.addEventListener('resize', away);
+    window.addEventListener('scroll', away, true); window.addEventListener('resize', away); window.addEventListener('blur', away);
     const on = list.current?.querySelector<HTMLButtonElement>('button.on') || list.current?.querySelector<HTMLButtonElement>('button');
     on?.focus(); on?.scrollIntoView({ block: 'nearest' });
-    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', away); };
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); window.removeEventListener('scroll', away, true); window.removeEventListener('resize', away); window.removeEventListener('blur', away); };
   }, [at]);
   function open() {
     const r = btn.current!.getBoundingClientRect();

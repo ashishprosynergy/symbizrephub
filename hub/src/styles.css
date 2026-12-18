@@ -485,6 +485,10 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; pad
 @media (min-width: 821px) { .sidenav { position: sticky; top: 60px; height: calc(100vh - 60px); overflow-y: auto; } }
 .sidenav a .pill { margin-left: auto; }
 .menu .bell-head button { width: auto; padding: 0; display: inline; }
+.bell-actions { display: flex; align-items: center; gap: 12px; text-transform: none; letter-spacing: 0; }
+.menu .bell-head .linkish { font-size: 12.5px; padding: 4px 2px; }
+.menu .bell-head .bell-close { display: inline-flex; padding: 4px; border-radius: 6px; color: var(--ink-muted); background: none; border: 0; cursor: pointer; }
+.menu .bell-head .bell-close:hover { background: var(--primary-soft); color: var(--ink); }
 
 /* L10 as a working meeting */
 .live-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--rust); box-shadow: 0 0 0 3px var(--rust-soft); animation: livepulse 1.6s ease-in-out infinite; flex: none; }
