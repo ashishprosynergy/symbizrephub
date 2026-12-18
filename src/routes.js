@@ -4476,7 +4476,18 @@ r.put('/admin/settings', auth.authRequired, auth.requireOffice, wrap(async (req,
     saved[k] = val;
   }
   await audit(req.user.id, 'settings.updated', saved, req.ip);
-  res.json({ ok: true, saved });
+  // Exit interviews that came in while nobody was named go out now
+  let exitsSent = 0;
+  if (saved.exitInterviewNotify) {
+    exitsSent = await exits.requeueUnsent().catch(e => { console.error('[exit] could not requeue:', e.message); return 0; });
+    if (exitsSent) {
+      const site = netlifySite(req);
+      if (!(site && await kickBackground(site, 'exit-background'))) {
+        await exits.processExits({ budgetMs: 8000 }).catch(e => console.error('[exit] filing failed:', e.message));
+      }
+    }
+  }
+  res.json({ ok: true, saved, ...(exitsSent ? { exitsSent } : {}) });
 }));
 
 /* ═══════════ ACCESS & SECURITY (owner) ═══════════

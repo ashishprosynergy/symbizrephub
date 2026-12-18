@@ -5328,7 +5328,8 @@ function accessSectionBody(sec){
       <div class="field" style="margin-top:14px"><label>Email each exit interview to</label>
         <input type="text" placeholder="name@symbiz.org" value="${esc(s.exitInterviewNotify || '')}" onchange="setSetting('exitInterviewNotify', this.value.trim())"></div>
       <div class="row-sub">When a rep records an exit interview, these people get an email with the member, the ring and what was said,
-        so the membership can be ended in Zoho. The interview itself is already saved in Zoho.</div>
+        so the membership can be ended in Zoho. The interview itself is already saved in Zoho.
+        Any that came in while nobody was named here are emailed as soon as an address is saved.</div>
       <div class="field" style="margin-top:14px"><label>Save each exit interview form in this Google Drive folder</label>
         <input type="text" placeholder="https://drive.google.com/drive/folders/…" value="${esc(s.exitInterviewFolder || '')}" onchange="setSetting('exitInterviewFolder', this.value.trim())"></div>
       <div class="row-sub">The filled-in form (PDF) is saved there and attached to the member in Zoho. Uses the Google Drive script

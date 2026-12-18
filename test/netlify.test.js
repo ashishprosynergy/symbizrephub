@@ -831,6 +831,46 @@ describe('netlify function handler', () => {
     }
   });
 
+  test('an exit interview with nobody named to email waits, and goes once an address is saved (Keturah, 17 Dec)', async () => {
+    const cfg = require('../src/config'), reminders = require('../src/reminders');
+    const realSend = reminders.sendEmail, realMail = { ...cfg.mail }, sent = [];
+    cfg.mail.enabled = true; cfg.mail.host = 'smtp.test';
+    reminders.sendEmail = async (to, subject, html, opts = {}) => { sent.push({ to, subject }); return { ok: true }; };
+    try {
+      await db.query("DELETE FROM mail_outbox"); await db.query("DELETE FROM exit_forms");
+      await db.q.setSetting('exitInterviewNotify', '');
+      store.attachments = [];
+      const ring = J(await invoke('POST', '/rings', { token: repToken, body: { name: 'Waiting Ring', facFreq: 'Quarterly', memFreq: 'Annual' } }));
+      const res = await invoke('POST', '/activities', { token: repToken,
+        body: { ringId: ring.id, memberId: 'C91', memberName: 'Sample Member #0901', type: 'Exit Interview', date: '2026-12-17', outcome: 'Connected',
+          notes: 'Reason for leaving: Cost of membership', exit: { reasonCategory: 'Cost of membership', wouldReturn: 'Maybe' } } });
+      assert.equal(res.statusCode, 201, res.body);
+      assert.equal(store.attachments.length, 1, 'the form is still filed in Zoho');
+      const exitMail = () => sent.filter(m => /Exit interview/.test(m.subject));
+      assert.equal(exitMail().length, 0, 'nobody to email yet');
+      assert.deepEqual((await db.query("SELECT status FROM exit_forms")).map(r => r.status), ['no-recipient'], 'it waits, not marked done');
+      // One filed before this was kept: marked done with the email skipped
+      await db.query("INSERT INTO exit_forms (member_id, payload, status, tries, result) VALUES ($1,$2,'done',1,$3)",
+        ['C92', JSON.stringify({ memberId: 'C92', memberName: 'Test Member #0902', date: '2026-12-16', exit: { reasonLeaving: 'Moving' } }),
+          JSON.stringify({ zoho: { ok: true, id: 'A1' }, drive: { ok: true, skipped: 'no Drive folder chosen' }, email: { ok: true, skipped: 'nobody to email' } })]);
+      const saved = await invoke('PUT', '/admin/settings', { token: officeToken, body: { exitInterviewNotify: 'office@x.test' } });
+      assert.equal(saved.statusCode, 200, saved.body);
+      assert.equal(J(saved).exitsSent, 2);
+      assert.deepEqual(exitMail().map(s => s.subject).sort(),
+        ['Exit interview to enter in Zoho: Sample Member #0901', 'Exit interview to enter in Zoho: Test Member #0902']);
+      assert.ok(exitMail().every(s => s.to === 'office@x.test'));
+      assert.equal(store.attachments.length, 1, 'the form is not attached in Zoho a second time');
+      assert.ok((await db.query("SELECT status FROM exit_forms")).every(r => r.status === 'done'));
+      // Saving again sends nothing twice
+      sent.length = 0;
+      await invoke('PUT', '/admin/settings', { token: officeToken, body: { exitInterviewNotify: 'office@x.test' } });
+      assert.equal(sent.length, 0);
+    } finally {
+      reminders.sendEmail = realSend; Object.assign(cfg.mail, realMail);
+      await db.q.setSetting('exitInterviewNotify', '');
+    }
+  });
+
   test('Email buttons: everyone, reps too, learns whether to open Gmail', async () => {
     const prefs = async () => J(await invoke('GET', '/auth/me', { token: repToken })).prefs;
     assert.equal((await prefs()).myEmailLinks, 'app');

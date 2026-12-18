@@ -26,6 +26,7 @@ const QUESTIONS = [
   ['other', 'Any other comments or suggestions?'],
 ];
 
+const NOBODY = 'nobody to email';
 const usDate = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[2]}/${m[3]}/${m[1]}` : String(d || ''); };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -93,15 +94,38 @@ async function fileOne(row) {
     const pending = ['zoho', 'drive'].some(k => done[k] && !done[k].ok);
     if (!pending || last) await step('email', () => notify(p, pdf, name, done));
   }
+  // Nobody named in Settings yet: the email waits for them rather than being
+  // dropped, and goes when an address is saved (Keturah, 17 Dec: an exit
+  // interview came in and no email followed).
+  if (done.email && done.email.skipped === NOBODY) {
+    delete done.email;
+    await query("UPDATE exit_forms SET status = 'no-recipient', tries = tries + 1, result = $1 WHERE id = $2", [JSON.stringify(done), row.id]);
+    return { id: row.id, ok: false, done, waiting: NOBODY };
+  }
   const ok = ['zoho', 'drive', 'email'].every(k => !done[k] || done[k].ok) && done.email;
   await query('UPDATE exit_forms SET status = $1, tries = tries + 1, result = $2 WHERE id = $3',
     [ok ? 'done' : (row.tries + 1 >= 3 ? 'failed' : 'pending'), JSON.stringify(done), row.id]);
   return { id: row.id, ok, done };
 }
 
+/** Exit interviews whose email had nobody to go to, put back in the queue once
+ *  someone is named. Includes those filed before this was kept (marked done,
+ *  email "skipped"), from the last 60 days. */
+async function requeueUnsent() {
+  const since = new Date(Date.now() - 60 * 864e5).toISOString();
+  const rows = await query("SELECT id, result FROM exit_forms WHERE (status = 'no-recipient' OR (status = 'done' AND result LIKE $1)) AND created_at > $2",
+    ['%' + NOBODY + '%', since]).catch(() => []);
+  for (const r of rows) {
+    let done = {}; try { done = JSON.parse(r.result || '{}') || {}; } catch (_) { done = {}; }
+    delete done.email;
+    await query("UPDATE exit_forms SET status = 'pending', tries = 0, result = $1 WHERE id = $2", [JSON.stringify(done), r.id]);
+  }
+  return rows.length;
+}
+
 async function notify(p, pdf, name, done) {
   const list = String(await setting('exitInterviewNotify', '')).split(/[\s,;]+/).filter(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
-  if (!list.length) return { skipped: 'nobody to email' };
+  if (!list.length) return { skipped: NOBODY };
   const a = answers(p.exit);
   const row = (k, v) => v ? `<tr><td style="padding:4px 14px 4px 0;color:#6B7468;vertical-align:top;white-space:nowrap">${esc(k)}</td><td style="padding:4px 0">${esc(v)}</td></tr>` : '';
   const said = QUESTIONS.map(([k, label]) => a[k] ? `<p style="margin:10px 0 2px;font-weight:600;font-size:13.5px">${esc(label)}</p><p style="margin:0;font-size:14px">${esc(a[k])}</p>` : '').join('');
@@ -147,4 +171,4 @@ async function processExits({ budgetMs = 20000 } = {}) {
   return { filed: out.filter(x => x.ok).length, waiting: out.filter(x => !x.ok).length };
 }
 
-module.exports = { queueExit, processExits, pdfFor, folderId, QUESTIONS };
+module.exports = { queueExit, processExits, requeueUnsent, pdfFor, folderId, QUESTIONS };
