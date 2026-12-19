@@ -543,8 +543,8 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
     return (
       <>
         <Card title="The weekly L10 meeting" action={d.canManage && !editSchedule ? <button className="btn ghost small" onClick={() => setEditSchedule(true)}><Icon name="gear" size={14} /> Day, time and link</button> : undefined}>
-          {editSchedule ? <ScheduleForm s={s} onCancel={() => setEditSchedule(false)}
-            onSave={json => act(async () => { await api(`/hub/ws/${ws}/l10/schedule`, { method: 'PUT', json }); setEditSchedule(false); })} /> : (
+          {editSchedule ? <ScheduleForm s={s} meet={!!d.meet} onCancel={() => setEditSchedule(false)}
+            onSave={json => act(async () => { const r = await api<{ warning?: string }>(`/hub/ws/${ws}/l10/schedule`, { method: 'PUT', json }); setEditSchedule(false); if (r.warning) setTimeout(() => alert(r.warning), 0); })} /> : (
             <div className="l10-when">
               <div>
                 <div className="l10-when-big">Every {DAYS[s.day]} at {clockOf(s.time)}</div>
@@ -557,7 +557,7 @@ function MeetingRunner({ ws, d, team, act }: { ws: string; d: L10Data; team: WsT
               </div>
             </div>
           )}
-          {!s.link && !editSchedule && <p className="small muted">{d.canManage ? 'Add the Google Meet link under "Day, time and link" so everyone joins from here.' : 'No video link yet: a manager adds it.'}</p>}
+          {!s.link && !editSchedule && <p className="small muted">{d.canManage ? (d.meet ? 'Save the day and time under "Day, time and link" and the hub makes the weekly Google Meet.' : 'Add the Google Meet link under "Day, time and link" so everyone joins from here.') : 'No video link yet: a manager adds it.'}</p>}
           <p className="small muted">Starting the meeting tells everyone in the workspace. Whoever starts it presents: they move the agenda and everyone's screen follows. They can hand over to someone else, or pause and pick it up later.</p>
         </Card>
         <div className="stats">
@@ -758,8 +758,20 @@ function AgendaEditor({ sections, onSave, onCancel }: { sections: AgendaSection[
   );
 }
 
-function ScheduleForm({ s, onSave, onCancel }: { s: L10Schedule; onSave: (s: L10Schedule) => void; onCancel: () => void }) {
+function ScheduleForm({ s, meet, onSave, onCancel }: { s: L10Schedule; meet: boolean; onSave: (s: L10Schedule) => void; onCancel: () => void }) {
   const [f, setF] = useState(s);
+  if (meet) return (
+    <form className="form-grid" onSubmit={e => { e.preventDefault(); onSave(f); }}>
+      <label>Day<Select value={f.day} onChange={e => setF({ ...f, day: Number(e.target.value) })}>{DAYS.map((x, i) => <option key={x} value={i}>{x}</option>)}</Select></label>
+      <label>Time (Eastern)<input type="time" value={f.time} onChange={e => setF({ ...f, time: e.target.value })} /></label>
+      <label>Minutes<input type="number" min={30} max={180} value={f.minutes} onChange={e => setF({ ...f, minutes: Number(e.target.value) })} /></label>
+      <label className="wide">Video link <span className="muted">(leave as it is for Google Meet)</span>
+        <input value={f.link} onChange={e => setF({ ...f, link: e.target.value.trim() })} placeholder="A weekly Google Meet is made for you" />
+        <span className="tiny muted">The hub makes one Google Meet that repeats every week, on the Symbiz meetings calendar with the team invited. Changing the day or time moves it. Paste another link to use that instead.</span>
+      </label>
+      <div className="wide"><button className="btn primary">Save</button> <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button></div>
+    </form>
+  );
   return (
     <form className="form-grid" onSubmit={e => { e.preventDefault(); onSave(f); }}>
       <label>Day<Select value={f.day} onChange={e => setF({ ...f, day: Number(e.target.value) })}>{DAYS.map((x, i) => <option key={x} value={i}>{x}</option>)}</Select></label>

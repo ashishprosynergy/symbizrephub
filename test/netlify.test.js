@@ -4674,3 +4674,91 @@ describe('member numbers stay with member names', () => {
     assert.match(sms, /Sample Member #0101, Test Member #0202, Sample Ring 7/);
   });
 });
+
+describe('Google Meet for hub meetings, made by the Symbiz meetings account (Jeremy, 16 Dec)', () => {
+  const { handler } = require('../netlify/functions/api');
+  const auth = require('../src/auth');
+  const access = require('../src/access');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path}`, rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: {}, body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const J = r => JSON.parse(r.body);
+  const owner = auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+  const MS = '/hub/ws/member-support';
+  const calls = [];
+  let server, fail = false;
+
+  before(async () => {
+    // Stands in for the Apps Script web app in the meetings account
+    server = http.createServer((req, res) => {
+      let raw = ''; req.on('data', c => { raw += c; });
+      req.on('end', () => {
+        const b = JSON.parse(raw); calls.push(b);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (fail) return res.end(JSON.stringify({ ok: false, error: 'Calendar is busy' }));
+        res.end(JSON.stringify(b.action === 'create' ? { ok: true, id: 'EV' + calls.length, link: 'https://meet.google.com/sam-ple-' + calls.length } : { ok: true }));
+      });
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    await db.q.setSetting('owner_user_id', 'adm1'); access.clear();
+    await db.q.setSetting('gmeet', JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/exec`, email: 'meetings@example.test' }));
+  });
+  after(async () => {
+    server.close();
+    await db.query('DELETE FROM hub_meetings'); await db.query('DELETE FROM hub_notifications');
+    for (const k of ['gmeet', 'owner_user_id', 'l10:member-support']) await db.q.setSetting(k, '');
+    access.clear();
+  });
+
+  test('a meeting with no link gets a Meet; moving it moves the event; removing it removes the event', async () => {
+    const made = await invoke('POST', `${MS}/meetings`, { token: owner, body: { title: 'Sample huddle', startsAt: '2027-01-05T15:00:00Z', minutes: 30 } });
+    assert.equal(made.statusCode, 201, made.body);
+    const m = J(made);
+    assert.match(m.link, /^https:\/\/meet\.google\.com\/sam-ple-/);
+    const c = calls.find(x => x.action === 'create');
+    assert.deepEqual([c.title, c.start, c.end], ['Sample huddle', '2027-01-05T15:00:00.000Z', '2027-01-05T15:30:00.000Z']);
+    assert.ok(c.key, 'the script key is sent');
+    assert.equal(J(await invoke('GET', `${MS}/meetings`, { token: owner })).meet, true);
+
+    await invoke('PUT', `${MS}/meetings/${m.id}`, { token: owner, body: { startsAt: '2027-01-06T15:00:00Z' } });
+    const u = calls.find(x => x.action === 'update');
+    assert.deepEqual([u.id, u.start], [c && 'EV' + (calls.indexOf(c) + 1), '2027-01-06T15:00:00.000Z']);
+
+    await invoke('DELETE', `${MS}/meetings/${m.id}`, { token: owner });
+    assert.ok(calls.some(x => x.action === 'delete' && x.id === u.id));
+
+    // A link pasted in by hand is kept, and Google is not asked
+    const n = calls.length;
+    const own = J(await invoke('POST', `${MS}/meetings`, { token: owner, body: { title: 'Zoom one', startsAt: '2027-01-07T15:00:00Z', link: 'https://zoom.us/j/123' } }));
+    assert.equal(own.link, 'https://zoom.us/j/123');
+    assert.equal(calls.length, n);
+  });
+
+  test('if Google says no, the meeting is still saved, with a warning', async () => {
+    fail = true;
+    try {
+      const r = await invoke('POST', `${MS}/meetings`, { token: owner, body: { title: 'Sample review', startsAt: '2027-01-08T15:00:00Z' } });
+      assert.equal(r.statusCode, 201);
+      assert.equal(J(r).link, '');
+      assert.match(J(r).warning, /Calendar is busy/);
+    } finally { fail = false; }
+  });
+
+  test('the weekly L10 gets one repeating Meet on Eastern time; a new day moves it', async () => {
+    const r = J(await invoke('PUT', `${MS}/l10/schedule`, { token: owner, body: { day: 2, time: '09:00', minutes: 90, link: '' } }));
+    assert.match(r.link, /^https:\/\/meet\.google\.com\//);
+    const c = calls.filter(x => x.action === 'create').pop();
+    assert.deepEqual([c.timeZone, c.recurrence, c.start.slice(10)], ['America/New_York', ['RRULE:FREQ=WEEKLY;BYDAY=TU'], 'T09:00:00']);
+    // Saving the same again keeps the same Meet
+    const n = calls.length;
+    assert.equal(J(await invoke('PUT', `${MS}/l10/schedule`, { token: owner, body: { day: 2, time: '09:00', minutes: 90, link: r.link } })).link, r.link);
+    assert.equal(calls.length, n);
+    // A new day: the old event goes, a new one is made
+    const moved = J(await invoke('PUT', `${MS}/l10/schedule`, { token: owner, body: { day: 3, time: '09:00', minutes: 90, link: r.link } }));
+    assert.notEqual(moved.link, r.link);
+    assert.ok(calls.slice(n).some(x => x.action === 'delete'));
+    assert.deepEqual(calls.filter(x => x.action === 'create').pop().recurrence, ['RRULE:FREQ=WEEKLY;BYDAY=WE']);
+  });
+});

@@ -116,7 +116,7 @@ export function App() {
       { path: '/leadership/access', label: 'People & access', icon: 'people', group: 'Setup', also: ['/leadership/people'] },
       { path: '/leadership/activity', label: 'User activity', icon: 'list', group: 'Setup' },
     ] : []),
-    ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/settings/email', '/leadership/audit', '/leadership/health'] }] : []),
+    ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/settings/email', '/leadership/settings/meet', '/leadership/audit', '/leadership/health'] }] : []),
   ] : [];
 
   let page;
@@ -139,6 +139,7 @@ export function App() {
       : path === '/leadership/scorecards' ? <Scorecards />
       : path === '/leadership/team' ? <TeamPerformance />
       : path === '/leadership/settings/email' && ws.role === 'admin' ? <LeadershipSettings tab="email" />
+      : path === '/leadership/settings/meet' && ws.role === 'admin' ? <LeadershipSettings tab="meet" />
         : (path === '/leadership/settings' || path === '/leadership/audit') && ws.role === 'admin' ? <LeadershipSettings tab="audit" />
           : (path === '/leadership/settings/health' || path === '/leadership/health') && ws.role === 'admin' ? <LeadershipSettings tab="health" /> : <NotFound />;
   } else if (ws.key === 'sales') {

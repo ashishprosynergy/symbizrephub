@@ -21,6 +21,7 @@
  * access across workspaces, and the audit log.
  */
 const { query, one, audit } = require('../db');
+const gmeet = require('../lib/gmeet');
 
 const ORG = 'symbiz';
 const KINDS = ['rock', 'todo', 'issue', 'headline'];
@@ -382,7 +383,7 @@ function mount(r, deps) {
       values: [...values.map(v => ({ measureId: v.measure_id, week: dayOf(v.week), value: num(v.value) })), ...auto],
       meetings: await meetingsOut(meetings),
       live: live ? await meetingOut1(live) : null,
-      schedule, agenda, votesEach: VOTES_EACH, todoRate: rate, sources: SOURCES, stamp: pulse.stamp,
+      schedule, meet: await gmeet.connected(), agenda, votesEach: VOTES_EACH, todoRate: rate, sources: SOURCES, stamp: pulse.stamp,
       canManage: atLeast(req, 'manager'), canEdit: atLeast(req, 'member'),
     });
   }));
@@ -413,9 +414,30 @@ function mount(r, deps) {
     const link = clean(b.link, 500);
     if (link && !/^https:\/\/\S+$/.test(link)) return res.status(400).json({ error: 'The video link should start with https://' });
     const schedule = { day, time, minutes: Math.max(30, Math.min(180, Number(b.minutes) || 90)), link };
+    // The weekly L10 gets one standing Google Meet, on the Symbiz meetings calendar, the team invited.
+    // A new day or time moves it; a link pasted in by hand replaces it.
+    const before = await scheduleOf(req.params.key);
+    const ours = before.gcalId && before.link && (!link || link === before.link);
+    const same = ours && before.day === day && before.time === time && before.minutes === schedule.minutes;
+    let warning;
+    if (same) { schedule.link = before.link; schedule.gcalId = before.gcalId; }
+    else {
+      if (before.gcalId) await gmeet.remove(before.gcalId).catch(e => console.error('[l10] Google Meet remove:', e.message));
+      if ((!link || ours) && b.makeMeet !== false) {
+        try {
+          const people = await peopleIn(req.params.key);
+          const made = await gmeet.create({ title: `${byKey[req.params.key] ? byKey[req.params.key].name + ' ' : ''}L10`, weekly: { day, time },
+            minutes: schedule.minutes, guests: people.length <= 40 ? people.map(p => p.email) : [] });
+          if (made) { schedule.link = made.link; schedule.gcalId = made.id; }
+        } catch (e) {
+          console.error('[l10] Google Meet:', e.message);
+          warning = `Saved, but Google Meet did not make a link (${e.message}). Paste one in, or try again later.`;
+        }
+      }
+    }
     await require('../db').q.setSetting(`l10:${req.params.key}`, JSON.stringify(schedule));
     await audit(req.user.id, 'hub.l10.schedule', { ws: req.params.key, ...schedule }, req.ip);
-    res.json(schedule);
+    res.json({ ...schedule, warning });
   }));
 
   /** The team's agenda: which sections, in what order, for how long */
@@ -699,7 +721,7 @@ function mount(r, deps) {
     const from = isoDay(req.query.from) || addDays(-30), to = isoDay(req.query.to) || addDays(120);
     const rows = await query(`SELECT * FROM hub_meetings WHERE org_id = $1 AND ws = $2 AND starts_at >= $3 AND starts_at < $4 AND removed_at IS NULL
       ORDER BY starts_at`, [ORG, req.params.key, from + 'T00:00:00Z', nextDay(to) + 'T05:00:00Z']);
-    res.json({ meetings: await meetingsOut(rows), canEdit: atLeast(req, 'member') });
+    res.json({ meetings: await meetingsOut(rows), canEdit: atLeast(req, 'member'), meet: await gmeet.connected() });
   }));
 
   r.post('/hub/ws/:key/meetings', ...tool('member'), wrap(async (req, res) => {
@@ -711,16 +733,28 @@ function mount(r, deps) {
     const link = clean(b.link, 500);
     if (link && !/^https:\/\/\S+$/.test(link)) return res.status(400).json({ error: 'The meeting link should start with https://' });
     const minutes = Math.max(5, Math.min(480, Number(b.minutes) || (b.kind === 'l10' ? 90 : 60)));
-    const [row] = await query(`INSERT INTO hub_meetings (org_id, ws, kind, title, starts_at, minutes, link, notes, created_by)
+    let [row] = await query(`INSERT INTO hub_meetings (org_id, ws, kind, title, starts_at, minutes, link, notes, created_by)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
     [ORG, key, b.kind === 'l10' ? 'l10' : 'meeting', title, startsAt.toISOString(), minutes, link || null, clean(b.notes, 4000) || null, req.user.id]);
     const people = await peopleIn(key);
+    // No link given: Google Meet makes one, on the Symbiz meetings calendar, with the team invited
+    let warning;
+    if (!link && b.makeMeet !== false) {
+      try {
+        const guests = b.invite !== false && people.length <= 40 ? people.map(p => p.email) : [];
+        const made = await gmeet.create({ title, startsAt, minutes, notes: clean(b.notes, 4000), guests });
+        if (made) [row] = await query('UPDATE hub_meetings SET link = $2, gcal_id = $3 WHERE id = $1 RETURNING *', [row.id, made.link, made.id]);
+      } catch (e) {
+        console.error('[meetings] Google Meet:', e.message);
+        warning = `The meeting is saved, but Google Meet did not make a link (${e.message}). Paste one in, or try again later.`;
+      }
+    }
     if (b.invite !== false && people.length <= 40) {
       const when = startsAt.toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       await notify(people.map(p => p.userId), { ws: key, by: req.user.id, link: linkFor(key, 'meetings'), text: `${req.user.name} set up "${title}", ${when}` });
     }
     await audit(req.user.id, 'hub.meeting.add', { ws: key, id: row.id }, req.ip);
-    res.status(201).json(meetingOut(row));
+    res.status(201).json({ ...meetingOut(row), warning });
   }));
 
   r.put('/hub/ws/:key/meetings/:id', ...tool('member'), wrap(async (req, res) => {
@@ -785,6 +819,11 @@ function mount(r, deps) {
       : await query(`UPDATE hub_meetings SET title=$2, starts_at=$3, minutes=$4, link=$5, notes=$6, started_at=$7, ended_at=$8, step=$9, times=$10,
       presenter=$11, paused_at=$12 WHERE id = $1 RETURNING *`, [m.id, set.title, set.starts_at, set.minutes, set.link, set.notes, set.started_at, set.ended_at,
         step, times, presenter, pausedAt]);
+    // Moved or renamed: the Google Calendar event follows, if the hub made one
+    if (!onlyRating && m.gcal_id && (set.title !== m.title || +new Date(set.starts_at) !== +new Date(m.starts_at) || set.minutes !== Number(m.minutes))) {
+      await gmeet.update(m.gcal_id, { title: set.title, startsAt: set.starts_at, minutes: set.minutes, notes: set.notes })
+        .catch(e => console.error('[meetings] Google Meet update:', e.message));
+    }
     if (b.presenter !== undefined && presenter !== (m.presenter || m.created_by) && presenter !== req.user.id) {
       await notify([presenter], { ws: key, by: req.user.id, link: linkFor(key, 'l10'), text: `${req.user.name} handed the ${byKey[key].name} L10 over to you. You move the agenda now.` });
     }
@@ -822,6 +861,8 @@ function mount(r, deps) {
     if (!atLeast(req, 'manager') && m.created_by !== req.user.id) return res.status(403).json({ error: 'Only whoever set it up or a manager can remove it' });
     // Hidden, not deleted: the notes, attendance and ratings stay in the database
     await query('UPDATE hub_meetings SET removed_at = now(), removed_by = $2 WHERE id = $1', [m.id, req.user.id]);
+    // Off the calendar too, so nobody is left waiting in an empty Meet
+    if (m.gcal_id) await gmeet.remove(m.gcal_id).catch(e => console.error('[meetings] Google Meet remove:', e.message));
     await audit(req.user.id, 'hub.meeting.remove', { ws: req.params.key, id: m.id, title: m.title }, req.ip);
     res.json({ ok: true });
   }));
@@ -1010,6 +1051,24 @@ function mount(r, deps) {
 
   /* ── Leadership ── */
   const lead = min => requireWorkspace('leadership', min);
+
+  /** Google Meet for hub meetings: the script for the meetings account, and whether it is connected */
+  r.get('/hub/leadership/meet', ...lead('admin'), wrap(async (req, res) => {
+    const s = await gmeet.state();
+    res.json({ connected: !!(s && s.url), email: (s && s.email) || '', since: (s && s.at) || null, script: await gmeet.scriptSource() });
+  }));
+  r.put('/hub/leadership/meet', ...lead('admin'), wrap(async (req, res) => {
+    try {
+      const out = await gmeet.connect(req.body && req.body.url);
+      await audit(req.user.id, 'hub.meet.connect', { email: out.email }, req.ip);
+      res.json({ ok: true, email: out.email });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  }));
+  r.delete('/hub/leadership/meet', ...lead('admin'), wrap(async (req, res) => {
+    await gmeet.disconnect();
+    await audit(req.user.id, 'hub.meet.disconnect', {}, req.ip);
+    res.json({ ok: true });
+  }));
 
   /** Every department's numbers on one page */
   r.get('/hub/leadership/overview', ...lead('viewer'), wrap(async (req, res) => {

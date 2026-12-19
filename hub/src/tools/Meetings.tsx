@@ -9,10 +9,11 @@ const localInput = (d: Date) => new Date(+d - d.getTimezoneOffset() * 60000).toI
 const nextHour = () => { const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); return d; };
 
 export function Meetings({ ws, wsName }: { ws: string; wsName: string }) {
-  const list = useLoad(() => api<{ meetings: Meeting[]; canEdit: boolean }>(`/hub/ws/${ws}/meetings?from=${addDaysIso(todayIso(), -60)}&to=${addDaysIso(todayIso(), 180)}`), [ws]);
+  const list = useLoad(() => api<{ meetings: Meeting[]; canEdit: boolean; meet?: boolean }>(`/hub/ws/${ws}/meetings?from=${addDaysIso(todayIso(), -60)}&to=${addDaysIso(todayIso(), 180)}`), [ws]);
   const team = useWsTeam(ws);
   const [form, setForm] = useState<{ title: string; when: string; minutes: string; link: string; notes: string } | null>(null);
   const [problem, setProblem] = useState('');
+  const [note, setNote] = useState('');
   const [past, setPast] = useState(false);
   const now = Date.now();
   const all = list.data?.meetings || [];
@@ -22,8 +23,9 @@ export function Meetings({ ws, wsName }: { ws: string; wsName: string }) {
     if (!form) return;
     setProblem('');
     try {
-      await api(`/hub/ws/${ws}/meetings`, { method: 'POST', json: { title: form.title, startsAt: new Date(form.when).toISOString(), minutes: Number(form.minutes), link: form.link, notes: form.notes } });
+      const made = await api<Meeting & { warning?: string }>(`/hub/ws/${ws}/meetings`, { method: 'POST', json: { title: form.title, startsAt: new Date(form.when).toISOString(), minutes: Number(form.minutes), link: form.link, notes: form.notes } });
       setForm(null); list.reload();
+      setNote(made.warning || (meet && !form.link.trim() && made.link ? 'Google Meet link made, and the team invited from the Symbiz meetings calendar.' : ''));
     } catch (e) { setProblem((e as Error).message); }
   }
   async function remove(m: Meeting) {
@@ -31,6 +33,7 @@ export function Meetings({ ws, wsName }: { ws: string; wsName: string }) {
     try { await api(`/hub/ws/${ws}/meetings/${m.id}`, { method: 'DELETE' }); list.reload(); } catch (e) { setProblem((e as Error).message); }
   }
   const canEdit = !!list.data?.canEdit;
+  const meet = !!list.data?.meet;
   return (
     <div className="page">
       <div className="page-head">
@@ -42,16 +45,20 @@ export function Meetings({ ws, wsName }: { ws: string; wsName: string }) {
         </div>
       </div>
       {(list.error || problem) && <ErrorBox error={list.error || problem} />}
+      {note && <div className="note" role="status">{note} <button className="linkish" onClick={() => setNote('')}>OK</button></div>}
       {form && (
         <Card title="New meeting">
           <form className="form-grid" onSubmit={e => { e.preventDefault(); save(); }}>
             <label>Name<input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Weekly sales huddle" autoFocus required /></label>
             <label>When<input type="datetime-local" value={form.when} onChange={e => setForm({ ...form, when: e.target.value })} required /></label>
             <label>Minutes<input type="number" min={5} max={480} value={form.minutes} onChange={e => setForm({ ...form, minutes: e.target.value })} /></label>
-            <label className="wide">Video link
+            {meet ? <label className="wide">Video link <span className="muted">(leave empty for Google Meet)</span>
+              <input value={form.link} onChange={e => setForm({ ...form, link: e.target.value })} placeholder="A Google Meet link is made for you" />
+              <span className="tiny muted">Left empty, the hub makes a Google Meet link and invites the team from the Symbiz meetings calendar. Paste a Zoom or other link to use that instead.</span></label>
+            : <label className="wide">Video link
               <span className="inline-form"><input value={form.link} onChange={e => setForm({ ...form, link: e.target.value })} placeholder="https://meet.google.com/…" />
                 <a className="btn" href="https://meet.google.com/new" target="_blank" rel="noreferrer">Make a Google Meet <Icon name="external" size={14} /></a></span>
-              <span className="tiny muted">"Make a Google Meet" opens a new meeting in Google; copy its link back here.</span></label>
+              <span className="tiny muted">"Make a Google Meet" opens a new meeting in Google; copy its link back here.</span></label>}
             <label className="wide">Agenda or notes<textarea rows={3} value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} /></label>
             <div className="wide"><button className="btn primary" disabled={!form.title.trim()}>Save and tell the team</button>{' '}
               <button type="button" className="btn ghost" onClick={() => setForm(null)}>Cancel</button></div>

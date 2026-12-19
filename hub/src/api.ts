@@ -146,7 +146,7 @@ export interface L10Data {
   values: { measureId: number; week: string; value: number | null; auto?: boolean }[];
   meetings: Meeting[]; live: Meeting | null; canManage: boolean; canEdit: boolean;
   schedule: L10Schedule; todoRate: { done: number; total: number }; sources: Record<string, string>; stamp: string;
-  agenda: AgendaSection[]; votesEach: number;
+  agenda: AgendaSection[]; votesEach: number; meet?: boolean;
 }
 export interface ChatMsg { id: number; userId: string; name: string; body: string; deleted: boolean; at: string }
 export interface DM { id: number; from: string; to: string; body: string; deleted: boolean; read: boolean; at: string; edited?: boolean }

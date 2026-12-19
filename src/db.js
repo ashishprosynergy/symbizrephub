@@ -634,6 +634,8 @@ ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS agenda TEXT;
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS shared_notes TEXT;
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS presenter TEXT;
 ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ;
+-- The Google Calendar event that carries its Meet link, when the hub made one
+ALTER TABLE hub_meetings ADD COLUMN IF NOT EXISTS gcal_id TEXT;
 -- One row per person for who is in a meeting, each issue vote and each meeting rating, so a whole room clicking at once never overwrites itself
 CREATE TABLE IF NOT EXISTS hub_marks (
   kind        TEXT NOT NULL,

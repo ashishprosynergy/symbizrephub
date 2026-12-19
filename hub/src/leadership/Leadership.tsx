@@ -156,17 +156,68 @@ const ACTION: Record<string, string> = {
 };
 
 /* ── Settings: the audit log and system health, for Leadership admins ── */
-function SettingsTabs({ on }: { on: 'audit' | 'health' | 'email' }) {
+type SettingsTab = 'audit' | 'health' | 'email' | 'meet';
+function SettingsTabs({ on }: { on: SettingsTab }) {
   return (
     <div className="seg tabs" role="tablist" aria-label="Settings">
       <a role="tab" aria-selected={on === 'audit'} className={`seg-link${on === 'audit' ? ' on' : ''}`} {...linkProps('/leadership/settings')}>Audit log</a>
       <a role="tab" aria-selected={on === 'health'} className={`seg-link${on === 'health' ? ' on' : ''}`} {...linkProps('/leadership/settings/health')}>System health</a>
       <a role="tab" aria-selected={on === 'email'} className={`seg-link${on === 'email' ? ' on' : ''}`} {...linkProps('/leadership/settings/email')}>Weekly email</a>
+      <a role="tab" aria-selected={on === 'meet'} className={`seg-link${on === 'meet' ? ' on' : ''}`} {...linkProps('/leadership/settings/meet')}>Google Meet</a>
     </div>
   );
 }
-export function LeadershipSettings({ tab }: { tab: 'audit' | 'health' | 'email' }) {
-  return tab === 'health' ? <SystemHealth inSettings /> : tab === 'email' ? <WeeklyEmail /> : <AuditLog inSettings />;
+export function LeadershipSettings({ tab }: { tab: SettingsTab }) {
+  return tab === 'health' ? <SystemHealth inSettings /> : tab === 'email' ? <WeeklyEmail /> : tab === 'meet' ? <GoogleMeet /> : <AuditLog inSettings />;
+}
+
+/** Google Meet for hub meetings (Jeremy, 16 Dec): a short script in the Symbiz meetings account makes each meeting's link */
+function GoogleMeet() {
+  type Info = { connected: boolean; email: string; since: string | null; script: string };
+  const info = useLoad(() => api<Info>('/hub/leadership/meet'), []);
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [copied, setCopied] = useState(false);
+  async function connect(off = false) {
+    setBusy(true); setProblem('');
+    try {
+      if (off) { if (!confirm('Stop making Google Meet links? Meetings already made keep theirs.')) return; await api('/hub/leadership/meet', { method: 'DELETE' }); }
+      else await api('/hub/leadership/meet', { method: 'PUT', body: JSON.stringify({ url }) });
+      setUrl(''); info.reload();
+    } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+  }
+  const d = info.data;
+  return (
+    <div className="page">
+      <div className="page-head"><div><h1>Settings</h1><p className="muted">Google Meet links for meetings and L10s set up in the hub, made by the Symbiz meetings account, with the team invited.</p></div></div>
+      <SettingsTabs on="meet" />
+      {(info.error || problem) && <ErrorBox error={info.error || problem} />}
+      {!d && info.busy && <Loading />}
+      {d && (d.connected ? (
+        <Card title="Google Meet is on" action={<button className="btn ghost" disabled={busy} onClick={() => connect(true)}>Switch off</button>}>
+          <p>New meetings and L10s without a link get a Google Meet from <strong>{d.email || 'the meetings account'}</strong>, on its calendar, with the team invited.{d.since ? <span className="muted"> Connected {fmtDate(d.since)}.</span> : null}</p>
+          <p className="muted small">To move it to another Google account, switch off, then set the script up in that account.</p>
+        </Card>
+      ) : (
+        <Card title="Connect the meetings account">
+          <ol className="steps">
+            <li>Sign in to Google as <strong>accounting@symbiz.org</strong> and open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">a new Apps Script project</a>.</li>
+            <li>Replace everything in it with the script below. <button className="btn small" onClick={() => { navigator.clipboard.writeText(d.script).then(() => setCopied(true)); }}>{copied ? 'Copied' : 'Copy the script'}</button></li>
+            <li>On the left, <strong>Services (+)</strong> → <strong>Google Calendar API</strong> → <strong>Add</strong>.</li>
+            <li><strong>Deploy → New deployment</strong> → type <strong>Web app</strong>. Execute as: <strong>Me</strong>. Who has access: <strong>Anyone</strong>. Deploy, and allow the access Google asks for.</li>
+            <li>Copy the <strong>Web app URL</strong> and paste it here.</li>
+          </ol>
+          <form className="inline-form" onSubmit={e => { e.preventDefault(); connect(); }}>
+            <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" aria-label="Web app URL" />
+            <button className="btn primary" disabled={busy || !url.trim()}>{busy ? 'Checking…' : 'Connect'}</button>
+          </form>
+          <details style={{ marginTop: 12 }}><summary className="small">See the script</summary><pre className="code-block" style={{ maxHeight: 320, overflow: 'auto', fontSize: 12 }}>{d.script}</pre></details>
+          <p className="muted small">Until it is connected, meetings work as before: paste a link in by hand.</p>
+        </Card>
+      ))}
+    </div>
+  );
 }
 
 /** The Monday email to Leadership's admins: on or off, who gets it, and what it looks like */
