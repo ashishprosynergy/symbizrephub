@@ -13,7 +13,7 @@ const { tablePDF } = require('./lib/pdf');
 const books = require('./lib/books');
 const health = require('./health');
 const {
-  nextDueDate, ringHealth, toZoho, fromZoho, daysUntil, today, addDays, queries, M, latestByDueKey,
+  nextDueDate, ringHealth, toZoho, fromZoho, daysUntil, today, addDays, queries, M, latestByDueKey, INDUSTRIES,
 } = require('./domain');
 
 /** Blocks every write while READ_ONLY is on, so the app can go live safely. */
@@ -1586,7 +1586,7 @@ r.get('/events/:id/registrations', auth.authRequired, wrap(async (req, res) => {
       fields: ['Name', 'Event', 'Registrant', 'Registrant_Name', 'Registrant_Lead', 'Registrant_Name1', 'Organization_Name', 'Lead_Registrant_Organization',
         'Phone', 'Email', 'Registration_Status', 'Attended', 'Bringing_Guest', 'Number_of_Guests', 'Guest_First_Name', 'Guest_Last_Name', 'Guest_Type',
         'Guest_Organization', 'Guest_Phone', 'Guest_Email', 'Guest_City', 'Guest_Attended', 'Registration_Date', 'Registration_Notes',
-        'Address_1_City', 'Address_1_State_Province'] })
+        'Address_1_City', 'Address_1_State_Province', 'Industry', 'Life_Stage', 'Meet_and_Greet'] })
       .catch(() => zoho.coql(queries.registrationsFor(eventId)).catch(() => [])),
     guestsForEvent(eventId).catch(e => { console.error('[registrations] guests query failed:', e.message); return []; }),
   ]);
@@ -2825,6 +2825,8 @@ r.post('/public/events/:id/register', wrap(async (req, res) => {
     registrantType: contactId ? 'Member' : 'Lead', bringingGuest: g,
     guestFirstName: g ? clean(b.guestFirstName) : undefined, guestLastName: g ? clean(b.guestLastName) : undefined,
     guestType: g ? (b.guestType === 'Spouse' ? 'Spouse' : 'Other Guest') : undefined, source: 'qr', eventName: e.title,
+    industry: INDUSTRIES.includes(b.industry) ? b.industry : undefined,
+    meetGreet: b.meetGreet === 'Yes' || b.meetGreet === 'No' ? b.meetGreet : undefined,
     duplicate: dupes.length ? dupes : undefined };
   const out = await q.addWriteRequest({ kind: 'registration', payload, repId: 'public', repName: 'Self-registered (QR code)',
     summary: `${payload.name}${contactId ? ' (member)' : ''} registered for ${e.title}${g ? ' with a guest' : ''}${dupes.length ? ' — possible duplicate' : ''}` });
@@ -2845,7 +2847,7 @@ async function notifyRegistrationApprovers(req, p, { by } = {}) {
   const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:520px;color:#1E2A20">
     <p style="font-size:15px"><strong>${esc(p.name || 'Someone')}</strong> has registered for <strong>${esc(p.eventName || 'an event')}</strong>. It is waiting for your approval.</p>
     <table style="font-size:14px;border-collapse:collapse">${line('Email', p.email)}${line('Phone', p.phone)}${line('Business', p.business)}
-      ${line('Guest', guest)}${line('Sent by', by)}</table>
+      ${line('Guest', guest)}${line('Industry', p.industry)}${line('Thursday meet and greet', p.meetGreet)}${line('Sent by', by)}</table>
     ${p.duplicate ? '<p style="color:#9A4A1F;font-size:14px">This may be a duplicate: please check before approving.</p>' : ''}
     <p style="margin:18px 0"><a href="${url}" style="background:#2E5132;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;display:inline-block">Review and approve</a></p>
     <p style="font-size:12.5px;color:#6B7468">Nothing is added to Zoho until it is approved in Rep Hub.</p></div>`;
@@ -2982,14 +2984,27 @@ r.get('/admin/zoho-users', auth.authRequired, auth.requireOffice, access.require
 async function linkRegistrant(p) {
   const r = { ...p };
   const email = String(p.email || '').trim().toLowerCase().replace(/'/g, '');
+  // Industry and Life Stage go on the registration the way the office fills them
+  // by hand (19 Dec): what the form says, else what the member or lead has.
+  const withProfile = (who, industryField) => ({
+    industry: r.industry || (who && who[industryField]) || undefined,
+    lifeStage: r.lifeStage || (who && who.Life_Stage) || undefined,
+  });
+  let member = null;
   if (!r.contactId && email) {
-    const c = await zoho.coql(`select id from ${M.CONTACT} where Email = '${email}' limit 1`).catch(() => []);
-    if (c[0]) r.contactId = c[0].id;
+    const c = await zoho.coql(`select id, Primary_Industry, Life_Stage from ${M.CONTACT} where Email = '${email}' limit 1`).catch(() => []);
+    if (c[0]) { r.contactId = c[0].id; member = c[0]; }
   }
-  if (r.contactId) return { ...r, registrantType: 'Member', leadId: undefined };
+  if (r.contactId) {
+    if (!member) {
+      const id = String(r.contactId).replace(/[^0-9A-Za-z_]/g, '');
+      member = (await zoho.coql(`select id, Primary_Industry, Life_Stage from ${M.CONTACT} where id = '${id}' limit 1`).catch(() => []))[0] || null;
+    }
+    return { ...r, ...withProfile(member, 'Primary_Industry'), registrantType: 'Member', leadId: undefined };
+  }
   if (email) {
-    const l = await zoho.coql(`select id from Leads where Email = '${email}' limit 1`).catch(() => []);
-    if (l[0]) return { ...r, registrantType: 'Lead', leadId: l[0].id };
+    const l = await zoho.coql(`select id, Industry, Life_Stage from Leads where Email = '${email}' limit 1`).catch(() => []);
+    if (l[0]) return { ...r, ...withProfile(l[0], 'Industry'), registrantType: 'Lead', leadId: l[0].id };
   }
   const ev = await zoho.getRecord(M.EVENT, p.eventId).catch(() => null);
   const type = String((ev && ev.Event_Type) || '');
@@ -3000,6 +3015,7 @@ async function linkRegistrant(p) {
     Last_Name: p.lastName || (rest.length ? rest.join(' ') : first) || 'Unknown',
     Company: p.business || 'Not given', Email: email || undefined, Phone: p.phone || undefined,
     City: p.city || undefined, State: p.state || undefined, Lead_Source: source,
+    Industry: INDUSTRIES.includes(p.industry) ? p.industry : undefined,
     Description: `Registered for ${p.eventName || (ev && ev.Name) || 'an event'} through Rep Hub.`,
   }]);
   const leadId = made && made[0] && made[0].details && made[0].details.id;

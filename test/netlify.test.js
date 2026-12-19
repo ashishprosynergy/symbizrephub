@@ -3157,6 +3157,28 @@ describe('managing the reps: warnings, goals, check-ins, moving rings, visits, m
     } finally { Object.assign(store, { Contacts: keep.c, Leads: keep.l, Event_Registrations: keep.r, Symbiz_Events: keep.e }); }
   });
 
+  test('a member registration carries their Industry and Life Stage, and the meet-and-greet answer (19 Dec)', async () => {
+    const keep = { c: store.Contacts, l: store.Leads, r: store.Event_Registrations, e: store.Symbiz_Events };
+    store.Contacts = [{ id: 'C_IND', Full_Name: 'Sample Member', Email: 'sm@example.test', Primary_Industry: 'Manufacturing', Life_Stage: 'Sapling' }];
+    store.Leads = []; store.Event_Registrations = [];
+    store.Symbiz_Events = [...(store.Symbiz_Events || []), { id: '8898', Name: 'Sample Summit', Event_Type: 'Regional Summit' }];
+    try {
+      const made = await invoke('POST', '/pending/registration', { token: rep, body: { eventId: '8898', contactId: 'C_IND', firstName: 'Sample',
+        lastName: 'Member', name: 'Sample Member', email: 'sm@example.test', registrantType: 'Member', meetGreet: 'Yes' } });
+      assert.equal(made.statusCode, 201, made.body);
+      assert.equal((await invoke('POST', `/pending/${J(made).id}/approve`, { token: office })).statusCode, 200);
+      const reg = store.Event_Registrations[0];
+      assert.deepEqual([reg.Industry, reg.Life_Stage, reg.Meet_and_Greet], ['Manufacturing', 'Sapling', 'Yes']);
+      // The rep's own pick wins, and anything not one of Zoho's choices is left out
+      store.Event_Registrations = [];
+      const picked = await invoke('POST', '/pending/registration', { token: rep, body: { eventId: '8898', contactId: 'C_IND', firstName: 'Sample',
+        lastName: 'Member', name: 'Sample Member', email: 'sm@example.test', industry: 'Retail', meetGreet: 'Maybe', confirmDuplicate: true } });
+      assert.equal((await invoke('POST', `/pending/${J(picked).id}/approve`, { token: office })).statusCode, 200);
+      const reg2 = store.Event_Registrations[0];
+      assert.deepEqual([reg2.Industry, reg2.Life_Stage, reg2.Meet_and_Greet], ['Retail', 'Sapling', undefined]);
+    } finally { Object.assign(store, { Contacts: keep.c, Leads: keep.l, Event_Registrations: keep.r, Symbiz_Events: keep.e }); }
+  });
+
   test('members over 60 days in A/R come from Books, matched to their rep; reps see only theirs', async () => {
     const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
     store.Growth_Ring_Groups.push({ id: 'GRR1', Name: 'Rep One Ring', Active: true, Regional_Rep: { id: 'CONTACT_REP_1', name: 'Test Rep' } });

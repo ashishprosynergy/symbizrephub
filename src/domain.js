@@ -119,6 +119,10 @@ function ringHealth({ meetings = [], lastRepVisit, memberCount, targetSize, meet
 /* ═══════════════ ZOHO MAPPING ═══════════════ */
 const M = cfg.modules;
 
+/** Zoho's choices for Industry and Life Stage, on members, leads and registrations alike */
+const INDUSTRIES = ['Construction', 'Manufacturing', 'Retail', 'Services'];
+const LIFE_STAGES = ['Seedling', 'Sapling', 'Oak Tree', 'Bookshelf'];
+
 const toZoho = {
   /**
    * A rep visit / logged contact, stored in their Rep_Visit_Trackings module.
@@ -207,6 +211,12 @@ const toZoho = {
     Registration_Date: r.registeredOn || today(),
     Address_1_City: r.city || undefined,
     Address_1_State_Province: r.state || undefined,
+    // Filled the way the office fills them by hand (19 Dec): from the member or
+    // lead, or as picked on the form. Only Zoho's own choices are sent.
+    Industry: INDUSTRIES.includes(r.industry) ? r.industry : undefined,
+    Life_Stage: LIFE_STAGES.includes(r.lifeStage) ? r.lifeStage : undefined,
+    // The Thursday evening meet and greet, Yes or No (field added 19 Dec)
+    Meet_and_Greet: r.meetGreet === 'Yes' || r.meetGreet === 'No' ? r.meetGreet : undefined,
   }),
 
   /** Leads. Their pipeline starts at "Initial Contact". */
@@ -288,6 +298,7 @@ const fromZoho = {
     // Mel asked for these on the call — the rep sees who they are about to
     // meet, not just a name and a number.
     lifeStage: z.Life_Stage || '',
+    industry: z.Primary_Industry || '',
     memberType: z.Contact_Type || '',
     onlineMember: z.Online_Member === 'Yes',
     // Keturah 18 Nov: which members have a signed confidentiality agreement on file
@@ -371,6 +382,9 @@ const fromZoho = {
     registrantType: z.Registrant || '',
     city: z.Address_1_City || '',
     state: z.Address_1_State_Province || '',
+    industry: z.Industry || '',
+    lifeStage: z.Life_Stage || '',
+    meetGreet: z.Meet_and_Greet || '',
   }),
 };
 
@@ -389,7 +403,7 @@ const RING_FIELDS = `id, Name, Facilitator, Regional_Rep, Region_Lookup, of_Memb
  */
 const MEMBER_FIELDS = `id, Full_Name, Member_Id, Email, Phone, Mobile, Phone_2, Account_Name,
   Mailing_State, Mailing_Street, Mailing_City, Mailing_Zip, Is_Facilitator, Status, Active,
-  Paid_Membership_StartDate, Member_Since_Date, Days_without_Group, Life_Stage, Contact_Type,
+  Paid_Membership_StartDate, Member_Since_Date, Days_without_Group, Life_Stage, Primary_Industry, Contact_Type,
   Online_Member, Confidentiality_Agreement, Confidentiality_Agreement_Date, Group_s`;
 
 const esc = v => String(v == null ? '' : v).replace(/'/g, '');
@@ -538,5 +552,5 @@ function latestByDueKey(acts) {
 module.exports = {
   FREQ_DAYS, MEETING_FREQ_DAYS, addDays, today, daysUntil, dueKey, latestByDueKey,
   nextDueDate, ringHealth, toZoho, fromZoho, queries,
-  RING_FIELDS, MEMBER_FIELDS, M,
+  RING_FIELDS, MEMBER_FIELDS, M, INDUSTRIES, LIFE_STAGES,
 };

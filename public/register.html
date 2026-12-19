@@ -122,6 +122,8 @@ async function showForm(){
       <label for="bz">Business</label><input id="bz" name="business" autocomplete="organization">
       <div class="two"><div><label for="ct">Town</label><input id="ct" name="city" autocomplete="address-level2"></div>
         <div><label for="st">State</label><input id="st" name="state" autocomplete="address-level1" maxlength="20" placeholder="PA"></div></div>
+      <label for="in">Industry</label><select id="in" name="industry"><option value="">Choose one</option><option>Construction</option><option>Manufacturing</option><option>Retail</option><option>Services</option></select>
+      <label for="mg">Will you come to the Thursday evening meet and greet?</label><select id="mg" name="meetGreet"><option value="">Choose one</option><option>Yes</option><option>No</option></select>
       <label class="check"><input type="checkbox" name="bringingGuest" id="bg"> I'm bringing a guest</label>
       <div class="guest" id="guest" hidden>
         <div class="two"><div><label for="gf">Guest first name</label><input id="gf" name="guestFirstName"></div>

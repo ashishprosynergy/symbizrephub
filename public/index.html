@@ -1732,6 +1732,8 @@ const EXIT_REASONS = ['Cost of membership','Time commitment','Business closed or
 const LAUNCH_STEPS = ['Facilitator briefed on format','Meeting date and place set','All members invited','Covenant and expectations reviewed','First meeting held','Next meeting scheduled'];
 const REQ_STAGES = ['New','Contacted','Placed'];
 const EVENT_TYPES = ['Info Meeting','Expo','Summit','Local Event'];
+// Zoho's Industry choices, on members, leads and registrations alike
+const INDUSTRIES = ['Construction','Manufacturing','Retail','Services'];
 const TIME_CATEGORIES = ['Growth Ring visit','Facilitator call','Member call','Local event','Travel','Admin','Training'];
 /**
  * Their growth stages, straight from Zoho's Life_Stage picklist. Mel wanted
@@ -6103,6 +6105,11 @@ function openAddRegistration(eventId){
           <option value="Lead">No — new contact</option>
           <option value="Member">Yes — existing member</option>
         </select></div>
+      <div class="field"><label>Industry</label>
+        <select name="industry"><option value="">Not sure</option>${INDUSTRIES.map(i => `<option>${i}</option>`).join('')}</select>
+        <div class="hint">Filled in for members. Their life stage is taken from Zoho too.</div></div>
+      <div class="field"><label>Coming to the Thursday evening meet and greet?</label>
+        <select name="meetGreet"><option value="">Not asked yet</option><option>Yes</option><option>No</option></select></div>
 
       <h4 class="sub-h">Bringing anyone?</h4>
       <div class="field"><label>
@@ -6147,6 +6154,7 @@ function fillRegFromMember(sel){
   f.namedItem('city').value = m.city || '';
   f.namedItem('state').value = m.region || '';
   f.namedItem('registrantType').value = 'Member';
+  f.namedItem('industry').value = INDUSTRIES.includes(m.industry) ? m.industry : '';
 }
 function toggleGuestFields(on){
   const el = document.getElementById('guestFields');
@@ -6170,6 +6178,8 @@ async function submitRegistration(ev, eventId){
       city:f.namedItem('city').value,
       state:f.namedItem('state').value,
       registrantType:f.namedItem('registrantType').value,
+      industry:f.namedItem('industry').value || undefined,
+      meetGreet:f.namedItem('meetGreet').value || undefined,
       bringingGuest:g,
       guestFirstName:g?f.namedItem('guestFirstName').value:undefined,
       guestLastName:g?f.namedItem('guestLastName').value:undefined,
@@ -7888,6 +7898,8 @@ function pendingDetails(p){
     ${row('Email', d.email ? `<a target="_blank" rel="noopener" href="${esc(mailHref(d.email))}">${esc(d.email)}</a>` : '')}
     ${row('Phone', d.phone ? `<a href="${telHref(d.phone)}">${esc(d.phone)}</a>` : '')}
     ${row('Town', esc([d.city, d.state].filter(Boolean).join(', ')))}
+    ${row('Industry', esc(d.industry || ''))}
+    ${row('Thursday meet and greet', esc(d.meetGreet || ''))}
     ${d.bringingGuest ? row('Guest', esc([[d.guestFirstName, d.guestLastName].filter(Boolean).join(' '), d.guestType, d.guestBusiness, d.guestPhone, d.guestEmail].filter(Boolean).join(' · ')) || 'Yes, details not given') : ''}
     ${row('Notes', esc(d.notes || d.reason || ''))}
     ${row('Came from', d.source === 'qr' ? 'QR code — they registered themselves' : d.source === 'rep' || p.rep_id !== 'public' ? 'Rep: ' + esc(p.rep_name || '') : '')}
@@ -9701,6 +9713,7 @@ const adapt = {
       email: m.email || '',
       region: m.region || '',
       lifeStage: m.lifeStage || '',
+      industry: m.industry || '',
       memberType: m.memberType || '',
       // The membership level (Seedling, Sapling, Mighty Oak, Bookshelf), from Memberships
       tier: m.tier || '',
@@ -9779,6 +9792,7 @@ const adapt = {
       guestPhone: r.guestPhone || '',
       guestEmail: r.guestEmail || '',
       guestAttended: r.guestAttended || '',
+      industry: r.industry || '', lifeStage: r.lifeStage || '', meetGreet: r.meetGreet || '',
     };
   },
 
@@ -11094,7 +11108,8 @@ function vEventDetail() {
         <div style="flex:1;min-width:0">
           <div class="att-name">${a.name?esc(a.name):`<span style="color:var(--ink-muted)">${a.unnamed ? 'Unnamed guest' : 'Guest with no name in Zoho'}</span>`}
             ${a.guestOf?`<span class="pill pill-neutral">${esc(a.kind)}</span>`:''}
-            ${a.attended==='Yes'?`<span class="pill pill-green">came</span>`:''}</div>
+            ${a.attended==='Yes'?`<span class="pill pill-green">came</span>`:''}
+            ${a.meetGreet==='Yes'?`<span class="pill pill-neutral" title="Coming to the Thursday evening meet and greet">meet &amp; greet</span>`:''}</div>
           <div class="att-sub">${a.guestOf
             ? [a.unnamed ? `${esc(a.guestOf)} said they're bringing a guest, but no guest name was entered in Zoho`
                  : `${esc(a.kind.toLowerCase())} of ${esc(a.guestOf)}`, a.business?esc(a.business):'',
@@ -11190,10 +11205,10 @@ function vEventDetail() {
 /** The attendee list as a spreadsheet, for anyone who wants it elsewhere. */
 function exportAttendees(eventId){
   const e = S.events.find(x=>x.id===eventId);
-  const rows = [['Name','Type','Guest of','Business','Phone','Email','Address','Attended']];
+  const rows = [['Name','Type','Guest of','Business','Phone','Email','Address','Industry','Life stage','Meet and greet','Attended']];
   attendeeList(eventId).forEach(a=>rows.push([
     a.name||'(name not in Zoho)', a.guestOf?a.kind:'Registered', a.guestOf||'',
-    a.business||'', a.phone||'', a.email||'', a.address||'', a.attended||'',
+    a.business||'', a.phone||'', a.email||'', a.address||'', a.industry||'', a.lifeStage||'', a.meetGreet||'', a.attended||'',
   ]));
   downloadCSV(`${(e?e.title:'event').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}-attendees.csv`, rows);
 }
@@ -11227,6 +11242,7 @@ function attendeeList(eventId){
       phone: r.phone || '', email: r.email || '',
       kind: 'Registered', attending: r.attending, attended: r.attended,
       member: !!r.contactId, city: r.city || '', state: r.state || '',
+      industry: r.industry || '', lifeStage: r.lifeStage || '', meetGreet: r.meetGreet || '',
     });
     // Each guest is a person in their own right, from the Guests subform.
     (r.guestList && r.guestList.length ? r.guestList : []).forEach((g, i) => {
