@@ -99,6 +99,67 @@ const hm = (m: number) => !m ? '0m' : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h
 const ofGoal = (v: number, g: number | null | undefined) => g ? <span className={v >= g ? '' : 'muted'}>{v} <span className="muted">/ {g}</span></span> : <>{v}</>;
 const bad = (n: number) => n ? <span style={{ color: 'var(--rust)', fontWeight: 600 }}>{n}</span> : <span className="muted">0</span>;
 
+/* Needs a word: one row per person, their problems side by side, the worst first
+   (Ashish, 19 Dec: the old list named the same rep up to four times). */
+type Warning = { dept: string; rep: string; text: string; kind: string };
+const ISSUES: Record<string, { label: string; weight: number; tone: 'bad' | 'warn' }> = {
+  quiet: { label: 'Not active', weight: 100, tone: 'bad' },
+  facLate: { label: 'Facilitator calls late', weight: 10, tone: 'warn' },
+  noMeeting: { label: 'Rings not meeting', weight: 6, tone: 'warn' },
+  checkin: { label: 'Check-in due', weight: 5, tone: 'warn' },
+  quota: { label: 'Under call quota', weight: 8, tone: 'warn' },
+};
+const firstNum = (t: string) => Number((/\d+/.exec(t) || ['0'])[0]);
+function chipText(w: Warning) {
+  const n = firstNum(w.text);
+  switch (w.kind) {
+    case 'quiet': return /never/.test(w.text) ? 'Never signed in' : `Inactive ${n} days`;
+    case 'facLate': return `${n} facilitator call${n === 1 ? '' : 's'} 30+ days late`;
+    case 'noMeeting': return `${n} ring${n === 1 ? '' : 's'} not met in 60 days`;
+    case 'checkin': return 'Check-in due';
+    case 'quota': { const m = /(\d+) of (\d+)/.exec(w.text); return m ? `${m[1]} of ${m[2]} calls last week` : w.text; }
+    default: return w.text;
+  }
+}
+function NeedsAWord({ warnings }: { warnings: Warning[] }) {
+  const [only, setOnly] = useState('');
+  const [all, setAll] = useState(false);
+  // Test accounts in Zoho are not people to have a word with
+  const real = warnings.filter(w => !/\btest\b/i.test(w.rep));
+  const people = new Map<string, { rep: string; dept: string; items: Warning[]; score: number }>();
+  for (const w of real) {
+    const k = w.dept + '|' + w.rep;
+    if (!people.has(k)) people.set(k, { rep: w.rep, dept: w.dept, items: [], score: 0 });
+    const p = people.get(k)!;
+    p.items.push(w); p.score += (ISSUES[w.kind]?.weight || 1) * (w.kind === 'quiet' ? 1 : Math.max(1, firstNum(w.text)));
+  }
+  const list = [...people.values()].filter(p => !only || p.items.some(w => w.kind === only)).sort((a, b) => b.score - a.score || a.rep.localeCompare(b.rep));
+  const counts = Object.keys(ISSUES).map(k => ({ k, n: [...people.values()].filter(p => p.items.some(w => w.kind === k)).length })).filter(x => x.n);
+  if (!people.size) return <Card title="Needs a word"><p className="muted">Nobody on the team needs a word right now.</p></Card>;
+  const shown = all ? list : list.slice(0, 6);
+  return (
+    <Card title={`Needs a word · ${people.size} ${people.size === 1 ? 'person' : 'people'}`}>
+      <div className="cal-filters" role="group" aria-label="Show" style={{ marginBottom: 10 }}>
+        <button className={`chip${!only ? ' on' : ''}`} onClick={() => setOnly('')}>Everyone</button>
+        {counts.map(({ k, n }) => <button key={k} className={`chip${only === k ? ' on' : ''}`} onClick={() => setOnly(only === k ? '' : k)}>{ISSUES[k].label} · {n}</button>)}
+      </div>
+      <div className="table-wrap">
+        <table className="table needs-word">
+          <thead><tr><th>Person</th><th>What to talk about</th></tr></thead>
+          <tbody>{shown.map(p => (
+            <tr key={p.dept + p.rep}>
+              <td className="nowrap"><strong>{p.rep}</strong><div className="muted tiny">{p.dept}</div></td>
+              <td><span className="issue-chips">{p.items.slice().sort((a, b) => (ISSUES[b.kind]?.weight || 0) - (ISSUES[a.kind]?.weight || 0)).map((w, i) => (
+                <span key={i} className={`issue ${ISSUES[w.kind]?.tone || 'warn'}`} title={`${p.rep} ${w.text}`}>{chipText(w)}</span>))}</span></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      {list.length > 6 && <button className="linkish small" style={{ marginTop: 8 }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}
+    </Card>
+  );
+}
+
 export function TeamPerformance() {
   const [fresh, setFresh] = useState(0);
   const { data, error, busy, reload } = useLoad(() => api<Team>(`/hub/leadership/team${fresh ? '?fresh=1' : ''}`), [fresh]);
@@ -124,14 +185,7 @@ export function TeamPerformance() {
       {!data && busy && <Loading label="Reading the team from Zoho…" />}
       {data && (
         <>
-          {data.warnings.filter(w => !dept || (dept === 'ms' ? w.dept === 'Member Support' : w.dept === 'Sales')).length > 0 && (
-            <Card title="Needs a word">
-              <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
-                {data.warnings.filter(w => !dept || (dept === 'ms' ? w.dept === 'Member Support' : w.dept === 'Sales'))
-                  .map((w, i) => <li key={i}><strong>{w.rep}</strong> <span className="muted">({w.dept})</span> {w.text}</li>)}
-              </ul>
-            </Card>
-          )}
+          <NeedsAWord warnings={data.warnings.filter(w => !dept || (dept === 'ms' ? w.dept === 'Member Support' : w.dept === 'Sales'))} />
           {dept !== 'sales' && (
             <Card title={`Member Support reps · ${data.quarter}`} action={<a className="small" {...linkProps('/member-support/manager')}>Open Rep manager</a>}>
               {data.repError ? <ErrorBox error={`Could not read the reps from Zoho: ${data.repError}`} retry={() => setFresh(f => f + 1)} /> : (
