@@ -2,6 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script>
+/* hub.symbiz.org is the Symbiz Hub's address: the bare address opens the hub.
+   Links with ?view=… and the hub's own frame (?embed=1) still open Rep Hub. */
+try{ if(location.hostname==='hub.symbiz.org' && location.pathname==='/' && !location.search && window.self===window.top) location.replace('/hub/'); }catch(e){}
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Rep Hub — Symbiz Network</title>
 <link rel="manifest" href="/manifest.webmanifest">
