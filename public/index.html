@@ -7942,7 +7942,10 @@ function repScorecard(){
   return reps.map(id=>{
     const rings = S.rings.filter(r=>r.repId===id);
     const name = (rings[0] && rings[0].repName) || pname(id);
-    const due = S.activities.filter(a=>a.repId===id && a.nextDue);
+    // Only each person's latest call counts, as everywhere else (dueItems):
+    // an old call's due date stays on it after the next call is logged, and
+    // counting those put 11 of 12 reps "behind" (Mel, 21 Dec)
+    const due = dueItems(id);
     const overdue = due.filter(a=>days(a.nextDue)<0);
     const soon = due.filter(a=>days(a.nextDue)>=0 && days(a.nextDue)<=14);
     const logged = S.activities.filter(a=>a.repId===id && a.date && days(a.date)>=-30 && a.outcome);
@@ -8023,14 +8026,13 @@ function mgrDetail(repId, key){
   }
   const acts = S.activities.filter(a=>a.repId===repId || ringIds.has(a.ringId));
   if(key==='overdue'){
-    const list = acts.filter(a=>a.nextDue && days(a.nextDue)<0).sort((a,b)=>a.nextDue.localeCompare(b.nextDue));
+    const list = dueItems(repId).filter(a=>days(a.nextDue)<0);
     return list.length ? list.map(a=>line(a.who||a.ringName||a.type,
       `${a.type} · ${Math.abs(days(a.nextDue))} days overdue`, a.ringId?`openRing('${a.ringId}')`:'')).join('')
       : `<div class="empty">Nothing overdue.</div>`;
   }
   if(key==='soon'){
-    const list = acts.filter(a=>a.nextDue && days(a.nextDue)>=0 && days(a.nextDue)<=14)
-      .sort((a,b)=>a.nextDue.localeCompare(b.nextDue));
+    const list = dueItems(repId).filter(a=>days(a.nextDue)>=0 && days(a.nextDue)<=14);
     return list.length ? list.map(a=>line(a.who||a.ringName||a.type,
       `${a.type} · due ${fmt(a.nextDue)}`, a.ringId?`openRing('${a.ringId}')`:'')).join('')
       : `<div class="empty">Nothing due in the next fortnight.</div>`;
@@ -10480,7 +10482,9 @@ if(EMBED) window.addEventListener('message', e => {
     if(!view && !summit && !doc) return;
     sessionStorage.setItem('rephub_goto', JSON.stringify({ view: view ? view.replace(/[^a-zA-Z]/g, '') : null, summit: summit ? summit.replace(/[^0-9]/g, '') : null,
       doc: doc ? docBySlug(doc.replace(/[^a-z-]/g, '')) : null }));
-    history.replaceState({}, '', location.pathname);
+    // Inside Symbiz Hub keep ?embed=1: without it, the next reload (a new day
+    // reloads the page) drew Rep Hub's own menu beside the hub's (Mel, 21 Dec)
+    history.replaceState({}, '', location.pathname + (EMBED ? '?embed=1' : ''));
   }catch(e){}
 })();
 function applyGoto(){
