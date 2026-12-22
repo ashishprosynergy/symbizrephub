@@ -989,6 +989,7 @@ try{ if(location.hostname==='hub.symbiz.org' && location.pathname==='/' && !loca
     background:var(--info-soft);color:var(--info);border:1px solid var(--line);border-radius:999px;
     font-size:12.5px;padding:6px 14px;box-shadow:0 4px 14px rgba(0,0,0,.08);pointer-events:none;}
   @media (max-width:900px){ .loading-pill{bottom:76px;} }
+  .session-wait{min-height:60vh;display:flex;align-items:center;justify-content:center;color:var(--muted,#8A9284);font-size:14px;}
   .rail-brand{display:flex;align-items:center;gap:10px;color:var(--primary);margin-bottom:8px;padding-left:6px;}
   .rail-brand .wordmark{font-size:18px;color:var(--ink);}
   .rail-me{display:flex;align-items:center;gap:9px;padding:8px 6px 14px;margin-bottom:8px;border-bottom:1px solid var(--line);}
@@ -10381,6 +10382,9 @@ function tabbarHTML(){
 function render(){
   const app=document.getElementById('app');
   if(setupToken){ shellFor=null; app.innerHTML=setupScreen(); return; }
+  // Signed in on this device but not yet confirmed (the hub's sign-in keeps
+  // only the session): wait quietly rather than flash the sign-in form
+  if(!ui.me && checkingSession){ shellFor=null; app.innerHTML='<div class="session-wait" role="status">Loading…</div>'; return; }
   if(!ui.me){ shellFor=null; app.innerHTML=loginScreen(); checkSetup(); mountCaptcha(); if(!window.__warmed){ window.__warmed=1; fetch("/api/auth/warm").catch(function(){}); } drawQRs(app); postNavToHub(); return; }
   // Remember the screen, so a refresh comes back to it
   try{ sessionStorage.setItem('rephub_screen', JSON.stringify({view:ui.view, ringId:ui.ringId, memberId:ui.memberId, facId:ui.facId, eventId:ui.eventId, docId:ui.docId})); }catch(e){}
@@ -10540,6 +10544,9 @@ addEventListener('touchstart', () => { reloadScroll = null; }, { passive: true }
 // here and now reached for helpers defined further down — the calendar's,
 // the money formatter — and a refresh on those screens showed
 // "This screen could not load" until the data arrived.
+// A saved session with no remembered user: the server is asked who it is
+// (bottom of this script) and the sign-in form waits for that answer
+var checkingSession = !!API.token && !ui.me && !/[?&](setup|token)=/i.test(location.search);
 queueMicrotask(render);
 loadSupport();
 loadCaptchaConfig();
@@ -13727,9 +13734,10 @@ function signInAs(user, { keepView } = {}){
 (async () => {
   if(await trySetupLink()) return;
   if(await trySignInLink()) return;
-  if(!API.token) return;
+  if(!API.token){ if(checkingSession){ checkingSession = false; render(); } return; }
   try{
     const out = await API.me();
+    checkingSession = false;
     signInAs(out.user, { keepView: true });   // already showing from the remembered user
     render();
     refreshMode().then(() => renderContent());   // alongside the data, not before it
@@ -13740,6 +13748,7 @@ function signInAs(user, { keepView } = {}){
   }catch(e){
     // Only a real "you are signed out" ends the session. A dropped connection
     // on a train should not throw a rep back to the sign-in screen.
+    if(checkingSession){ checkingSession = false; render(); }
     if(e.message === 'SESSION_EXPIRED' || e.status === 401){ logout(); }
   }
 })();
