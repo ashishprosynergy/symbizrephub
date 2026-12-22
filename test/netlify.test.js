@@ -2451,6 +2451,18 @@ describe('scheduled functions', () => {
     }
   });
 
+  test('the 15-minute jobs run hourly overnight (03:00-10:59 UTC) and every 15 minutes in the day', () => {
+    const { skipRun } = require('../src/lib/quiet');
+    const at = t => new Date('2026-12-22T' + t + ':00Z');
+    assert.strictEqual(skipRun(at('02:45')), false);   // 9:45 pm Eastern: still every 15 minutes
+    assert.strictEqual(skipRun(at('03:00')), false);   // on the hour overnight: runs
+    assert.strictEqual(skipRun(at('03:15')), true);
+    assert.strictEqual(skipRun(at('07:30')), true);
+    assert.strictEqual(skipRun(at('10:45')), true);
+    assert.strictEqual(skipRun(at('11:00')), false);   // 6 am Eastern: back to every 15 minutes
+    assert.strictEqual(skipRun(at('14:15')), false);
+  });
+
   test('sync-flush runs without throwing on an empty queue', async () => {
     const { handler } = require('../netlify/functions/sync-flush');
     const res = await handler({}, {});

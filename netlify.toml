@@ -61,7 +61,7 @@
   schedule = "0 11 1 * *"
 
 [functions."sync-flush"]
-  schedule = "*/15 * * * *"
+  schedule = "*/15 * * * *"   # hourly from 03:00 to 10:59 UTC: the function skips the rest (src/lib/quiet.js)
 
 # Accounting day: put the approved batch in front of the admins
 [functions."zoho-copy"]

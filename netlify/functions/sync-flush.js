@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Scheduled: every 15 minutes. Safety net for the offline queue.
+ * Scheduled: every 15 minutes in the day, hourly overnight (src/lib/quiet.js). Safety net for the offline queue.
  *
  * The API flushes inline on push, so this only picks up items that failed
  * then — Zoho was down, a token hiccup, a network blip. Without it, a rep's
@@ -50,6 +50,8 @@ async function run() {
 }
 
 module.exports.handler = schedule('*/15 * * * *', async () => {
+  // Overnight, once an hour (src/lib/quiet.js): before anything touches the database
+  if (require('../../src/lib/quiet').skipRun()) return { statusCode: 200 };
   try {
     await run();
     return { statusCode: 200 };
