@@ -4067,6 +4067,19 @@ describe('Shared tools (L10, meetings, chat, bell, directory) and Leadership', (
     assert.equal((await invoke('GET', '/hub/leadership/team', { token: office })).statusCode, 403);
     assert.equal((await invoke('GET', '/hub/leadership/weekly-email', { token: office })).statusCode, 403);
   });
+
+  test('Team workload: open and late follow-up calls, done, changes and last active per person (Ashish, 23 Dec)', async () => {
+    const w = J(await invoke('GET', '/hub/leadership/workload', { token: owner }));
+    assert.ok(Array.isArray(w.people) && w.people.length > 0 && Array.isArray(w.departments));
+    for (const p of w.people) {
+      assert.equal(typeof p.changes7, 'number');
+      assert.ok(p.open === null || typeof p.open === 'number');
+      assert.ok(p.hasCalls || (p.open === null && p.late === null), 'people without rings show no call numbers');
+    }
+    const me = w.people.find(p => p.id === 'adm1');
+    assert.ok(me && me.lastActive, 'the owner has been active');
+    assert.equal((await invoke('GET', '/hub/leadership/workload', { token: office })).statusCode, 403);
+  });
 });
 
 describe('The L10 as a working meeting: schedule, shared steps, attendance, recap, automatic numbers', () => {

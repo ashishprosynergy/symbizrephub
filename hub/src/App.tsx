@@ -22,7 +22,7 @@ import { RepHubFrame, RepScreen, homeOf, repPath, repViewOf, useRepNav } from '.
 import { forgetWsTeams } from './tools/common';
 import { Access, LeadershipOverview, LeadershipSettings, PeopleTabs } from './leadership/Leadership';
 import { UserActivity } from './leadership/Activity';
-import { Scorecards, TeamPerformance } from './leadership/Director';
+import { Scorecards, TeamPerformance, TeamWorkload } from './leadership/Director';
 import { ErrorBox, Icon, Loading, clearLoadCache } from './ui';
 import { linkProps, usePath } from './router';
 import { useUsage } from './usage';
@@ -111,6 +111,7 @@ export function App() {
     { path: '/leadership', label: 'Overview', icon: 'chart', group: 'Leadership' },
     { path: '/leadership/scorecards', label: 'Scorecards', icon: 'target', group: 'Leadership' },
     { path: '/leadership/team', label: 'Team performance', icon: 'trend', group: 'Leadership' },
+    { path: '/leadership/workload', label: 'Team workload', icon: 'list', group: 'Leadership' },
     ...tools('leadership'),
     ...(navWs.role === 'admin' ? [
       { path: '/leadership/access', label: 'People & access', icon: 'people', group: 'Setup', also: ['/leadership/people'] },
@@ -138,6 +139,7 @@ export function App() {
       : path === '/leadership/activity' && ws.role === 'admin' ? <UserActivity />
       : path === '/leadership/scorecards' ? <Scorecards />
       : path === '/leadership/team' ? <TeamPerformance />
+      : path === '/leadership/workload' ? <TeamWorkload />
       : path === '/leadership/settings/email' && ws.role === 'admin' ? <LeadershipSettings tab="email" />
       : path === '/leadership/settings/meet' && ws.role === 'admin' ? <LeadershipSettings tab="meet" />
         : (path === '/leadership/settings' || path === '/leadership/audit') && ws.role === 'admin' ? <LeadershipSettings tab="audit" />

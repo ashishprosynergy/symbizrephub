@@ -195,6 +195,56 @@ async function teamPerformance({ fresh = false } = {}) {
   };
 }
 
+/* ── Team workload ──
+   One row per person using Rep Hub, like a task board (Ashish, 23 Dec):
+   open follow-up calls, how many are late and the oldest one waiting (reps),
+   calls and visits logged, changes saved and when they were last active. */
+async function workload({ fresh = false } = {}) {
+  const week = new Date(Date.now() - 7 * 864e5).toISOString();
+  const [snap, users, acts, seen, views, time] = await Promise.all([
+    settle(repSnapshot(fresh)),
+    query('SELECT id, name, email, role, active, zoho_owner_id, last_login_at FROM users WHERE active IS NOT FALSE ORDER BY name'),
+    query(`SELECT user_id, COUNT(*)::int AS n FROM audit WHERE created_at >= $1 AND user_id IS NOT NULL
+      AND action NOT LIKE 'login.%' AND action NOT LIKE 'device.%' AND action NOT LIKE 'usage.%' GROUP BY user_id`, [week]),
+    query(`SELECT user_id, MAX(created_at) AS at FROM audit WHERE user_id IS NOT NULL AND created_at > now() - interval '90 days' GROUP BY user_id`),
+    query('SELECT user_id, MAX(at) AS at FROM usage_views GROUP BY user_id'),
+    query('SELECT user_id, MAX(last_at) AS at FROM usage_time GROUP BY user_id'),
+  ]);
+  const byUser = (rows, f) => new Map(rows.map(r => [String(r.user_id), f(r)]));
+  const changes = byUser(acts, r => r.n);
+  const lastOf = [seen, views, time].map(rows => byUser(rows, r => r.at));
+  const reps = snap && !snap.error ? snap.reps : [];
+  const repOf = new Map(reps.map(r => [String(r.id), r]));
+  const depts = await hub().departmentsOf(users);
+  const iso = d => (d ? new Date(d).toISOString() : null);
+
+  const people = users.map(u => {
+    const id = String(u.id);
+    const rep = u.zoho_owner_id ? repOf.get(String(u.zoho_owner_id)) : null;
+    const lastActive = [...lastOf.map(m => m.get(id)), u.last_login_at].filter(Boolean).map(iso).sort().pop() || null;
+    return {
+      id, name: u.name, role: u.role,
+      departments: (depts[u.id] || []).map(w => w.name),
+      hasCalls: !!rep,
+      open: rep ? rep.open ?? null : null,
+      late: rep ? rep.overdue : null,
+      done7: rep ? rep.calls7 : null,
+      changes7: changes.get(id) || 0,
+      lastActive,
+      oldestOpen: rep ? rep.oldestOpen || null : null,
+    };
+  });
+  // Reps who have rings in Zoho but no Rep Hub account still have calls waiting
+  const withAccount = new Set(users.map(u => String(u.zoho_owner_id || '')));
+  reps.filter(r => !withAccount.has(String(r.id))).forEach(r => people.push({
+    id: 'zoho:' + r.id, name: r.name, role: 'rep', departments: ['Member Support'], hasCalls: true, noAccount: true,
+    open: r.open ?? null, late: r.overdue, done7: r.calls7, changes7: 0, lastActive: null, oldestOpen: r.oldestOpen || null,
+  }));
+  people.sort((a, b) => (b.late || 0) - (a.late || 0) || (b.open || 0) - (a.open || 0) || String(a.name).localeCompare(String(b.name)));
+  return { at: new Date().toISOString(), repAt: snap && snap.at, repError: snap && snap.error ? snap.error : null, people,
+    departments: hub().CATALOGUE.filter(w => w.status === 'live').map(w => w.name) };
+}
+
 /* ── The Monday email ── */
 
 async function recipients() {
@@ -283,6 +333,10 @@ function mount(r, { wrap, lead, siteUrl }) {
     res.json(await teamPerformance({ fresh: req.query.fresh === '1' }));
   }));
 
+  r.get('/hub/leadership/workload', ...lead('viewer'), wrap(async (req, res) => {
+    res.json(await workload({ fresh: req.query.fresh === '1' }));
+  }));
+
   r.get('/hub/leadership/weekly-email', ...lead('admin'), wrap(async (req, res) => {
     let last = null; try { last = JSON.parse(await setting('leadership_weekly_last', 'null')); } catch (_) { last = null; }
     res.json({ on: (await setting('leadershipWeeklyEmail', 'off')) === 'on', recipients: await recipients(), last,
@@ -308,4 +362,4 @@ function mount(r, { wrap, lead, siteUrl }) {
   }));
 }
 
-module.exports = { mount, scorecards, teamPerformance, runLeadershipWeekly, weeklyHtml, recipients };
+module.exports = { mount, scorecards, teamPerformance, workload, runLeadershipWeekly, weeklyHtml, recipients };

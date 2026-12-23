@@ -253,3 +253,83 @@ export function TeamPerformance() {
     </div>
   );
 }
+
+/* Team workload (Ashish, 23 Dec): one row per person, like a task board.
+   Open = follow-up calls waiting in Rep Hub, Late = past their due date. */
+interface WorkRow {
+  id: string; name: string; role: string; departments: string[]; hasCalls: boolean; noAccount?: boolean;
+  open: number | null; late: number | null; done7: number | null; changes7: number; lastActive: string | null;
+  oldestOpen: { due: string; type: string; who: string; ring: string } | null;
+}
+interface Workload { at: string; repAt: string | null; repError: string | null; people: WorkRow[]; departments: string[] }
+
+const when = (d: string | null) => d ? new Date(d).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const dayOf = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+export function TeamWorkload() {
+  const [fresh, setFresh] = useState(0);
+  const { data, error, busy, reload } = useLoad(() => api<Workload>(`/hub/leadership/workload${fresh ? '?fresh=1' : ''}`), [fresh]);
+  const [dept, setDept] = useState('');
+  const [who, setWho] = useState<'all' | 'calls'>('all');
+  const rows = (data?.people || []).filter(p => (!dept || p.departments.includes(dept)) && (who === 'all' || p.hasCalls));
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>Team workload</h1>
+          <p className="muted">Everyone using Rep Hub: the follow-up calls waiting for them, what they got done this week and when they were last in.
+            {data?.repAt && <> Calls from Zoho, {ago(data.repAt) === 'today' ? `as of ${new Date(data.repAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : ago(data.repAt)}.</>}</p>
+        </div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Select value={dept} onChange={e => setDept(e.target.value)} aria-label="Department">
+            <option value="">All departments</option>
+            {(data?.departments || []).map(d => <option key={d} value={d}>{d}</option>)}
+          </Select>
+          <Select value={who} onChange={e => setWho(e.target.value as 'all' | 'calls')} aria-label="Who">
+            <option value="all">Everyone</option>
+            <option value="calls">Reps with calls</option>
+          </Select>
+          <button className="btn" disabled={busy} onClick={() => setFresh(f => f + 1)}>Refresh from Zoho</button>
+        </div>
+      </header>
+      {error && <ErrorBox error={error} retry={reload} />}
+      {data?.repError && <ErrorBox error={`Could not read the reps' calls from Zoho: ${data.repError}`} retry={() => setFresh(f => f + 1)} />}
+      {!data && busy && <Loading label="Reading the team…" />}
+      {data && (
+        <Card>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr>
+                <th>Person</th>
+                <th className="right" title="Follow-up calls scheduled in Rep Hub for their members and facilitators">Open</th>
+                <th className="right" title="Open follow-up calls past their due date">Late</th>
+                <th className="right" title="Calls and visits logged in the last 7 days, including ones typed into Zoho">Done (7d)</th>
+                <th className="right" title="Records saved in Rep Hub or the hub in the last 7 days (sign-ins not counted)">Changes (7d)</th>
+                <th>Last active</th>
+                <th title="The follow-up call that has waited longest">Oldest open item</th>
+              </tr></thead>
+              <tbody>
+                {rows.map(p => (
+                  <tr key={p.id}>
+                    <td><strong>{p.name}</strong><div className="muted tiny">{p.noAccount ? 'no Rep Hub account' : p.departments.join(', ') || p.role}</div></td>
+                    <td className="right">{p.open == null ? <span className="muted">—</span> : p.open}</td>
+                    <td className="right">{p.late == null ? <span className="muted">—</span> : bad(p.late)}</td>
+                    <td className="right">{p.done7 == null ? <span className="muted">—</span> : p.done7}</td>
+                    <td className="right">{p.changes7 || <span className="muted">0</span>}</td>
+                    <td className="nowrap">{p.lastActive ? <span title={ago(p.lastActive)}>{when(p.lastActive)}</span> : <span className="muted">—</span>}</td>
+                    <td>{p.oldestOpen ? <>
+                      <span className="nowrap" style={p.oldestOpen.due < today ? { color: 'var(--rust)', fontWeight: 600 } : undefined}>{dayOf(p.oldestOpen.due)}</span>
+                      <div className="muted tiny">{[p.oldestOpen.type, p.oldestOpen.who, p.oldestOpen.ring].filter(Boolean).join(' · ')}</div></> : <span className="muted">—</span>}</td>
+                  </tr>
+                ))}
+                {!rows.length && <tr><td colSpan={7} className="muted">Nobody here.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted tiny">Open and Late count each member's or facilitator's latest call that has a next call date, the same list as the rep's Today screen. — means the person has no rings of their own.</p>
+        </Card>
+      )}
+    </div>
+  );
+}

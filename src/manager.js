@@ -66,6 +66,13 @@ async function teamSnapshot() {
       visitsQuarter: mine.filter(a => /visit/i.test(a.type) && a.outcome && a.date >= qs).length,
       lastCall: made.map(a => a.date).sort().pop() || null,
       overdue: overdue.length,
+      // Team workload (Leadership): every follow-up call waiting, and the one waiting longest
+      open: due.length,
+      oldestOpen: (() => {
+        const a = due.slice().sort((x, y) => String(x.nextDue).localeCompare(String(y.nextDue)))[0];
+        return a ? { due: String(a.nextDue).slice(0, 10), type: a.type || 'Call', who: a.memberName || (/facilitator/i.test(a.type || '') ? 'facilitator' : ''),
+          ring: a.ringName || rings.find(r => r.id === a.ringId)?.name || '' } : null;
+      })(),
       facLate: facLate.map(a => ({ ring: rings.find(r => r.id === a.ringId)?.name || '', due: a.nextDue })),
       quietRings: rep.rings.filter(r => { const m = lastMeet(r.id); return !m || daysUntil(m) < -WARN.noMeetingDays; })
         .map(r => ({ id: r.id, name: r.name, lastMeeting: lastMeet(r.id) })),
