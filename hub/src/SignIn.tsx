@@ -8,7 +8,7 @@ interface LoginAnswer { token?: string; device?: string; twoStep?: boolean; chal
 /** One sign-in for every workspace: the same account and password as Rep Hub. */
 export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
   const setupToken = new URLSearchParams(window.location.search).get('setup') || '';
-  const [step, setStep] = useState<'password' | 'code' | 'setup'>(setupToken ? 'setup' : 'password');
+  const [step, setStep] = useState<'password' | 'code' | 'setup' | 'forgot' | 'reset'>(setupToken ? 'setup' : 'password');
   const [setupName, setSetupName] = useState('');
   const [password2, setPassword2] = useState('');
   const [email, setEmail] = useState('');
@@ -45,11 +45,43 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
       setNote('Your password is set. Sign in with it now.');
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
+  // The tick box lives in the sign-in and the reset forms: drawn afresh in each
   useEffect(() => {
-    if (captcha.siteKey && captcha.type === 'v2' && boxEl.current && !box.current) {
-      renderBox(boxEl.current, captcha.siteKey).then(b => { box.current = b; }).catch(() => {});
+    box.current = null;
+    const el = boxEl.current;
+    if (captcha.siteKey && captcha.type === 'v2' && el && !el.childElementCount) {
+      renderBox(el, captcha.siteKey).then(b => { if (boxEl.current === el) box.current = b; }).catch(() => {});
     }
-  }, [captcha]);
+  }, [captcha, step]);
+  const robotToken = async (): Promise<string> => !captcha.siteKey ? '' : captcha.type === 'v2' ? (box.current?.token() || '') : scoreToken(captcha.siteKey);
+
+  /* Forgotten password, here rather than in Rep Hub (Ashish, 23 Dec):
+     email → a six-digit code by email → the code and a new password */
+  async function submitForgot(e: React.FormEvent) {
+    e.preventDefault();
+    setError(''); setNote(''); setBusy(true);
+    try {
+      const captchaTok = await robotToken();
+      await api('/auth/forgot', { method: 'POST', json: { email, captcha: captchaTok } });
+      setCode(''); setPassword(''); setPassword2(''); setStep('reset');
+      setNote(`If ${email} has an account, a six-digit code is on its way. It works for 15 minutes.`);
+    } catch (err) { setError((err as Error).message); box.current?.reset(); } finally { setBusy(false); }
+  }
+  async function submitReset(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (password.length < 8) return setError('Use at least 8 characters');
+    if (password !== password2) return setError('The two passwords are not the same');
+    setBusy(true);
+    try {
+      const v = await api<{ token: string }>('/auth/verify-code', { method: 'POST', json: { email, code } });
+      await api('/auth/set-password', { method: 'POST', json: { token: v.token, password } });
+      setPassword(''); setPassword2(''); setCode(''); setStep('password');
+      setNote('Your new password is set. Sign in with it now.');
+    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
+  const toForgot = () => { setError(''); setNote(''); setPassword(''); setStep('forgot'); };
+  const toSignIn = () => { setError(''); setNote(''); setPassword(''); setPassword2(''); setStep('password'); };
 
   const finish = (out: LoginAnswer) => {
     if (out.device) session.device = out.device;
@@ -61,8 +93,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
     e.preventDefault();
     setError(''); setBusy(true);
     try {
-      let token = '';
-      if (captcha.siteKey) token = captcha.type === 'v2' ? (box.current?.token() || '') : await scoreToken(captcha.siteKey);
+      const token = await robotToken();
       const out = await api<LoginAnswer>('/auth/login', { method: 'POST', json: { email, password, device: session.device, captcha: token, hub: true } });
       if (out.twoStep) { setChallenge(out.challenge || ''); setSentTo(out.sentTo || ''); setStep('code'); return; }
       finish(out);
@@ -119,6 +150,28 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
             <button className="btn primary wide" disabled={busy}>{busy ? 'Saving…' : 'Set my password'}</button>
             <p className="tiny muted">At least 8 characters.</p>
           </form>
+        ) : step === 'forgot' ? (
+          <form onSubmit={submitForgot}>
+            <h1>Reset your password</h1>
+            <p className="muted">Enter the email you sign in with. We will email you a six-digit code to set a new password. It is the same password for Rep Hub.</p>
+            <label>Email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required autoFocus /></label>
+            {captcha.siteKey && captcha.type === 'v2' && <div ref={boxEl} className="captcha" />}
+            {error && <div className="alert" role="alert">{error}</div>}
+            <button className="btn primary wide" disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button>
+            <p className="small"><button type="button" className="linkish" onClick={toSignIn}>Back to sign in</button></p>
+          </form>
+        ) : step === 'reset' ? (
+          <form onSubmit={submitReset}>
+            <h1>Choose a new password</h1>
+            {note && <div className="note">{note}</div>}
+            <label>Code from the email<input inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={e => setCode(e.target.value)} required autoFocus /></label>
+            <label>New password<input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8} /></label>
+            <label>Type it again<input type="password" autoComplete="new-password" value={password2} onChange={e => setPassword2(e.target.value)} required /></label>
+            {error && <div className="alert" role="alert">{error}</div>}
+            <button className="btn primary wide" disabled={busy}>{busy ? 'Saving…' : 'Set my new password'}</button>
+            <p className="small"><button type="button" className="linkish" onClick={() => { setError(''); setStep('forgot'); }}>Send a new code</button> · <button type="button" className="linkish" onClick={toSignIn}>Back to sign in</button></p>
+            <p className="tiny muted">At least 8 characters. Afterwards, other devices ask for an email code again when you sign in.</p>
+          </form>
         ) : step === 'password' ? (
           <form onSubmit={submitPassword}>
             <h1>Sign in</h1>
@@ -129,7 +182,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
             {error && <div className="alert" role="alert">{error}</div>}
             {note && <div className="note">{note}</div>}
             <button className="btn primary wide" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-            <p className="small"><a href="/">Forgotten your password?</a> Reset it in Rep Hub, then come back here.</p>
+            <p className="small"><button type="button" className="linkish" onClick={toForgot}>Forgotten your password?</button></p>
             {captcha.siteKey && captcha.type === 'v3' && <p className="tiny muted">Protected by Google reCAPTCHA.</p>}
           </form>
         ) : (
