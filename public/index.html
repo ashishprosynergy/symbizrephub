@@ -8192,7 +8192,7 @@ function openLog(o){
       <div class="field"><label>How did it go?</label>
         <div class="choices" id="outChoices">${OUTCOMES.map(x=>`<button type="button" class="choice ${x==='Connected'?'on':''}" onclick="pickOutcome('${x}')">${x}</button>`).join('')}</div>
         <div class="hint" id="outHint">The next call will be scheduled on the normal cycle.</div></div>
-      <div class="field" id="promptsWrap" data-guide="${isGuideType(logType)}">${promptBlock()}</div>
+      <div class="field" id="promptsWrap" data-guide="${isGuideType(logType)}" data-kind="${esc(logType)}">${promptBlock()}</div>
       <div class="field"><label>Notes <span style="font-weight:400;color:var(--ink-muted)">(optional)</span></label>
         <textarea name="notes" placeholder="Anything worth remembering before the next call"></textarea></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
@@ -8211,6 +8211,11 @@ const CONVO_GUIDE = [
   ['fromSymbiz', 'What would you like to see from Symbiz?', 'Wants from Symbiz'],
   ['needs', 'Do you have what you need?', 'Needs'],
 ];
+/* Member calls only (Mel, 23 Dec): who could help another member */
+const MEMBER_GUIDE = [
+  ['coach', 'Are there areas of experience or expertise in which you would be willing to advise or coach another member?', 'Could advise or coach'],
+];
+function guideQs(){ return logType==='Member Call' ? [...CONVO_GUIDE, ...MEMBER_GUIDE] : CONVO_GUIDE; }
 const CORE_VALUES = ['Personal Growth', 'Generosity', 'Healthy Relationships'];
 function isGuideType(t){ return t==='Facilitator Call' || t==='Member Call'; }
 function promptBlock(){
@@ -8220,18 +8225,18 @@ function promptBlock(){
   return `<label>Conversation guide <span style="font-weight:400;color:var(--ink-muted)">(all optional)</span></label>
     <div class="card flat" id="guideBox" style="margin:0;padding:11px 11px 4px">
       <div class="hint" style="margin:0 0 10px">Listen well! Making a connection is the main goal of this call. You may not ask every question; they may answer them all while you listen.</div>
-      ${CONVO_GUIDE.map(([k,q],i)=>ta(k,q,i+1)).join('')}
-      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">6. On a scale of 1 to 10 (10 = high), how do they rate their Growth Ring on the Symbiz core values?</label>
+      ${guideQs().map(([k,q],i)=>ta(k,q,i+1)).join('')}
+      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">${guideQs().length+1}. On a scale of 1 to 10 (10 = high), how do they rate their Growth Ring on the Symbiz core values?</label>
         <div class="three" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${CORE_VALUES.map((v,i)=>`<label class="tiny" style="font-weight:400">${v}<select name="g_rate${i}" aria-label="${v} rating">${opts}</select></label>`).join('')}</div></div>
-      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">7. Are they good? Or would a group visit benefit them?</label>
+      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">${guideQs().length+2}. Are they good? Or would a group visit benefit them?</label>
         <select name="g_visit"><option value="">–</option><option>They are good</option><option>A group visit would help</option></select></div>
-      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">8. Do they know anyone who might want to join?</label><input name="g_referrals" maxlength="300" placeholder="Names, businesses, how to reach them"></div>
+      <div class="field" style="margin-bottom:8px"><label style="font-weight:500">${guideQs().length+3}. Do they know anyone who might want to join?</label><input name="g_referrals" maxlength="300" placeholder="Names, businesses, how to reach them"></div>
     </div>`;
 }
 /* The guide's answers as lines for the notes; empty when nothing was filled in */
 function guideNotes(f){
   const clip=s=>String(s||'').trim().replace(/\s+/g,' ').slice(0,300);
-  const lines=CONVO_GUIDE.map(([k,,label])=>{ const v=clip(fv(f,'g_'+k)); return v?`${label}: ${v}`:''; });
+  const lines=guideQs().map(([k,,label])=>{ const v=clip(fv(f,'g_'+k)); return v?`${label}: ${v}`:''; });
   const rates=CORE_VALUES.map((v,i)=>{ const n=fv(f,'g_rate'+i); return n?`${v} ${n}`:''; }).filter(Boolean);
   if(rates.length) lines.push(`Core values (1-10): ${rates.join(', ')}`);
   const visit=fv(f,'g_visit'); if(visit) lines.push(`Group visit: ${visit==='A group visit would help'?'would help':'not needed'}`);
@@ -8243,6 +8248,12 @@ function refreshPrompts(){
   const el=document.getElementById('promptsWrap'); if(!el) return;
   // Switching between a facilitator and a member call keeps what was typed
   const want=String(isGuideType(logType));
+  // Member calls have one more question: a switch between the two redraws it, keeping what was typed
+  if(want==='true' && el.dataset.guide==='true' && el.dataset.kind!==logType){
+    const kept={}; el.querySelectorAll('textarea,select,input').forEach(x=>{ if(x.name) kept[x.name]=x.value; });
+    el.innerHTML=promptBlock(); el.querySelectorAll('textarea,select,input').forEach(x=>{ if(x.name in kept) x.value=kept[x.name]; });
+  }
+  el.dataset.kind=logType;
   if(el.dataset.guide!==want){ el.innerHTML=promptBlock(); el.dataset.guide=want; }
   else if(want==='false') el.innerHTML=promptBlock();
   showGuide();
