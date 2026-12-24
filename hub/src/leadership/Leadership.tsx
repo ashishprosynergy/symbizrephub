@@ -183,7 +183,7 @@ function GoogleMeet() {
     setBusy(true); setProblem('');
     try {
       if (off) { if (!confirm('Stop making Google Meet links? Meetings already made keep theirs.')) return; await api('/hub/leadership/meet', { method: 'DELETE' }); }
-      else await api('/hub/leadership/meet', { method: 'PUT', body: JSON.stringify({ url }) });
+      else await api('/hub/leadership/meet', { method: 'PUT', json: { url } });
       setUrl(''); info.reload();
     } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
   }
@@ -231,7 +231,7 @@ function WeeklyEmail() {
   async function act(what: 'on' | 'preview' | 'send') {
     setBusy(what); setMsg(''); setProblem('');
     try {
-      if (what === 'on') { const r = await api<{ on: boolean }>('/hub/leadership/weekly-email', { method: 'PUT', body: JSON.stringify({ on: !info.data?.on }) }); info.set({ ...info.data!, on: r.on }); }
+      if (what === 'on') { const r = await api<{ on: boolean }>('/hub/leadership/weekly-email', { method: 'PUT', json: { on: !info.data?.on } }); info.set({ ...info.data!, on: r.on }); }
       if (what === 'preview') setHtml((await api<{ html: string }>('/hub/leadership/weekly-email/preview')).html);
       if (what === 'send') setMsg(`Sent to ${(await api<{ to: string }>('/hub/leadership/weekly-email/send-me', { method: 'POST', body: '{}' })).to}.`);
     } catch (e) { setProblem((e as Error).message); } finally { setBusy(''); }
