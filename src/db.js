@@ -297,6 +297,9 @@ ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS decline_note TEXT;
 ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS books_queued BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS books_bill_id TEXT;
 ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS books_error TEXT;
+-- Hours for a particular event (an expo, info meeting, local event): its Zoho id and name as logged
+ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS event_id TEXT;
+ALTER TABLE time_entries ADD COLUMN IF NOT EXISTS event_name TEXT;
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS decline_note TEXT;
 CREATE TABLE IF NOT EXISTS zoho_cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS visit_plans (ring_id TEXT PRIMARY KEY, visit_date DATE NOT NULL, visit_time TEXT, location TEXT, notes TEXT, set_by TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -981,9 +984,9 @@ const q = {
     [key, value]),
   /* ── hours ── */
   addTime: t => query(
-    `INSERT INTO time_entries (user_id,rep_name,entry_date,hours,category,description,ring_id,status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,'Submitted') RETURNING id`,
-    [t.userId, t.repName, t.date, t.hours, t.category, t.description, t.ringId || null]),
+    `INSERT INTO time_entries (user_id,rep_name,entry_date,hours,category,description,ring_id,status,event_id,event_name)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'Submitted',$8,$9) RETURNING id`,
+    [t.userId, t.repName, t.date, t.hours, t.category, t.description, t.ringId || null, t.eventId || null, t.eventName || null]),
   timeFor: userId => query(
     'SELECT * FROM time_entries WHERE user_id = $1 ORDER BY entry_date DESC LIMIT 500', [userId]),
   // With the rep's Zoho contact, which is how the office screens pick a rep
@@ -1054,7 +1057,7 @@ const q = {
     `UPDATE time_entries SET books_queued = TRUE WHERE id IN (${ids.map((_, i) => '$' + (i + 1)).join(',')})`,
     ids.map(Number)) : Promise.resolve([]),
   timeBillsToMake: (limit, includeFailed) => query(
-    `SELECT id,user_id,rep_name,entry_date,hours,category,description,approved_by,books_error
+    `SELECT id,user_id,rep_name,entry_date,hours,category,description,approved_by,books_error,event_name
      FROM time_entries WHERE books_queued = TRUE AND books_bill_id IS NULL
        AND ($2::boolean OR books_error IS NULL)
      ORDER BY user_id, entry_date, id LIMIT $1`, [limit, !!includeFailed]),

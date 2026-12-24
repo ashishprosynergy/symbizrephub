@@ -303,7 +303,7 @@ async function hoursBillFor(g, { rate, accountMap = {}, approvedBy = '', email =
     date: last,
     line_items: g.rows.slice().sort((a, b) => day10(a.entry_date).localeCompare(day10(b.entry_date))).map(r => ({
       account_id: acct, rate, quantity: Number(r.hours),
-      description: `${nice(day10(r.entry_date))} · ${r.category}${r.description ? ' — ' + r.description : ''}`.slice(0, 2000) })),
+      description: `${nice(day10(r.entry_date))} · ${r.category}${r.event_name ? ' (' + r.event_name + ')' : ''}${r.description ? ' — ' + r.description : ''}`.slice(0, 2000) })),
     notes: [`Rep hours from Rep Hub, week of ${nice(g.week.start)}–${nice(g.week.end)}.`, `${name}: ${hours} hours at $${rate.toFixed(2)} an hour.`,
       approvedBy ? `Approved by ${approvedBy}.` : ''].filter(Boolean).join(' ').slice(0, 1000),
   } });

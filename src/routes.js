@@ -3170,9 +3170,10 @@ r.post('/time', auth.authRequired, wrap(async (req, res) => {
   if (hours > 24) return res.status(400).json({ error: 'That is more than a day' });
   const out = await q.addTime({
     userId: req.user.id, repName: req.user.name, date: b.date, hours,
-    category: b.category || 'Admin', description: b.description || '', ringId: b.ringId,
+    category: String(b.category || 'Admin').slice(0, 60), description: b.description || '', ringId: b.ringId,
+    eventId: b.eventId ? String(b.eventId).slice(0, 40) : null, eventName: b.eventId && b.eventName ? String(b.eventName).slice(0, 200) : null,
   });
-  await audit(req.user.id, 'time.logged', { hours, category: b.category }, req.ip);
+  await audit(req.user.id, 'time.logged', { hours, category: b.category, event: b.eventId || undefined }, req.ip);
   res.status(201).json({ id: out[0]?.id });
 }));
 

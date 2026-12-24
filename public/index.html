@@ -1740,7 +1740,22 @@ const REQ_STAGES = ['New','Contacted','Placed'];
 const EVENT_TYPES = ['Info Meeting','Expo','Summit','Local Event'];
 // Zoho's Industry choices, on members, leads and registrations alike
 const INDUSTRIES = ['Construction','Manufacturing','Retail','Services'];
-const TIME_CATEGORIES = ['Growth Ring visit','Facilitator call','Member call','Local event','Travel','Admin','Training'];
+const TIME_CATEGORIES = ['Growth Ring visit','Member call','Facilitator call','Prospect call','Event','Event prep and follow-up','Travel','Admin','Training','Other'];
+/** Kinds of time that can belong to one event (an expo, info meeting or local event) */
+const EVENT_TIME = c => /^(Event|Local event|Travel)/.test(c || '');
+/** "Which event?" for hours: events from six weeks back to two months ahead, nearest first */
+function timeEventField(category, eventId) {
+  const list = (S.events || []).filter(e => e.date && (e.id === eventId || (days(e.date) >= -45 && days(e.date) <= 60)) && !/\btest\b/i.test(e.title || ''))
+    .sort((a, b) => Math.abs(days(a.date)) - Math.abs(days(b.date)));
+  return `<div class="field" data-event-field ${EVENT_TIME(category) ? '' : 'hidden'}><label>Which event?</label>
+    <select name="eventId"><option value="">${list.length ? 'Not for one event' : 'No events in the calendar'}</option>
+      ${list.map(e => `<option value="${esc(e.id)}" ${e.id === eventId ? 'selected' : ''}>${fmt(e.date)} · ${esc(e.title)}</option>`).join('')}</select>
+    <div class="hint">The hours show on the event's page, so the office can see what each event took.</div></div>`;
+}
+function timeCatChanged(sel) {
+  const box = sel.form.querySelector('[data-event-field]');
+  if (box) box.hidden = !EVENT_TIME(sel.value);
+}
 /**
  * Their growth stages, straight from Zoho's Life_Stage picklist. Mel wanted
  * these visible so a rep knows who they are walking in to see.
@@ -3638,7 +3653,7 @@ function vApprovals(){
     ...S.expenses.filter(x => x.status === 'Submitted').map(x => ({ ...x, kind:'exp' }))].sort((a,b) => String(a.date).localeCompare(String(b.date))) : [];
   const claimRows = claims.length ? `<h3 class="sub-h">Hours and expenses to approve · ${claims.length}</h3>
     <div class="card" style="padding:4px 15px;margin-bottom:12px">${claims.map(c => `<div class="row">
-      <div class="row-main"><div class="row-title">${c.kind === 'exp' ? money(c.amount) : c.hours + (c.hours === 1 ? ' hour' : ' hours')} — ${esc(c.category)}</div>
+      <div class="row-main"><div class="row-title">${c.kind === 'exp' ? money(c.amount) : c.hours + (c.hours === 1 ? ' hour' : ' hours')} — ${esc(c.category)}${c.eventName ? ' · ' + esc(c.eventName) : ''}</div>
         <div class="row-sub"><strong>${esc(c.repName || pname(c.repId) || 'Unknown')}</strong> · ${fmt(c.date)}${c.kind === 'exp' && c.vendor ? ' · ' + esc(c.vendor) : ''} · ${esc(c.description)}</div></div>
       <div class="row-actions">${c.kind === 'exp' && c.receipt ? `<button class="btn sm" onclick="viewReceipt('${c.id}')">Receipt</button>` : c.kind === 'exp' ? '<span class="tag later">no receipt</span>' : ''}
         <button class="btn sm" onclick="openDecline('${c.kind}','${c.id}')">Decline</button>
@@ -3881,7 +3896,7 @@ const REPORTS={
     desc:'What reps logged, ready for accounting.',
     cols:['Type','Rep','Date','Category','Hours','Amount','Description','Status'],
     rows:()=>{const out=[];
-      S.timeEntries.forEach(t=>out.push(['Hours',pname(t.repId),t.date,t.category,t.hours,'',t.description,t.status]));
+      S.timeEntries.forEach(t=>out.push(['Hours',pname(t.repId),t.date,t.category,t.hours,'',[t.eventName,t.description].filter(Boolean).join(' — '),t.status]));
       S.expenses.forEach(x=>out.push(['Expense',pname(x.repId),x.date,x.category,'',x.amount.toFixed(2),x.description,x.status]));
       return out.sort((a,b)=>String(b[2]).localeCompare(String(a[2])));}
   },
@@ -9850,6 +9865,7 @@ const adapt = {
       repId: (isRep() && !previewRepId ? ui.me : (t.rep_contact || t.user_id)), loginId: t.user_id, repName: t.rep_name,
       date: String(t.entry_date).slice(0,10), hours: Number(t.hours),
       category: t.category, description: t.description || '', status: t.status, declineNote: t.decline_note || '',
+      eventId: t.event_id || '', eventName: t.event_name || '',
     };
   },
 
@@ -11098,6 +11114,22 @@ function toggleCalList(eventId){
   renderContent();
 }
 
+/** Hours logged against an event: everyone's for the office, a rep's own for a rep */
+function eventHoursRow(e) {
+  const mine = (S.timeEntries || []).filter(t => t.eventId === e.id && t.status !== 'Declined' && (!isRep() || t.repId === ui.me));
+  const total = Math.round(mine.reduce((s, t) => s + (Number(t.hours) || 0), 0) * 100) / 100;
+  const by = {};
+  mine.forEach(t => { const k = t.repName || pname(t.repId) || 'Unknown'; by[k] = (by[k] || 0) + Number(t.hours || 0); });
+  const kinds = {};
+  mine.forEach(t => { kinds[t.category] = (kinds[t.category] || 0) + Number(t.hours || 0); });
+  const h = n => (Math.round(n * 100) / 100) + ' h';
+  const detail = total ? [isRep() ? '' : Object.entries(by).sort((a, b) => b[1] - a[1]).map(([n, v]) => esc(n) + ' ' + h(v)).join(', '),
+    Object.entries(kinds).map(([k, v]) => esc(k) + ' ' + h(v)).join(', ')].filter(Boolean).join('<br>') : '';
+  return `<div class="kv"><span class="k">${isRep() ? 'Your hours' : 'Hours logged'}</span><span>${total ? '<strong>' + h(total) + '</strong>' : 'None yet'}
+    ${detail ? '<div class="row-sub">' + detail + '</div>' : ''}
+    <div style="margin-top:6px"><button class="btn sm" onclick="openTime('${esc(e.id)}')">Log hours for this event</button></div></span></div>`;
+}
+
 function vEventDetail() {
   const e = S.events.find(x => x.id === ui.eventId);
   if (!e) return `<div class="empty">Not found.</div>`;
@@ -11118,6 +11150,7 @@ function vEventDetail() {
       <div class="kv"><span class="k">Region</span><span>${esc(e.region)}</span></div>
       <div class="kv"><span class="k">Rep</span><span>${pname(e.repId)}</span></div>
       <div class="kv"><span class="k">Registered</span><span>${regs.length} (${heads} expected including guests)</span></div>
+      ${eventHoursRow(e)}
       ${e.capacity ? `<div class="kv"><span class="k">Capacity</span><span>${e.capacity}</span></div>` : ''}
       ${e.notes ? `<div class="kv"><span class="k">Notes</span><span>${esc(e.notes)}</span></div>` : ''}
     </div>
@@ -11877,7 +11910,7 @@ function vTimesheet() {
 
   const row = (t, isExp) => `<div class="row">
     <div class="row-main">
-      <div class="row-title">${isExp ? money(t.amount) : t.hours + (t.hours === 1 ? ' hour' : ' hours')} — ${esc(t.category)}</div>
+      <div class="row-title">${isExp ? money(t.amount) : t.hours + (t.hours === 1 ? ' hour' : ' hours')} — ${esc(t.category)}${!isExp && t.eventName ? ' · ' + esc(t.eventName) : ''}</div>
       <div class="row-sub">${fmt(t.date)}${isOffice() ? ' · <strong>' + esc(t.repName || pname(t.repId) || 'Unknown') + '</strong>' : ''}${isExp && t.vendor ? ' · ' + esc(t.vendor) : ''} · ${esc(t.description)}</div>
       ${isExp && isOffice() && t.billError ? `<div class="row-sub" style="color:var(--rust)">Zoho Books: ${esc(t.billError)}</div>` : ''}
     </div>
@@ -12114,7 +12147,7 @@ async function sendToAccounting() {
 function exportAccounting() {
   const rows = [['Type', 'Rep', 'Date', 'Category', 'Vendor', 'Hours', 'Amount', 'Description', 'Status']];
   S.timeEntries.filter(t => !isRep() || t.repId === ui.me)
-    .forEach(t => rows.push(['Hours', pname(t.repId), t.date, t.category, '', t.hours, '', t.description, t.status]));
+    .forEach(t => rows.push(['Hours', pname(t.repId), t.date, t.category, '', t.hours, '', [t.eventName, t.description].filter(Boolean).join(' — '), t.status]));
   S.expenses.filter(x => !isRep() || x.repId === ui.me)
     .forEach(x => rows.push(['Expense', pname(x.repId), x.date, x.category, x.vendor || '', '', x.amount.toFixed(2), x.description, x.status]));
   downloadCSV(`hours-and-expenses-${TODAY_S}.csv`, rows);
@@ -12151,7 +12184,8 @@ function exportAccountingPDF() {
 }
 
 /* ══════════════════ MODALS for the new features ══════════════════ */
-function openTime() {
+function openTime(eventId) {
+  const cat0 = eventId ? 'Event' : TIME_CATEGORIES[0];
   openModal(`<h3>Log hours</h3>
     <p class="lead">Goes to the office for approval, then on to accounting.</p>
     <form onsubmit="submitTime(event)">
@@ -12159,9 +12193,10 @@ function openTime() {
         <div class="field"><label>Date</label><input type="date" name="date" value="${TODAY_S}" required></div>
         <div class="field"><label>Hours</label><input type="number" name="hours" step="0.25" min="0.25" value="1" required></div>
       </div>
-      <div class="field"><label>What were you doing?</label><select name="category">
-        ${TIME_CATEGORIES.map(c => `<option>${c}</option>`).join('')}</select></div>
-      <div class="field"><label>Details</label><textarea name="description" placeholder="Which group, which member, where you travelled" required></textarea></div>
+      <div class="field"><label>What were you doing?</label><select name="category" onchange="timeCatChanged(this)">
+        ${TIME_CATEGORIES.map(c => `<option ${c === cat0 ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      ${timeEventField(cat0, eventId)}
+      <div class="field"><label>Details</label><textarea name="description" placeholder="Which group, which member, which event, where you travelled" required></textarea></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
       <button type="submit" class="btn primary">Submit hours</button></div></form>`);
 }
@@ -12171,6 +12206,11 @@ async function submitTime(e) {
     date: fv(f, 'date'), hours: parseFloat(fv(f, 'hours')) || 0,
     category: fv(f, 'category'), description: fv(f, 'description'),
   };
+  const evSel = f.elements.namedItem('eventId');
+  if (evSel && evSel.value && EVENT_TIME(entry.category)) {
+    const ev = (S.events || []).find(x => x.id === evSel.value);
+    entry.eventId = evSel.value; entry.eventName = ev ? ev.title : '';
+  }
   // From the timer: it keeps running until the hours are actually saved, so
   // Cancel or a failed send never loses the time
   const fromTimer = !!f.elements.namedItem('fromTimer');
@@ -12903,8 +12943,8 @@ function getTimer() {
 function setTimer(t) {
   try { t ? localStorage.setItem(TIMER_KEY, JSON.stringify(t)) : localStorage.removeItem(TIMER_KEY); } catch {}
 }
-function startTimer(category, note) {
-  setTimer({ startedAt: Date.now(), category: category || 'Growth Ring visit', note: note || '', repId: ui.me });
+function startTimer(category, note, eventId) {
+  setTimer({ startedAt: Date.now(), category: category || 'Growth Ring visit', note: note || '', eventId: eventId || '', repId: ui.me });
   toast('Timer started');
   render();
 }
@@ -12930,8 +12970,9 @@ function stopTimer() {
         <div class="field"><label>Date</label><input type="date" name="date" value="${startDay}" required></div>
         <div class="field"><label>Hours</label><input type="number" name="hours" step="0.25" min="0.25" value="${hours}" required></div>
       </div>
-      <div class="field"><label>What were you doing?</label><select name="category">
+      <div class="field"><label>What were you doing?</label><select name="category" onchange="timeCatChanged(this)">
         ${TIME_CATEGORIES.map(c => `<option ${c === t.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      ${timeEventField(t.category, t.eventId)}
       <div class="field"><label>Details</label><textarea name="description" required>${esc(t.note)}</textarea></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
       <button type="submit" class="btn primary">Save hours</button></div></form>`);
@@ -12942,8 +12983,9 @@ function openTimerStart() {
   openModal(`<h3>Start a timer</h3>
     <p class="lead">It keeps running if you close the app, so you can start it as you leave and stop it when you're back.</p>
     <form onsubmit="submitTimerStart(event)">
-      <div class="field"><label>What are you doing?</label><select name="category">
+      <div class="field"><label>What are you doing?</label><select name="category" onchange="timeCatChanged(this)">
         ${TIME_CATEGORIES.map(c => `<option>${c}</option>`).join('')}</select></div>
+      ${timeEventField(TIME_CATEGORIES[0])}
       <div class="field"><label>Note</label><input name="note" placeholder="Which group or member"></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
       <button type="submit" class="btn primary">Start</button></div></form>`);
@@ -12952,7 +12994,7 @@ function submitTimerStart(e) {
   e.preventDefault();
   const f = e.target;
   closeModal();
-  startTimer(fv(f, 'category'), fv(f, 'note'));
+  startTimer(fv(f, 'category'), fv(f, 'note'), EVENT_TIME(fv(f, 'category')) ? fv(f, 'eventId') : '');
 }
 
 /* ══════════════════ PDF OUTPUT ══════════════════

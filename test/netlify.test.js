@@ -1542,6 +1542,15 @@ describe('hours and expenses', () => {
     assert.equal(res.statusCode, 201);
   });
 
+  test('hours can belong to one event', async () => {
+    const made = JSON.parse((await invoke('POST', '/time', { token: repToken,
+      body: { date: '2026-10-02', hours: 5, category: 'Event', eventId: 'ev-sample-1', eventName: 'Sample Expo', description: 'Booth' } })).body);
+    const row = JSON.parse((await invoke('GET', '/time', { token: repToken })).body).find(x => x.id === made.id);
+    assert.equal(row.event_id, 'ev-sample-1');
+    assert.equal(row.event_name, 'Sample Expo');
+    assert.equal(row.category, 'Event');
+  });
+
   test('nonsense hours are rejected', async () => {
     assert.equal((await invoke('POST','/time',{token:repToken,body:{date:'2026-10-01',hours:0}})).statusCode, 400);
     assert.equal((await invoke('POST','/time',{token:repToken,body:{date:'2026-10-01',hours:40}})).statusCode, 400);
