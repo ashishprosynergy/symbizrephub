@@ -3,6 +3,7 @@ import { api, type Lead, type LeadHistory, type SalesTeam } from '../api';
 import { ago, Card, ErrorBox, fmtDate, Icon, Loading, Select } from '../ui';
 import { areaFilter, download, toCsv, useLeads, useTeam } from './data';
 import { LeadHandoff } from './Handoffs';
+import { DateField } from '../datepick';
 
 const param = (k: string) => new URLSearchParams(window.location.search).get(k) || '';
 
@@ -200,14 +201,14 @@ function LogCall({ lead, team, statuses, onCancel, onDone }:
         <option value="">Choose…</option>{results.map(r => <option key={r}>{r}</option>)}</Select></label>
       <label>Notes<textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="What was said, what happens next" /></label>
       <div className="two">
-        <label>When<input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} required /></label>
+        <label>When<DateField time value={at} onChange={setAt} required aria-label="When" /></label>
         {kind === 'Phone call' && <label>Minutes<input type="number" min={0} max={600} value={minutes} onChange={e => setMinutes(e.target.value)} placeholder="0" /></label>}
       </div>
       <div className="two">
         <label>Lead status<Select value={status} onChange={e => setStatus(e.target.value)}>
           {!lead.status && <option value="">No status</option>}
           {statuses.map(s => <option key={s}>{s}</option>)}</Select></label>
-        <label>Follow-up date<input type="date" value={followUp} onChange={e => setFollowUp(e.target.value)} /></label>
+        <label>Follow-up date<DateField value={followUp} onChange={setFollowUp} aria-label="Follow-up date" placeholder="No follow-up" /></label>
       </div>
       {error && <div className="alert" role="alert">{error}</div>}
       <div className="row-end">

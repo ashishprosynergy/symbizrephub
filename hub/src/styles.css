@@ -775,3 +775,36 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .issue.bad { background: color-mix(in srgb, var(--rust) 12%, transparent); color: var(--rust); border-color: color-mix(in srgb, var(--rust) 30%, transparent); font-weight: 600; }
 .issue.warn { background: color-mix(in srgb, #C9A227 14%, transparent); color: var(--ink); border-color: color-mix(in srgb, #C9A227 35%, transparent); }
 .table.needs-word td { vertical-align: middle; }
+
+/* ── date picker (datepick.tsx): a month calendar in the hub's colours ── */
+.date-picker { justify-content: flex-start; min-width: 200px; text-align: left; }
+.date-picker .icon { color: var(--primary); }
+.logcall .date-wrap, .form-grid .date-wrap { display: flex; width: 100%; } .logcall .date-picker, .form-grid .date-picker { width: 100%; }
+.add-row .date-picker, .item-meta .date-picker { min-width: 0; }
+.item-meta .date-picker { min-height: 30px; padding: 3px 8px; font-size: 13px; }
+.item-meta .date-picker.over { border-color: var(--rust); color: var(--rust); }
+.date-pop { z-index: 3000; display: flex; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+  overflow: hidden; font-family: var(--sans); }
+.dp-cal { width: 300px; padding: 12px 12px 10px; }
+.dp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.dp-head strong { font-family: var(--serif); font-weight: 500; font-size: 17px; color: var(--forest); }
+.dp-head strong span { color: var(--accent); }
+.dp-nav { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; border: 1px solid transparent; background: none; cursor: pointer; color: var(--ink-muted); }
+.dp-nav:hover { background: var(--primary-soft); color: var(--primary); }
+.dp-nav .icon { transform: rotate(90deg); } .dp-nav.next .icon { transform: rotate(-90deg); }
+.dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dp-dow { text-align: center; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); padding: 4px 0 6px; }
+.dp-day { aspect-ratio: 1; border: 0; border-radius: 8px; background: none; cursor: pointer; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.dp-day:hover { background: var(--primary-soft); color: var(--primary); }
+.dp-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dp-day.out { color: var(--ink-faint); opacity: .55; }
+.dp-day.today { box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 600; }
+.dp-day.on { background: var(--primary); color: var(--primary-ink); font-weight: 600; box-shadow: none; }
+.dp-foot { display: flex; align-items: center; gap: 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); font-size: 13.5px; }
+.dp-foot .btn { margin-left: auto; }
+.dp-times-col { position: relative; width: 124px; border-left: 1px solid var(--line-soft); background: var(--surface-2); }
+.dp-times { position: absolute; inset: 0; overflow-y: auto; padding: 6px; display: grid; align-content: start; gap: 2px; }
+.dp-times button { border: 0; background: none; border-radius: 7px; padding: 7px 10px; text-align: left; font-size: 13.5px; cursor: pointer; color: var(--ink); font-variant-numeric: tabular-nums; }
+.dp-times button:hover { background: var(--primary-soft); color: var(--primary); }
+.dp-times button.on { background: var(--primary); color: var(--primary-ink); font-weight: 600; }
+@media (max-width: 520px) { .date-pop.with-time { flex-direction: column; } .date-pop.with-time .dp-times-col { width: 300px; height: 160px; border-left: 0; border-top: 1px solid var(--line-soft); } }

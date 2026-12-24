@@ -4,6 +4,7 @@ import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
 import { api, type Meeting, type SalesEvent } from '../api';
 import { Card, ErrorBox, Icon, Loading, useLoad } from '../ui';
 import { addDaysIso, dayLabel, nameOf, possessive, timeOf, todayIso, useWsTeam } from './common';
+import { DateField } from '../datepick';
 
 const localInput = (d: Date) => new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const nextHour = () => { const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1); return d; };
@@ -50,7 +51,7 @@ export function Meetings({ ws, wsName }: { ws: string; wsName: string }) {
         <Card title="New meeting">
           <form className="form-grid" onSubmit={e => { e.preventDefault(); save(); }}>
             <label>Name<input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Weekly sales huddle" autoFocus required /></label>
-            <label>When<input type="datetime-local" value={form.when} onChange={e => setForm({ ...form, when: e.target.value })} required /></label>
+            <label>When<DateField time value={form.when} onChange={v => setForm({ ...form, when: v })} required aria-label="When" /></label>
             <label>Minutes<input type="number" min={5} max={480} value={form.minutes} onChange={e => setForm({ ...form, minutes: e.target.value })} /></label>
             {meet ? <label className="wide">Video link <span className="muted">(leave empty for Google Meet)</span>
               <input value={form.link} onChange={e => setForm({ ...form, link: e.target.value })} placeholder="A Google Meet link is made for you" />

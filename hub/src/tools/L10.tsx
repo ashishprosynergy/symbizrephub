@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type AgendaSection, type Item, type ItemKind, type L10Data, type L10Recap, type L10Schedule, type Meeting, type Milestone, type WsTeam } from '../api';
 import { Card, ErrorBox, fmtDate, Icon, Loading, Select, Stat, useLoad } from '../ui';
 import { addDaysIso, firstName, nameOf, possessive, todayIso, TOOL_SPACES, useWsTeam } from './common';
+import { DateField } from '../datepick';
 const WS_NAME: Record<string, string> = { 'member-support': 'Member Support', sales: 'Sales', leadership: 'Leadership' };
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
 
@@ -204,7 +205,7 @@ function ItemRow({ i, kind, team, today, may, canManage, canEdit, votesLeft, nex
           <form className="add-row solve-form" onSubmit={e => { e.preventDefault(); if (todo.title.trim()) { onSolve(todo); setSolving(false); } }}>
             <input value={todo.title} onChange={e => setTodo({ ...todo, title: e.target.value })} placeholder="The to-do that solves it" aria-label="To-do" autoFocus />
             <Select value={todo.ownerId} onChange={e => setTodo({ ...todo, ownerId: e.target.value })} aria-label="Who">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>
-            <input type="date" value={todo.due} onChange={e => setTodo({ ...todo, due: e.target.value })} aria-label="Due" />
+            <DateField value={todo.due} onChange={v => setTodo({ ...todo, due: v })} aria-label="Due" placeholder="Due date" />
             <button className="btn primary small" disabled={!todo.title.trim()}>Add the to-do and close the issue</button>
             <button type="button" className="btn ghost small" onClick={() => setSolving(false)}>Cancel</button>
           </form>
@@ -228,7 +229,7 @@ function ItemRow({ i, kind, team, today, may, canManage, canEdit, votesLeft, nex
                 {team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>
             : <span>{nameOf(team, i.ownerId) || 'Nobody'}</span>}
           {(kind === 'rock' || kind === 'todo') && (may
-            ? <input type="date" value={i.due || ''} onChange={e => onPut({ due: e.target.value || null })} aria-label="Due" className={late ? 'over' : ''} />
+            ? <DateField value={i.due || ''} onChange={v => onPut({ due: v || null })} aria-label="Due" className={late ? 'over' : ''} placeholder="No due date" />
             : i.due && <span className={late ? 'over' : ''}>Due {fmtDate(i.due)}</span>)}
           {late && <span className="over">Late</span>}
           {kind === 'todo' && may && !i.done && <Select value={i.recur || ''} onChange={e => onPut({ recur: e.target.value || null })} aria-label="Repeats">
@@ -266,7 +267,7 @@ function AddItem({ ws, kind, team, act, term }: { ws: string; kind: ItemKind; te
     <form className="add-row" onSubmit={e => { e.preventDefault(); save(); }}>
       <input value={title} onChange={e => setTitle(e.target.value)} placeholder={`Add ${kind === 'issue' ? 'an' : 'a'} ${KIND_LABEL[kind]}`} aria-label={`New ${KIND_LABEL[kind]}`} />
       <Select value={owner} onChange={e => setOwner(e.target.value)} aria-label="Owner">{team.people.map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select>
-      {(kind === 'rock' || kind === 'todo') && <input type="date" value={due} onChange={e => setDue(e.target.value)} aria-label="Due" />}
+      {(kind === 'rock' || kind === 'todo') && <DateField value={due} onChange={setDue} aria-label="Due" placeholder="Due date" />}
       {kind === 'todo' && <Select value={recur} onChange={e => setRecur(e.target.value)} aria-label="Repeats"><option value="">Once</option><option value="weekly">Every week</option><option value="monthly">Every month</option></Select>}
       {kind === 'issue' && <Select value={prio} onChange={e => setPrio(e.target.value)} aria-label="Priority"><option value="">Priority</option><option>1</option><option>2</option><option>3</option></Select>}
       <button className="btn primary" disabled={!title.trim()}>Add</button>
@@ -292,7 +293,7 @@ function Milestones({ list, may, onSave }: { list: Milestone[]; may: boolean; on
       {may && (
         <form className="add-row" onSubmit={e => { e.preventDefault(); if (title.trim()) { onSave([...list, { id: String(Date.now()), title: title.trim(), due: due || null, done: false }]); setTitle(''); setDue(''); } }}>
           <input value={title} onChange={e => setTitle(e.target.value)} placeholder="A milestone, e.g. Draft ready" aria-label="Milestone" />
-          <input type="date" value={due} onChange={e => setDue(e.target.value)} aria-label="Milestone due" />
+          <DateField value={due} onChange={setDue} aria-label="Milestone due" placeholder="Due date" />
           <button className="btn small" disabled={!title.trim()}>Add</button>
         </form>
       )}
