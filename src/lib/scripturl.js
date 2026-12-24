@@ -10,6 +10,8 @@ function scriptUrl(input) {
     return `https://script.google.com/${m[1]}/exec`;
   }
   if (/^AKfy[\w-]{20,}$/.test(s)) return `https://script.google.com/macros/s/${s}/exec`;
-  throw new Error('Paste the Web app URL from the deployment: it starts https://script.google.com/macros/s/ and ends /exec');
+  if (/script\.google\.com\/(home\/projects|d)\//.test(s)) throw new Error('That is the link to the script editor. In the editor, Deploy → Manage deployments, then copy the Web app URL (it ends /exec).');
+  const seen = s ? ` (got: "${s.slice(0, 60)}${s.length > 60 ? '…' : ''}")` : '';
+  throw new Error('Paste the Web app URL from the deployment: it starts https://script.google.com/macros/s/ and ends /exec' + seen);
 }
 module.exports = { scriptUrl };
