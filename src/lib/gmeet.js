@@ -100,10 +100,7 @@ async function callScript(url, body) {
 }
 
 async function connect(url) {
-  const u = String(url || '').trim();
-  if (!/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(u)) {
-    throw new Error('Paste the Web app URL from the deployment: it starts https://script.google.com/macros/s/ and ends /exec');
-  }
+  const u = require('./scripturl').scriptUrl(url);
   const out = await callScript(u, { key: await scriptKey(), action: 'ping' });
   const { q } = require('../db');
   await q.setSetting(KEY, JSON.stringify({ url: u, email: out.email || '', at: new Date().toISOString() }));

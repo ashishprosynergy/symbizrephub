@@ -118,10 +118,7 @@ async function callScript(url, body) {
   return out;
 }
 async function connectScript(url) {
-  const u = String(url || '').trim();
-  if (!/^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/exec$/.test(u)) {
-    throw new Error('Paste the Web app URL from the deployment: it starts https://script.google.com/macros/s/ and ends /exec');
-  }
+  const u = require('./scripturl').scriptUrl(url);
   const out = await callScript(u, { key: await scriptKey(), action: 'ping' });
   await save({ mode: 'script', url: u, email: out.email || '', folderUrl: out.folderUrl || null, last: null });
   return { email: out.email, folderUrl: out.folderUrl };
