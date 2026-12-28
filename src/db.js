@@ -444,6 +444,35 @@ CREATE TABLE IF NOT EXISTS claude_links (
   revoked_at  TIMESTAMPTZ
 );
 
+-- The Claude connector's sign-in (src/oauth.js). A grant is a claude_links row of kind 'oauth'.
+ALTER TABLE claude_links ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'link';
+ALTER TABLE claude_links ADD COLUMN IF NOT EXISTS client_id TEXT;
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id     TEXT PRIMARY KEY,
+  name          TEXT,
+  redirect_uris TEXT NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash    TEXT PRIMARY KEY,
+  client_id    TEXT NOT NULL,
+  link_id      INTEGER NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  challenge    TEXT NOT NULL,
+  expires_at   TIMESTAMPTZ NOT NULL,
+  used_at      TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL,
+  link_id    INTEGER NOT NULL,
+  client_id  TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_link ON oauth_tokens (link_id);
+
 CREATE TABLE IF NOT EXISTS mail_outbox (
   id         SERIAL PRIMARY KEY,
   to_addr    TEXT NOT NULL,

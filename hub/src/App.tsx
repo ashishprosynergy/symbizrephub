@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageGuard } from './errors';
 import { api, session, whenSignedOut, type Me } from './api';
 import { SignIn } from './SignIn';
+import { ConnectClaude } from './ConnectClaude';
 import { Shell, type NavItem } from './Shell';
 import { Launcher } from './Launcher';
 import { People } from './People';
@@ -62,6 +63,8 @@ export function App() {
   if (!signedIn) return <SignIn onSignedIn={m => { if (m) { fresh.current = true; setMe(m); } setSignedIn(true); }} />;
   if (error) return <div className="center"><ErrorBox error={error} retry={loadMe} /></div>;
   if (!me) return <div className="center"><Loading /></div>;
+  // Claude's connector sign-in: a page of its own, outside the departments
+  if (path === '/connect-claude') return <ConnectClaude me={me} onSignOut={signOut} />;
 
   // Which workspace is this page in?
   const wsKey = path === '/' ? null : path.split('/')[1];

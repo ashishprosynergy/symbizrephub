@@ -1117,6 +1117,68 @@ describe('netlify function handler', () => {
     assert.equal((await invoke('POST', '/mcp/not-a-key', { body: { jsonrpc: '2.0', id: 1, method: 'ping' } })).statusCode, 404);
   });
 
+  test('Claude connector with sign-in: discovery, registration, Allow, PKCE, passes per person, switch off', async () => {
+    const crypto = require('crypto');
+    const call = async (method, path, { json, form, token, headers = {} } = {}) => handler({
+      httpMethod: method, path: '/.netlify/functions/api' + path.split('?')[0], rawUrl: 'https://hub.example.test' + path,
+      headers: { host: 'hub.example.test', ...(json ? { 'content-type': 'application/json' } : {}), ...(form ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
+        ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers },
+      queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+      body: json ? JSON.stringify(json) : form ? new URLSearchParams(form).toString() : null, isBase64Encoded: false }, {});
+    // 1. No pass: Claude is told where to sign in
+    const first = await call('POST', '/mcp', { json: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} } });
+    assert.equal(first.statusCode, 401);
+    const wa = first.headers['www-authenticate'] || first.headers['WWW-Authenticate'];
+    assert.match(wa, /resource_metadata="https:\/\/hub\.example\.test\/\.well-known\/oauth-protected-resource\/api\/mcp"/);
+    const prm = J(await call('GET', '/.well-known/oauth-protected-resource/api/mcp'));
+    assert.equal(prm.resource, 'https://hub.example.test/api/mcp');
+    const meta = J(await call('GET', '/.well-known/oauth-authorization-server'));
+    assert.equal(meta.authorization_endpoint, 'https://hub.example.test/hub/connect-claude');
+    assert.deepEqual(meta.code_challenge_methods_supported, ['S256']);
+    // 2. Claude registers itself; a non-https return address is refused
+    assert.equal((await call('POST', '/oauth/register', { json: { redirect_uris: ['http://evil.example/cb'] } })).statusCode, 400);
+    const cb = 'https://claude.example.test/api/mcp/auth_callback';
+    const reg = J(await call('POST', '/oauth/register', { json: { client_name: 'Claude', redirect_uris: [cb], token_endpoint_auth_method: 'none' } }));
+    assert.match(reg.client_id, /^c_/);
+    // 3. The Allow page: knows the client, refuses a strange return address, needs a sign-in to allow
+    assert.equal(J(await call('GET', '/oauth/client?client_id=' + reg.client_id + '&redirect_uri=' + encodeURIComponent(cb))).name, 'Claude');
+    assert.equal((await call('GET', '/oauth/client?client_id=' + reg.client_id + '&redirect_uri=' + encodeURIComponent('https://evil.example/cb'))).statusCode, 400);
+    const verifier = crypto.randomBytes(40).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const ask = { response_type: 'code', client_id: reg.client_id, redirect_uri: cb, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz' };
+    assert.equal((await call('POST', '/oauth/approve', { json: ask })).statusCode, 401);
+    assert.equal((await call('POST', '/oauth/approve', { json: { ...ask, code_challenge_method: 'plain' }, token: repToken })).statusCode, 400);
+    const back = new URL(J(await call('POST', '/oauth/approve', { json: ask, token: repToken })).redirect);
+    assert.equal(back.origin + back.pathname, cb);
+    assert.equal(back.searchParams.get('state'), 'xyz');
+    const code = back.searchParams.get('code');
+    // 4. Code for passes: wrong verifier fails, right one works once
+    const tok = form => call('POST', '/oauth/token', { form });
+    assert.equal((await tok({ grant_type: 'authorization_code', code, redirect_uri: cb, client_id: reg.client_id, code_verifier: 'wrong'.repeat(10) })).statusCode, 400);
+    const v2 = crypto.randomBytes(40).toString('base64url');
+    const code2 = new URL(J(await call('POST', '/oauth/approve', { json: { ...ask, code_challenge: crypto.createHash('sha256').update(v2).digest('base64url') }, token: repToken })).redirect).searchParams.get('code');
+    const passes = J(await tok({ grant_type: 'authorization_code', code: code2, redirect_uri: cb, client_id: reg.client_id, code_verifier: v2 }));
+    assert.equal(passes.token_type, 'Bearer');
+    assert.equal((await tok({ grant_type: 'authorization_code', code: code2, redirect_uri: cb, client_id: reg.client_id, code_verifier: v2 })).statusCode, 400, 'a code works once');
+    // 5. The pass answers MCP as the rep who allowed it, and only as them
+    const rpc = (token, method, params = {}) => call('POST', '/mcp', { json: { jsonrpc: '2.0', id: 1, method, params }, token });
+    assert.match(J(await rpc(passes.access_token, 'initialize', { protocolVersion: '2025-06-18' })).result.instructions, /Test Rep/);
+    assert.equal(J(await rpc(passes.access_token, 'tools/call', { name: 'rep_candidates', arguments: {} })).result.isError, true);
+    assert.equal((await rpc(repToken, 'ping')).statusCode, 401, 'a Rep Hub session is not a connector pass');
+    // 6. Refresh rotates: the old refresh pass stops working
+    const again = J(await tok({ grant_type: 'refresh_token', refresh_token: passes.refresh_token, client_id: reg.client_id }));
+    assert.ok(again.access_token && again.access_token !== passes.access_token);
+    assert.equal((await tok({ grant_type: 'refresh_token', refresh_token: passes.refresh_token, client_id: reg.client_id })).statusCode, 400);
+    assert.equal((await rpc(again.access_token, 'ping')).statusCode, 200);
+    // 7. It shows in Rep Hub's list as a sign-in, once; switching it off ends every pass at once
+    const listed = J(await invoke('GET', '/me/claude-links', { token: repToken })).filter(l => l.kind === 'oauth');
+    assert.equal(listed.length, 1);
+    await invoke('DELETE', '/me/claude-links/' + listed[0].id, { token: repToken });
+    assert.equal((await rpc(again.access_token, 'ping')).statusCode, 401);
+    assert.equal((await tok({ grant_type: 'refresh_token', refresh_token: again.refresh_token, client_id: reg.client_id })).statusCode, 400);
+  });
+
+
   test('Claude connector reaches every hub department the person is in, never private messages', async () => {
     const adminToken = J(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } })).token;
     const mine = J(await invoke('POST', '/me/claude-links', { token: adminToken, body: { label: 'Sample owner Claude' } }));

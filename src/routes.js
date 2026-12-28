@@ -5388,11 +5388,11 @@ r.get('/admin/zoho-store/check', auth.authRequired, auth.requireOffice, canStore
  * read back. Switching it off stops Claude at once. */
 const mcp = require('./mcp');
 r.get('/me/claude-links', auth.authRequired, wrap(async (req, res) => {
-  const rows = await query('SELECT id, label, created_at, last_used, uses FROM claude_links WHERE user_id = $1 AND revoked_at IS NULL ORDER BY id DESC', [req.user.id]);
+  const rows = await query('SELECT id, label, kind, created_at, last_used, uses FROM claude_links WHERE user_id = $1 AND revoked_at IS NULL ORDER BY id DESC', [req.user.id]);
   res.json(rows);
 }));
 r.post('/me/claude-links', auth.authRequired, wrap(async (req, res) => {
-  const live = await query('SELECT id FROM claude_links WHERE user_id = $1 AND revoked_at IS NULL', [req.user.id]);
+  const live = await query("SELECT id FROM claude_links WHERE user_id = $1 AND revoked_at IS NULL AND kind = 'link'", [req.user.id]);
   if (live.length >= 5) return res.status(400).json({ error: 'You already have 5 links. Switch one off first.' });
   const key = mcp.newKey();
   const label = String((req.body || {}).label || 'Claude').trim().slice(0, 60) || 'Claude';
@@ -5400,6 +5400,10 @@ r.post('/me/claude-links', auth.authRequired, wrap(async (req, res) => {
     [mcp.hashKey(key), req.user.id, label]);
   await audit(req.user.id, 'claude.link.made', { id: row.id }, req.ip);
   res.status(201).json({ ...row, url: `${siteUrl(req)}/api/mcp/${key}` });
+}));
+/* The connector address with sign-in, the same for everyone */
+r.get('/me/claude-connector', auth.authRequired, wrap(async (req, res) => {
+  res.json({ url: `${require('./oauth').origin(req)}/api/mcp` });
 }));
 r.delete('/me/claude-links/:id', auth.authRequired, wrap(async (req, res) => {
   const out = await query('UPDATE claude_links SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id',

@@ -19,6 +19,8 @@ const app = express();
 app.use(helmet());
 app.use(cors({ origin: process.env.CORS_ORIGIN || true, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
+// The connector's sign-in (OAuth token requests) arrives as a form
+app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
 /* How long each request took on the server, visible in the browser's network
    panel (Server-Timing) and logged when slow — so "it lags" can be traced. */
@@ -89,15 +91,36 @@ app.get('/healthz', async (req, res) => {
  */
 const mcp = require('../../src/mcp');
 const auth = require('../../src/auth');
-const { one: dbOne, query: dbQuery } = require('../../src/db');
+const { one: dbOne, query: dbQuery, audit: dbAudit } = require('../../src/db');
+const oauth = require('../../src/oauth');
+
+/* The connector with sign-in: one address for everyone, /api/mcp. Each person
+   signs in with their own account (src/oauth.js), so a connector shared across
+   a Claude team never reads Rep Hub as someone else. */
+oauth.mount(app, { query: dbQuery, one: dbOne, auth, audit: dbAudit });
+app.all('/mcp', async (req, res) => {
+  const header = String(req.headers.authorization || '');
+  const raw = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const link = raw ? await oauth.linkForAccess(dbOne, raw) : null;
+  if (!link || link.active === false) return oauth.challenge(req, res, raw ? 'invalid_token' : '');
+  if (req.method === 'GET') return res.status(405).set('Allow', 'POST').json({ error: 'Use POST (MCP Streamable HTTP)' });
+  if (req.method === 'DELETE') return res.status(405).end();
+  if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').end();
+  return serveMcp(link, req, res);
+});
+
 app.get('/mcp/:key', (req, res) => res.status(405).set('Allow', 'POST').json({ error: 'Use POST (MCP Streamable HTTP)' }));
 app.post('/mcp/:key', async (req, res) => {
   const key = String(req.params.key || '');
   const link = /^[a-f0-9]{48}$/.test(key)
     ? await dbOne(`SELECT l.id, u.id AS user_id, u.role, u.name, u.email, u.active FROM claude_links l JOIN users u ON u.id = l.user_id
-        WHERE l.key_hash = $1 AND l.revoked_at IS NULL`, [mcp.hashKey(key)]).catch(() => null)
+        WHERE l.key_hash = $1 AND l.revoked_at IS NULL AND l.kind = 'link'`, [mcp.hashKey(key)]).catch(() => null)
     : null;
   if (!link || link.active === false) return res.status(404).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'This Rep Hub link is not valid or has been switched off' } });
+  return serveMcp(link, req, res);
+});
+
+async function serveMcp(link, req, res) {
   dbQuery('UPDATE claude_links SET last_used = now(), uses = uses + 1 WHERE id = $1', [link.id]).catch(() => {});
   const token = auth.issue({ id: link.user_id, role: link.role, name: link.name });
   const callApi = async path => {
@@ -117,7 +140,7 @@ app.post('/mcp/:key', async (req, res) => {
   const answer = await mcp.handleMessage(body, ctx);
   if (!answer) return res.status(202).end();
   res.json(answer);
-});
+}
 
 app.use('/', routes);
 

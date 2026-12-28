@@ -808,3 +808,13 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .dp-times button:hover { background: var(--primary-soft); color: var(--primary); }
 .dp-times button.on { background: var(--primary); color: var(--primary-ink); font-weight: 600; }
 @media (max-width: 520px) { .date-pop.with-time { flex-direction: column; } .date-pop.with-time .dp-times-col { width: 300px; height: 160px; border-left: 0; border-top: 1px solid var(--line-soft); } }
+
+/* ── Connect Claude (ConnectClaude.tsx): the connector's Allow page ── */
+.connect-card { max-width: 460px; }
+.connect-card h1 { margin: 20px 0 8px; }
+.connect-who { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); margin: 0 0 16px; }
+.connect-who .icon { color: var(--primary); }
+.connect-list { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 10px; font-size: 14.5px; }
+.connect-list li { display: flex; gap: 10px; align-items: flex-start; line-height: 1.45; }
+.connect-list .icon { color: var(--primary); margin-top: 2px; }
+.connect-actions { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 14px; }
