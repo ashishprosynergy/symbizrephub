@@ -2,7 +2,7 @@
    features as the Rep Hub"), each made to fit Sales' work:
    Rep manager, Approvals, Calendar, Summits, Members, Rings, Visits, Coverage. */
 import { useMemo, useState } from 'react';
-import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
+import { EVENT_KINDS, eventEntry, MonthCalendar, type CalEntry, type CalKind } from '../calendar';
 import { api, type InactiveMember, type Lead, type Meeting, type SalesCall, type SalesEvent } from '../api';
 import { Card, ErrorBox, fmtDate, Icon, Loading, Picker, Select, Stat, useLoad, usePages } from '../ui';
 import { go } from '../router';
@@ -132,7 +132,7 @@ export function Approvals() {
 }
 
 /* ── Calendar: events, your follow-ups, calls, meetings ── */
-const SALES_KINDS: CalKind[] = [{ key: 'event', label: 'Events' }, { key: 'summit', label: 'Summits' }, { key: 'meeting', label: 'Meetings' },
+const SALES_KINDS: CalKind[] = [...EVENT_KINDS, { key: 'meeting', label: 'Meetings' },
   { key: 'follow', label: 'Follow-ups' }, { key: 'call', label: 'Calls' }];
 export function Calendar() {
   const team = useTeam();
@@ -144,8 +144,7 @@ export function Calendar() {
   const today = todayIso();
   const entries = useMemo(() => {
     const out: CalEntry[] = [];
-    for (const e of events.data?.events || []) out.push({ date: e.date, time: e.time, kind: /summit/i.test(e.type) ? 'summit' : 'event', text: e.title,
-      sub: [e.format === 'Virtual' ? 'Virtual' : where(e.city, e.state), e.registered != null ? `${e.registered} registered` : ''].filter(Boolean).join(' · ') });
+    for (const e of events.data?.events || []) out.push(eventEntry(e));
     if (team) {
       const mine = areaFilter(team, 'mine');
       for (const l of (leads.data?.leads || []).filter(mine)) if (l.followUp) out.push({ date: l.followUp, kind: 'follow', text: `Follow up: ${l.name}`, sub: where(l.city, l.state), onOpen: () => setOpen(l) });
@@ -159,7 +158,7 @@ export function Calendar() {
   const overdue = team ? (leads.data?.leads || []).filter(areaFilter(team, 'mine')).filter(l => l.followUp && l.followUp < today).length : 0;
   return (
     <div className="page">
-      <Head title="Calendar" sub="Symbiz events and summits, Sales meetings, your lead follow-ups and the calls you logged."
+      <Head title="Calendar" sub="Symbiz info meetings, expos, summits and other events, Sales meetings, your lead follow-ups and the calls you logged."
         onRefresh={() => { events.reload(); calls.reload(); leads.reload(); meetings.reload(); }} busy={events.busy || calls.busy} />
       {(events.error || calls.error) && <ErrorBox error={events.error || calls.error} />}
       {overdue > 0 && <div className="note">{overdue} of your follow-ups are past their date. They are on the Leads list, sorted by follow-up.</div>}

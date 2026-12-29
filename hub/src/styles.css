@@ -554,6 +554,10 @@ ul.plain { margin: 0; padding-left: 20px; display: grid; gap: 3px; }
 .k-meeting { --k: var(--info); --k-soft: var(--info-soft); }
 .k-l10 { --k: var(--primary); --k-soft: var(--primary-soft); }
 .k-follow { --k: #6B4E9B; --k-soft: #ECE5F5; }
+.k-info { --k: #1F6F5C; --k-soft: #D8EEE7; }
+.k-expo { --k: #8E2F5C; --k-soft: #F4DDE8; }
+.cal-ev.cancelled { text-decoration: line-through; opacity: .6; }
+.cal-item.cancelled strong, .cal-item.cancelled .linkish { text-decoration: line-through; color: var(--ink-muted); }
 .k-call { --k: var(--ink-muted); --k-soft: var(--line-soft); }
 .dot[class*="k-"] { background: var(--k); }
 .cal-ev[class*="k-"] { background: var(--k-soft); border-left-color: var(--k); }

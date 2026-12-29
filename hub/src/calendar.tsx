@@ -4,9 +4,28 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Card, Loading } from './ui';
 
 export type CalEntry = {
-  date: string; time?: string; kind: string; text: string; sub?: string; link?: string; onOpen?: () => void;
+  date: string; time?: string; kind: string; text: string; sub?: string; link?: string; onOpen?: () => void; cancelled?: boolean;
 };
 export type CalKind = { key: string; label: string };
+
+/* Symbiz events by what they are (Zoho's Event Type, or the title when the type is vague),
+   so info meetings and expos have their own filter and colour (Jeremy, Dec) */
+export const EVENT_KINDS: CalKind[] = [{ key: 'info', label: 'Info meetings' }, { key: 'expo', label: 'Expos' },
+  { key: 'summit', label: 'Summits' }, { key: 'event', label: 'Other events' }];
+export function eventKind(type: string, title: string) {
+  const t = `${type || ''} ${title || ''}`;
+  if (/info(rmation(al)?)?\s*(mtg|meeting|session|night)/i.test(t)) return 'info';
+  if (/\bexpo\b|trade\s*show|\bfair\b|booth/i.test(t)) return 'expo';
+  if (/summit/i.test(t)) return 'summit';
+  return 'event';
+}
+/** One Zoho event as a calendar entry; a cancelled one stays on the day, struck through */
+export function eventEntry(e: { date: string; time: string; type: string; title: string; status: string; format: string; city: string; state: string; registered: number | null }): CalEntry {
+  const cancelled = /cancel/i.test(e.status || '') || /\bcancel+ed\b/i.test(e.title || '');
+  return { date: e.date, time: e.time, kind: eventKind(e.type, e.title), text: e.title, cancelled,
+    sub: [cancelled ? 'Cancelled' : '', e.format === 'Virtual' ? 'Virtual' : [e.city, e.state].filter(Boolean).join(', '),
+      !cancelled && e.registered != null ? `${e.registered} registered` : ''].filter(Boolean).join(' · ') };
+}
 
 const iso = (d: Date) => d.toLocaleDateString('en-CA');
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -78,7 +97,7 @@ export function MonthCalendar({ entries, kinds, loading, actions, empty = 'Nothi
                   onClick={() => setPicked(k)} aria-label={`${d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}, ${list.length} things`}>
                   <span className="cal-n">{d.getDate()}</span>
                   {list.slice(0, 3).map((e, i) => (
-                    <span key={i} className={`cal-ev k-${e.kind}`} title={`${e.time ? e.time + ' ' : ''}${e.text}`}>
+                    <span key={i} className={`cal-ev k-${e.kind}${e.cancelled ? ' cancelled' : ''}`} title={`${e.cancelled ? 'Cancelled: ' : ''}${e.time ? e.time + ' ' : ''}${e.text}`}>
                       {e.time && <b>{e.time.replace(/:00(?= ?[AP]M)/i, '')}</b>} {e.text}</span>
                   ))}
                   {list.length > 3 && <span className="cal-more">+{list.length - 3} more</span>}
@@ -108,11 +127,11 @@ export function MonthCalendar({ entries, kinds, loading, actions, empty = 'Nothi
 function DayList({ list, label, today }: { list: CalEntry[]; label: Record<string, string>; today: string }) {
   return (
     <div className="cal-items">{list.map((e, n) => (
-      <div className="cal-item" key={n}>
+      <div className={`cal-item${e.cancelled ? ' cancelled' : ''}`} key={n}>
         <span className={`cal-kind k-${e.kind}`}>{label[e.kind] || e.kind}</span>
         <div>{e.onOpen ? <button className="linkish" onClick={e.onOpen}>{e.text}</button> : <strong>{e.text}</strong>}
           {e.time && <span className="muted"> · {e.time}</span>}{e.sub && <div className="tiny muted">{e.sub}</div>}</div>
-        {e.link && e.date >= today && <a className="btn small" href={e.link} target="_blank" rel="noreferrer" style={{ marginLeft: 'auto' }}>Join</a>}
+        {e.link && !e.cancelled && e.date >= today && <a className="btn small" href={e.link} target="_blank" rel="noreferrer" style={{ marginLeft: 'auto' }}>Join</a>}
       </div>
     ))}</div>
   );

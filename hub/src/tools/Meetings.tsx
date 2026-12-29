@@ -1,6 +1,6 @@
 /* Meetings and the workspace calendar */
 import { useMemo, useState } from 'react';
-import { MonthCalendar, type CalEntry, type CalKind } from '../calendar';
+import { EVENT_KINDS, eventEntry, MonthCalendar, type CalEntry, type CalKind } from '../calendar';
 import { api, type Meeting, type SalesEvent } from '../api';
 import { Card, ErrorBox, Icon, Loading, useLoad } from '../ui';
 import { addDaysIso, dayLabel, nameOf, possessive, timeOf, todayIso, useWsTeam } from './common';
@@ -93,7 +93,7 @@ export function Meetings({ ws, wsName }: { ws: string; wsName: string }) {
 }
 
 /** A workspace's calendar: its meetings and Symbiz events, day by day */
-const WS_KINDS: CalKind[] = [{ key: 'meeting', label: 'Meetings' }, { key: 'l10', label: 'L10' }, { key: 'event', label: 'Events' }, { key: 'summit', label: 'Summits' }];
+const WS_KINDS: CalKind[] = [{ key: 'meeting', label: 'Meetings' }, { key: 'l10', label: 'L10' }, ...EVENT_KINDS];
 export function WsCalendar({ ws, wsName }: { ws: string; wsName: string }) {
   const today = todayIso();
   const meetings = useLoad(() => api<{ meetings: Meeting[] }>(`/hub/ws/${ws}/meetings?from=${addDaysIso(today, -180)}&to=${addDaysIso(today, 365)}`), [ws]);
@@ -102,8 +102,7 @@ export function WsCalendar({ ws, wsName }: { ws: string; wsName: string }) {
     const out: CalEntry[] = [];
     for (const m of meetings.data?.meetings || []) out.push({ date: new Date(m.startsAt).toLocaleDateString('en-CA'), time: timeOf(m.startsAt),
       kind: m.kind === 'l10' ? 'l10' : 'meeting', text: m.title, sub: `${m.minutes} min`, link: m.link });
-    for (const e of events.data?.events || []) out.push({ date: e.date, time: e.time, kind: /summit/i.test(e.type) ? 'summit' : 'event', text: e.title,
-      sub: [e.format === 'Virtual' ? 'Virtual' : [e.city, e.state].filter(Boolean).join(', '), e.registered != null ? `${e.registered} registered` : ''].filter(Boolean).join(' · ') });
+    for (const e of events.data?.events || []) out.push(eventEntry(e));
     return out;
   }, [meetings.data, events.data]);
   return (
