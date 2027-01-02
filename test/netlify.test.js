@@ -5505,6 +5505,40 @@ describe('Performance pay worked out from Zoho and Zoho Books', () => {
     }
   });
 
+  test('year-end: a support rep’s bonus at the target, and the manager’s highest step for each renewing member', async () => {
+    const { yearStart } = await pay.conf(), P = { reps: new Map([['run_sup', { userId: 'run_sup' }]]), users: new Map([['run_sup', { zoho_owner_id: 'C_SUP' }]]) };
+    const first = now.slice(0, 7) + '-01', joined = pay.util.addDays(first, -30 - 730), members = Array.from({ length: 20 }, (_, i) => ({ contact_id: 'YE' + i, start_on: joined, live: true, ring_rep: 'C_SUP', region_id: 'REG1' }));
+    const L = { rows: [{ paidOn: '2000-01-01' }], credit: new Map(), member: new Map(members.map(m => [m.contact_id, m])) };
+    const regions = [{ id: 1, userId: 'run_mgr', regionId: 'REG1', from: ago(140) }], set = { bonusAt: 90, steps: [85, 90, 95], teamRate: null, teamShares: [] };
+    const at = async n => {
+      await T.yearEndPay(L, members.slice(0, n).map(m => ({ contact: m.contact_id, year: T.yearNo(joined, pay.util.addDays(first, -30), 'Annual') })), P, regions, set);
+      return { mgr: (await entries('run_mgr')).filter(e => /^region_step/.test(e.item)).map(e => [e.item, Number(e.qty), Number(e.amount), e.state]), sup: (await entries('run_sup', 'renewal_bonus')).filter(e => e.proof === 'auto').map(e => Number(e.amount)) };
+    };
+    await call('POST', '/rates', owner, { rates: [['region_step_1', 2], ['region_step_2', 3], ['region_step_3', 4], ['renewal_bonus', 150]].map(([item, rate]) => ({ item, rate, from: '2020-01-01' })) });
+    try {
+      await db.q.setSetting('payYearStart', String(Number(now.slice(5, 7))));
+      assert.deepEqual(await at(16), { mgr: [], sup: [] }, '80%: neither');
+      assert.deepEqual(await at(17), { mgr: [['region_step_1', 17, 34, 'wait']], sup: [] }, '85%: the first step, times those who renewed');
+      assert.deepEqual(await at(18), { mgr: [['region_step_2', 18, 54, 'wait']], sup: [150] }, '90%: the second step in place of the first, and the support bonus');
+      assert.deepEqual(await at(19), { mgr: [['region_step_3', 19, 76, 'wait']], sup: [150] }, '95%: the third');
+      assert.deepEqual(await at(19), { mgr: [['region_step_3', 19, 76, 'wait']], sup: [150] }, 'never twice');
+      regions[0].from = now;
+      assert.deepEqual((await at(19)).mgr, [], 'not for a year someone else held the seat');
+    } finally {
+      await db.q.setSetting('payYearStart', String(yearStart)); await db.query("DELETE FROM pay_entries WHERE proof_ref LIKE 'year:%'"); await go();
+    }
+  });
+
+  test('a manager is paid for leading a rep meeting; a rep is not offered it', async () => {
+    await call('POST', '/rates', owner, { rates: [{ item: 'lead_meeting', rate: 6, from: '2020-01-01' }] });
+    const on = ago(2), put = (userId, here) => call('PUT', '/attendance', owner, { date: on, item: 'lead_meeting', userId, here });
+    assert.deepEqual((await call('GET', `/attendance?date=${on}&item=lead_meeting`, owner)).people.map(p => p.userId), ['run_mgr'], 'only the manager is on the list');
+    assert.equal((await put('run_mgr', true)).status, 200); await put('run_mgr', true);
+    assert.deepEqual((await entries('run_mgr', 'lead_meeting')).map(e => [Number(e.amount), e.state]), [[6, 'pay']]);
+    await put('run_mgr', false);
+    assert.equal((await entries('run_mgr', 'lead_meeting')).length, 0);
+  });
+
   test('someone who is both a sales and a support rep: every item once, both shares for a member they sign and support', async () => {
     await db.q.insertUser({ id: 'run_two', email: 'run_two@test.org', name: 'Tay Twoseats', phone: null, role: 'rep', region: null, password_hash: auth.hash('correct-horse'), zoho_owner_id: 'C_TWO' });
     const two = await auth.issue({ id: 'run_two', role: 'rep', name: 'Tay Twoseats' });
