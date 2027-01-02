@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, session, type Me } from './api';
 import { captchaConfig, renderBox, scoreToken, type CaptchaConfig } from './captcha';
 import { Icon, Logo } from './ui';
@@ -144,8 +144,8 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
           <form onSubmit={submitSetup}>
             <h1>{setupName ? `Welcome, ${setupName.split(' ')[0]}` : 'Choose your password'}</h1>
             <p className="muted">Choose a password for Symbiz Hub{email && <>. You will sign in as <strong>{email}</strong></>}.</p>
-            <label>Password<input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8} autoFocus /></label>
-            <label>Type it again<input type="password" autoComplete="new-password" value={password2} onChange={e => setPassword2(e.target.value)} required /></label>
+            <PasswordBox label="Password" autoComplete="new-password" value={password} onChange={setPassword} required minLength={8} autoFocus />
+            <PasswordBox label="Type it again" autoComplete="new-password" value={password2} onChange={setPassword2} required />
             {error && <div className="alert" role="alert">{error}</div>}
             <button className="btn primary wide" disabled={busy}>{busy ? 'Saving…' : 'Set my password'}</button>
             <p className="tiny muted">At least 8 characters.</p>
@@ -165,8 +165,8 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
             <h1>Choose a new password</h1>
             {note && <div className="note">{note}</div>}
             <label>Code from the email<input inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={e => setCode(e.target.value)} required autoFocus /></label>
-            <label>New password<input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8} /></label>
-            <label>Type it again<input type="password" autoComplete="new-password" value={password2} onChange={e => setPassword2(e.target.value)} required /></label>
+            <PasswordBox label="New password" autoComplete="new-password" value={password} onChange={setPassword} required minLength={8} />
+            <PasswordBox label="Type it again" autoComplete="new-password" value={password2} onChange={setPassword2} required />
             {error && <div className="alert" role="alert">{error}</div>}
             <button className="btn primary wide" disabled={busy}>{busy ? 'Saving…' : 'Set my new password'}</button>
             <p className="small"><button type="button" className="linkish" onClick={() => { setError(''); setStep('forgot'); }}>Send a new code</button> · <button type="button" className="linkish" onClick={toSignIn}>Back to sign in</button></p>
@@ -177,7 +177,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
             <h1>Sign in</h1>
             <p className="muted">One account for every Symbiz workspace. If you use Rep Hub, it is the same email and password.</p>
             <label>Email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required autoFocus /></label>
-            <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></label>
+            <PasswordBox label="Password" autoComplete="current-password" value={password} onChange={setPassword} required />
             {captcha.siteKey && captcha.type === 'v2' && <div ref={boxEl} className="captcha" />}
             {error && <div className="alert" role="alert">{error}</div>}
             {note && <div className="note">{note}</div>}
@@ -199,6 +199,18 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
         )}
       </div>
       </div>
+    </div>
+  );
+}
+
+/** A password box with a button to show what was typed */
+function PasswordBox({ label, onChange, ...rest }: { label: string; onChange: (v: string) => void; value: string; autoComplete: string; required?: boolean; minLength?: number; autoFocus?: boolean }) {
+  const [shown, setShown] = useState(false);
+  const id = useId();
+  return (
+    <div className="pw-field"><label htmlFor={id}>{label}</label>
+      <span className="pw-box"><input id={id} type={shown ? 'text' : 'password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={e => onChange(e.target.value)} {...rest} />
+        <button type="button" className="pw-eye" aria-label={shown ? 'Hide password' : 'Show password'} aria-pressed={shown} onClick={() => setShown(s => !s)}><Icon name={shown ? 'eyeoff' : 'eye'} size={20} /></button></span>
     </div>
   );
 }

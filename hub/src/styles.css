@@ -859,3 +859,7 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .pay-rate { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .pay-rate:last-child { border-bottom: 0; }
 .pay-rate .small { display: block; font-weight: 400; }
+.pw-box { position: relative; display: block; }
+.pw-box input { width: 100%; padding-right: 48px; }
+.pw-eye { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--ink-muted); cursor: pointer; border-radius: 8px; }
+.pw-field { margin-bottom: 14px; } .pw-field label { margin-bottom: 6px; }
