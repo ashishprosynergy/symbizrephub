@@ -52,7 +52,7 @@ const fromLead = z => ({
   since: z.Lead_Since || (z.Created_Time ? String(z.Created_Time).slice(0, 10) : null),
   salesRepId: z.Sales_Rep?.id || null,
   salesRep: z.Sales_Rep?.name || '',
-  region: z.Sales_Region?.name || '',
+  region: z.Sales_Region?.name || '', regionId: z.Sales_Region?.id || null,
   followUp: z.Lead_Follow_Up_Date || null,
   lastActivity: z.Last_Activity_Time || null,
 });
@@ -615,13 +615,15 @@ function mountTabs(r, { need, wrap }) {
     }
     const who = (await team()).find(p => p.userId === userId);
     if (!who) return res.status(400).json({ error: 'That person is not in Sales' });
-    if (!(await activeLeads()).some(l => String(l.id) === leadId)) return res.status(404).json({ error: 'That lead is not open in Zoho' });
+    const l = (await activeLeads()).find(x => String(x.id) === leadId), note = String((req.body && req.body.note) || '').trim().slice(0, 500);
+    if (!l) return res.status(404).json({ error: 'That lead is not open in Zoho' });
+    const had = await one('SELECT user_id FROM sales_assignments WHERE lead_id = $1', [leadId]);
     await query(`INSERT INTO sales_assignments (lead_id, org_id, user_id, by_user, at) VALUES ($1,$2,$3,$4, now())
       ON CONFLICT (lead_id) DO UPDATE SET user_id = EXCLUDED.user_id, by_user = EXCLUDED.by_user, at = now()`, [leadId, ORG, userId, req.user.id]);
     await audit(req.user.id, 'hub.sales.assign', { lead: leadId, to: userId }, req.ip);
-    const l = (await activeLeads()).find(x => String(x.id) === leadId);
+    if (!had) await require('./pay').quietly('lead given out', require('./payrun').leadAssigned)(req.user, l, userId, note, req.ip);
     await require('./tools').notify([userId], { ws: 'sales', by: req.user.id, link: '/sales/leads',
-      text: `${req.user.name} gave you a lead: ${l ? l.name : 'a new lead'}${l && l.state ? ' (' + l.state + ')' : ''}` });
+      text: `${req.user.name} gave you a lead: ${l ? l.name : 'a new lead'}${l && l.state ? ' (' + l.state + ')' : ''}${note ? ': ' + note : ''}` });
     res.json({ ok: true, assignedTo: userId });
   }));
 }
@@ -644,6 +646,9 @@ function mountHandoffs(r, { need, wrap, siteUrl }) {
     const lead = (await zoho.coql(`select ${LEAD_FIELDS} from Leads where id = '${leadId}' limit 1`)).find(x => String(x.id) === leadId);
     if (!lead) return res.status(404).json({ error: 'That lead is not in Zoho any more' });
     const l = fromLead(lead);
+    // Who signed them, when it is not the person handing over
+    const signer = b.signerId ? (await team()).find(p => p.userId === String(b.signerId)) : null;
+    if (b.signerId && !signer) return res.status(400).json({ error: 'That person is not in Sales' });
     let ring = null;
     if (b.ringId) {
       ring = (await zoho.coql(queries.ringsForRep(null))).map(fromZoho.ring).find(x => x.id === String(b.ringId) && x.active && !isTestRing(x));
@@ -664,6 +669,7 @@ function mountHandoffs(r, { need, wrap, siteUrl }) {
     [ORG, leadId, l.name, l.business, l.phone, l.email, l.city, l.state, contactId,
       ring ? ring.id : null, ring ? ring.name : null, ring ? ring.repZohoId : null, note, req.user.id, req.user.name, JSON.stringify(history)]);
     await audit(req.user.id, 'hub.sales.handoff', { lead: leadId, handoff: row.id, ring: ring && ring.id }, req.ip);
+    await require('./pay').quietly('new member credit', require('./payrun').creditFromHandoff)(req.user, row, { lead: l, ring, signerId: signer && signer.userId }, req.ip);
     // The suggested ring's rep hears about it, when they have a Rep Hub login
     let told = null;
     if (ring && ring.repZohoId) {

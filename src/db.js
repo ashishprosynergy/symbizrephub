@@ -852,6 +852,143 @@ CREATE TABLE IF NOT EXISTS pay_entries (
 );
 CREATE INDEX IF NOT EXISTS idx_pay_entries_user ON pay_entries (user_id, pay_month);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_entries_proof ON pay_entries (user_id, item, proof_ref);
+ALTER TABLE pay_entries ADD COLUMN IF NOT EXISTS ok_reason TEXT;
+ALTER TABLE pay_entries ADD COLUMN IF NOT EXISTS rate_on DATE;
+ALTER TABLE pay_entries ADD COLUMN IF NOT EXISTS split_item TEXT;
+ALTER TABLE pay_entries ADD COLUMN IF NOT EXISTS miles NUMERIC(10,1);
+ALTER TABLE pay_entries ADD COLUMN IF NOT EXISTS miles_claimed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE pay_entries ADD COLUMN IF NOT EXISTS ask TEXT;
+ALTER TABLE pay_reps ADD COLUMN IF NOT EXISTS starts_on DATE;
+ALTER TABLE pay_reps ADD COLUMN IF NOT EXISTS mileage_rate NUMERIC(8,4);
+
+-- What src/hub/payrun.js reads each night and works pay out from
+CREATE TABLE IF NOT EXISTS pay_members (
+  contact_id  TEXT PRIMARY KEY,
+  name        TEXT,
+  deals       TEXT NOT NULL DEFAULT '[]',
+  live        BOOLEAN NOT NULL DEFAULT FALSE,
+  tier        TEXT,
+  frequency   TEXT,
+  start_on    DATE,
+  made_on     DATE,
+  ended_on    DATE,
+  ring_id     TEXT,
+  ring_name   TEXT,
+  ring_rep    TEXT,
+  region_id   TEXT,
+  region_name TEXT,
+  overdue_on  DATE,
+  seen_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS pay_regions (
+  id          SERIAL PRIMARY KEY,
+  region_id   TEXT NOT NULL,
+  region_name TEXT,
+  user_id     TEXT NOT NULL,
+  starts_on   DATE NOT NULL,
+  ends_on     DATE,
+  new_region  BOOLEAN NOT NULL DEFAULT FALSE,
+  set_by      TEXT
+);
+CREATE TABLE IF NOT EXISTS pay_credits (
+  id          SERIAL PRIMARY KEY,
+  contact_id  TEXT,
+  member_name TEXT,
+  lead_id     TEXT,
+  handoff_id  INTEGER,
+  signer_id   TEXT,
+  lead_rep_id TEXT,
+  region_id   TEXT,
+  region_name TEXT,
+  manager_id  TEXT,
+  signed_on   DATE NOT NULL,
+  checked_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_credits_contact ON pay_credits (contact_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_credits_handoff ON pay_credits (handoff_id);
+CREATE TABLE IF NOT EXISTS pay_dues (
+  ref         TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL DEFAULT 'payment',
+  payment_ref TEXT,
+  invoice_id  TEXT,
+  invoice_no  TEXT,
+  invoice_on  DATE,
+  customer    TEXT,
+  contact_id  TEXT,
+  paid_on     DATE NOT NULL,
+  amount      NUMERIC(12,2) NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'check',
+  why         TEXT,
+  frequency   TEXT,
+  ring_id     TEXT,
+  ring_name   TEXT,
+  ring_rep    TEXT,
+  decided_by  TEXT,
+  seen_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_pay_dues_contact ON pay_dues (contact_id);
+CREATE TABLE IF NOT EXISTS pay_snapshots (
+  month       TEXT NOT NULL,
+  contact_id  TEXT NOT NULL,
+  name        TEXT,
+  ring_id     TEXT,
+  ring_name   TEXT,
+  ring_rep    TEXT,
+  region_id   TEXT,
+  paid_up     BOOLEAN NOT NULL DEFAULT TRUE,
+  why         TEXT,
+  taken_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (month, contact_id)
+);
+CREATE TABLE IF NOT EXISTS pay_newcomers (
+  contact_id  TEXT PRIMARY KEY,
+  name        TEXT,
+  joined_on   DATE NOT NULL,
+  seen        TEXT NOT NULL DEFAULT '{}',
+  marks       TEXT NOT NULL DEFAULT '{}',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by  TEXT
+);
+CREATE TABLE IF NOT EXISTS pay_rings (
+  ring_id     TEXT PRIMARY KEY,
+  ring_name   TEXT,
+  ring_rep    TEXT,
+  launched_on DATE NOT NULL,
+  paying      INTEGER,
+  checked_on  DATE,
+  set_by      TEXT
+);
+CREATE TABLE IF NOT EXISTS pay_upgrades (
+  id          SERIAL PRIMARY KEY,
+  contact_id  TEXT NOT NULL,
+  name        TEXT,
+  from_tier   TEXT,
+  to_tier     TEXT,
+  seen_on     DATE NOT NULL,
+  handoff_id  INTEGER,
+  mdr_id      TEXT,
+  ok          BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE TABLE IF NOT EXISTS pay_events (
+  id          SERIAL PRIMARY KEY,
+  event_date  DATE NOT NULL,
+  name        TEXT NOT NULL,
+  user_ids    TEXT NOT NULL DEFAULT '[]',
+  asked_by    TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE handoffs ADD COLUMN IF NOT EXISTS at_risk BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE handoffs ADD COLUMN IF NOT EXISTS mdr_id TEXT;
+ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS recruiter_id TEXT;
+ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS handoff_id INTEGER;
+ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS account_id TEXT;
+ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS started_on DATE;
+ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS bonus_ok_by TEXT;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS trip_type TEXT;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS miles NUMERIC(10,1);
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS trip_ok_by TEXT;
 `;
 
 /**
@@ -983,6 +1120,10 @@ const q = {
     await query('UPDATE pay_rates SET user_id = $1 WHERE user_id = $2', [keepId, dropId]);
     await query(`UPDATE pay_entries SET user_id = $1 WHERE user_id = $2
       AND (proof_ref IS NULL OR item || proof_ref NOT IN (SELECT item || proof_ref FROM pay_entries WHERE user_id = $1 AND proof_ref IS NOT NULL))`, [keepId, dropId]);
+    for (const [t, cols] of [['pay_regions', ['user_id']], ['pay_credits', ['signer_id', 'lead_rep_id', 'manager_id']], ['pay_upgrades', ['mdr_id']],
+      ['handoffs', ['mdr_id']], ['rep_candidates', ['recruiter_id', 'account_id']]]) {
+      for (const c of cols) await query(`UPDATE ${t} SET ${c} = $1 WHERE ${c} = $2`, [keepId, dropId]);
+    }
     // Offline queue: unique per person and item, so skip any the kept one already has
     await query(`UPDATE sync_queue SET user_id = $1 WHERE user_id = $2
       AND client_uuid NOT IN (SELECT client_uuid FROM sync_queue WHERE user_id = $1)`, [keepId, dropId]);
@@ -1130,10 +1271,10 @@ const q = {
   /* ── expenses ── */
   addExpense: x => query(
     `INSERT INTO expenses (user_id,rep_name,entry_date,amount,category,description,ring_id,
-                           receipt_name,receipt_type,receipt_data,vendor,status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Submitted') RETURNING id`,
+                           receipt_name,receipt_type,receipt_data,vendor,trip_type,miles,status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'Submitted') RETURNING id`,
     [x.userId, x.repName, x.date, x.amount, x.category, x.description, x.ringId || null,
-     x.receiptName || null, x.receiptType || null, x.receiptData || null, x.vendor || null]),
+     x.receiptName || null, x.receiptType || null, x.receiptData || null, x.vendor || null, x.tripType || null, x.miles || null]),
   expensesFor: userId => query(
     `SELECT id,user_id,rep_name,entry_date,amount,category,description,ring_id,vendor,
             receipt_name,receipt_type,status,created_at,approved_by,books_bill_id,books_error,decline_note

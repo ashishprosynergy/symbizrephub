@@ -462,6 +462,6 @@ async function overdueInvoices() {
   return out;
 }
 
-module.exports = { configured, overdueInvoices, connect, disconnect, makeBills, status, billFor, vendorNames, matchVendor, skip, DEFAULT_FALLBACK,
+module.exports = { call, configured, overdueInvoices, connect, disconnect, makeBills, status, billFor, vendorNames, matchVendor, skip, DEFAULT_FALLBACK,
   DEFAULT_HOURS_ACCOUNT, hourlyRates, weekOf, hourWeeks,
   _resetForTests: () => { token = { access: null, expiresAt: 0 }; accounts = null; vendorList = null; } };

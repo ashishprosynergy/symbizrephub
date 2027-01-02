@@ -92,7 +92,8 @@ export function App() {
   const salesOffice = navWs?.role === 'admin' || navWs?.role === 'manager';
   // Performance pay belongs to the person, so it is in every department's menu
   const payNav: NavItem[] = [
-    ...(me.pay?.mine ? [{ path: '/my-pay', label: 'My pay', icon: 'trend', group: 'Pay' }] : []),
+    // Every rep has it; inside Member Support it is already in Rep Hub's own menu
+    ...((me.pay?.mine || me.user.rephubRole === 'rep') && !(navWs?.key === 'member-support' && repNav?.groups.some(g => g.items.some(i => i.id === 'mypay'))) ? [{ path: '/my-pay', label: 'My pay', icon: 'trend', group: 'Pay' }] : []),
     ...(me.pay?.office ? [{ path: '/pay', label: 'Pay plan', icon: 'check', group: 'Pay' }] : []),
   ];
   const wsNav: NavItem[] = navWs?.key === 'sales' && navWs.role ? [
@@ -134,7 +135,7 @@ export function App() {
   let page;
   const tool = ws && ws.role ? path.slice(ws.key.length + 2) : '';
   if (path === '/') page = <Launcher me={me} />;
-  else if (path === '/my-pay') page = me.pay?.mine ? <MyPay /> : <NoAccess name="performance pay" />;
+  else if (path === '/my-pay') page = <MyPay />;
   else if (path === '/pay') page = me.pay?.office ? <PayPlan /> : <NoAccess name="the pay plan" />;
   else if (path === '/directory') page = <Directory meId={me.user.id} />;
   else if (path === '/messages' || path.startsWith('/messages/')) page = <Messages meId={me.user.id} withId={path.slice('/messages/'.length) || ''} />;
@@ -221,7 +222,7 @@ const REP_ICONS: Record<string, string> = {
   dash: 'chart', today: 'home', manager: 'people', approvals: 'check', calendar: 'calendar', summits: 'star', events: 'star',
   members: 'people', people: 'people', ar: 'list', map: 'map', allrings: 'grid', rings: 'grid', visits: 'phone', callsheet: 'phone',
   unaffiliated: 'people', onboarding: 'handoff', devel: 'handoff', candidates: 'people', reports: 'trend', coverage: 'map',
-  insights: 'trend', timesheet: 'list', resources: 'list', team: 'people', reminders: 'bell', settings: 'gear', checks: 'check', access: 'shield',
+  insights: 'trend', timesheet: 'list', mypay: 'trend', resources: 'list', team: 'people', reminders: 'bell', settings: 'gear', checks: 'check', access: 'shield',
 };
 function memberSupportNav(rn: ReturnType<typeof useRepNav>, team: NavItem[]): NavItem[] {
   if (!rn || !rn.signedIn || !rn.groups.length) return [{ path: '/member-support', label: 'Rep Hub', icon: 'home', group: 'Member Support' }, ...team];

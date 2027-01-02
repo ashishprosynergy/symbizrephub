@@ -56,6 +56,8 @@ export function LeadHandoff({ lead, canHand }: { lead: Lead; canHand: boolean })
 
 function HandoffForm({ lead, onCancel, onDone }: { lead: Lead; onCancel: () => void; onDone: () => void }) {
   const rings = useRings();
+  const team = useTeam();
+  const [signerId, setSignerId] = useState('');
   const [note, setNote] = useState('');
   const [ringId, setRingId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,7 +74,7 @@ function HandoffForm({ lead, onCancel, onDone }: { lead: Lead; onCancel: () => v
   async function save(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError('');
     try {
-      const out = await api<Handoff & { told: string | null }>(`/hub/sales/leads/${lead.id}/handoff`, { method: 'POST', json: { note, ringId: ringId || undefined } });
+      const out = await api<Handoff & { told: string | null }>(`/hub/sales/leads/${lead.id}/handoff`, { method: 'POST', json: { note, ringId: ringId || undefined, signerId: signerId || undefined } });
       setTold(out.told || '');
       setTimeout(onDone, 1600);
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
@@ -92,6 +94,8 @@ function HandoffForm({ lead, onCancel, onDone }: { lead: Lead; onCancel: () => v
         {options.virtual.length > 0 && <optgroup label="Virtual">{options.virtual.map(opt)}</optgroup>}
         {options.rest.length > 0 && <optgroup label="Elsewhere">{options.rest.map(opt)}</optgroup>}
       </Select></label>
+      <label>Who signed them<Select value={signerId} onChange={e => setSignerId(e.target.value)}>
+        <option value="">I did</option>{(team?.people || []).map(p => <option key={p.userId} value={p.userId}>{p.name}</option>)}</Select></label>
       {!rings.data && !rings.error && <p className="tiny muted">Loading rings with room…</p>}
       {error && <div className="alert" role="alert">{error}</div>}
       <div className="row-end">

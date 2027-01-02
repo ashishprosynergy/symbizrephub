@@ -12,6 +12,7 @@ const exits = require('./exits');
 const { tablePDF } = require('./lib/pdf');
 const books = require('./lib/books');
 const pay = require('./hub/pay');
+const payrun = require('./hub/payrun');
 const health = require('./health');
 const {
   nextDueDate, ringHealth, toZoho, fromZoho, daysUntil, today, addDays, queries, M, latestByDueKey, INDUSTRIES,
@@ -3048,6 +3049,9 @@ r.post('/pending/cancellation', auth.authRequired, wrap(async (req, res) => {
 r.post('/pending/lead', auth.authRequired, wrap(async (req, res) => {
   const b = req.body || {};
   if (!b.lastName && !b.name) return res.status(400).json({ error: 'A name is required' });
+  // Already a lead or a member? Said before it is sent; sent anyway, the office sees it too
+  const dup = await payrun.leadDuplicate(b).catch(e => { console.error('[lead] duplicate check:', e.message); return null; });
+  if (dup && !b.confirmDuplicate) return res.status(409).json({ error: `${dup.name || 'This person'} is already ${dup.kind} in Zoho (same ${dup.by}).`, duplicate: dup });
   const out = await q.addWriteRequest({
     kind: 'lead',
     payload: b,
@@ -3055,7 +3059,7 @@ r.post('/pending/lead', auth.authRequired, wrap(async (req, res) => {
     repName: req.user.name,
     repZohoId: req.user.zoho_owner_id,
     summary: `Add lead ${[b.firstName, b.lastName || b.name].filter(Boolean).join(' ')}` +
-             (b.company ? ` of ${b.company}` : ''),
+             (b.company ? ` of ${b.company}` : '') + (dup ? ` (may already be ${dup.kind}: ${dup.name}, same ${dup.by})` : ''),
   });
   await pay.fromLead(req.user, out[0]?.id, b, req.ip);
   await audit(req.user.id, 'pending.lead', { name: b.lastName || b.name }, req.ip);
@@ -3247,9 +3251,11 @@ r.post('/expenses', auth.authRequired, wrap(async (req, res) => {
   let amount = parseFloat(b.amount);
   // Mileage at the office's rate: worked out here from the miles, so the
   // amount on the claim is always miles × rate
-  const miles = parseFloat(b.miles), rate = parseFloat(await setting('mileageRate', ''));
+  const miles = parseFloat(b.miles); let rate = null, tripType = null;
   if (b.category === 'Mileage' && miles > 0) {
     if (miles > 5000) return res.status(400).json({ error: 'That is a lot of miles: please check the number' });
+    // On the pay plan: their own rate if they have one, and the kind of trip
+    try { ({ rate, type: tripType } = await payrun.tripFor(req.user, b)); } catch (e) { if (!e.trip) throw e; return res.status(400).json({ error: e.message }); }
     if (rate > 0) amount = Math.round(miles * rate * 100) / 100;
   }
   if (!b.date || !amount || amount <= 0) return res.status(400).json({ error: 'A date and amount are required' });
@@ -3261,7 +3267,7 @@ r.post('/expenses', auth.authRequired, wrap(async (req, res) => {
     userId: req.user.id, repName: req.user.name, date: b.date, amount,
     category: b.category || 'Other', description: b.description || '', ringId: b.ringId,
     receiptName: b.receiptName, receiptType: b.receiptType, receiptData: b.receiptData,
-    vendor: String(b.vendor || '').trim().slice(0, 120) || null,
+    vendor: String(b.vendor || '').trim().slice(0, 120) || null, tripType, miles: miles > 0 ? miles : null,
   });
   await audit(req.user.id, 'expense.logged', { amount, category: b.category, receipt: !!b.receiptData }, req.ip);
   res.status(201).json({ id: out[0]?.id });
@@ -3277,6 +3283,10 @@ r.get('/expenses/:id/receipt', auth.authRequired, wrap(async (req, res) => {
 }));
 
 r.post('/expenses/:id/approve', auth.authRequired, access.requirePerm('accounting'), wrap(async (req, res) => {
+  // "Approved in advance" has to be true: whoever reviews the pay plan says so first
+  if (payrun.tripWaits(await one('SELECT trip_type, trip_ok_by FROM expenses WHERE id = $1', [parseInt(req.params.id, 10) || 0]))) {
+    return res.status(409).json({ error: 'This trip says it was approved in advance. It has to be confirmed in Symbiz Hub first: Pay plan, To check' });
+  }
   await q.approveExpense(parseInt(req.params.id, 10), req.user.id);
   res.json({ ok: true });
 }));
@@ -3599,7 +3609,8 @@ r.runAutoAccounting = runAutoAccounting;
  * Never included: passwords, sign-in codes, or connection keys. */
 const BACKUP_TABLES = ['time_entries', 'expenses', 'pending_writes', 'accounting_batches', 'summit_tasks', 'summit_links',
   'summit_notes', 'rep_goals', 'rep_notes', 'ring_notes', 'visit_plans', 'rep_messages',
-  'pay_reps', 'pay_rates', 'pay_entries', 'pay_statements'];
+  'pay_reps', 'pay_rates', 'pay_entries', 'pay_statements', 'pay_regions', 'pay_credits', 'pay_dues', 'pay_snapshots',
+  'pay_newcomers', 'pay_rings', 'pay_upgrades', 'pay_events'];
 async function buildBackup({ receipts = false } = {}) {
   const out = { madeAt: new Date().toISOString(), site: cfg.appUrl, tables: {} };
   for (const t of BACKUP_TABLES) {
@@ -3685,18 +3696,24 @@ async function sendBackup({ scheduled = false } = {}) {
 r.sendBackup = sendBackup;
 /* Nightly: copy Zoho, then send the backup if it's due. Runs as a background
    function (up to 15 minutes); `sendNow` is the Email a copy now button. */
-async function nightly({ sendNow = false, driveNow = false, budgetMs } = {}) {
+async function nightly({ sendNow = false, driveNow = false, payNow = false, budgetMs } = {}) {
   const mirror = require('./mirror');
+  if (payNow) return { pay: await payrun.nightly({ budgetMs }) };
   if (driveNow) return { drive: await driveBackup() };          // "Save to Drive now": just the upload
+  // Performance pay first and for a few minutes at most; the Zoho copy gets what is left
+  const t0 = Date.now();
+  const payOut = sendNow ? null : await payrun.nightly({ budgetMs: 3 * 60 * 1000 }).catch(e => ({ error: e.message }));
+  if (budgetMs) budgetMs -= Date.now() - t0;
   const mirrorOut = await mirror.runMirror({ budgetMs }).catch(e => ({ error: e.message }));
   const queueOut = await mirror.processQueue({ budgetMs: 60000, limit: 1000 }).catch(e => ({ error: e.message }));
   // Keep Zoho's change notifications switched on (each lasts a day)
   const watchOut = process.env.URL ? await mirror.ensureWatch(process.env.URL, { force: true }).catch(e => ({ error: e.message })) : null;
   const driveOut = sendNow ? null : await driveBackup();
   const backupOut = await sendBackup({ scheduled: !sendNow }).catch(e => ({ error: e.message }));
-  return { mirror: mirrorOut, queue: queueOut, watch: watchOut, drive: driveOut, backup: backupOut };
+  return { pay: payOut, mirror: mirrorOut, queue: queueOut, watch: watchOut, drive: driveOut, backup: backupOut };
 }
 r.nightly = nightly;
+r.kickBackground = kickBackground;
 r._buildBackup = buildBackup;
 const backupGuard = [auth.authRequired, wrap(async (req, res, next) => {
   if (req.user.role === 'admin' || await access.isOwner(req.user)) return next();
@@ -5070,6 +5087,7 @@ r.post('/visits/report', auth.authRequired, writesAllowed, wrap(async (req, res)
   if (Object.keys(patch).length > 1) await zoho.updateRecords(M.RING, [patch]);
   zoho.clearCache(); dropSnapshot();
   const id = out[0]?.details?.id;
+  if (Number(b.miles) > 0) await payrun.milesExpense(req.user.id, { date: b.date, miles: b.miles, type: 'ring', what: `Visit to ${ring.name}`, ringId: ring.id });
   await pay.fromActivity(req.user, { id, type: 'Ring Visit', date: b.date, notes: parts.join('\n\n'), ringId: ring.id, ringName: ring.name, repZohoId }, req.ip);
   await audit(req.user.id, 'visit.reported', { id, ringId: ring.id, date: b.date }, req.ip);
   res.status(201).json({ ok: true, id, ringId: ring.id, date: b.date });
@@ -5250,11 +5268,13 @@ r.patch('/candidates/:id', auth.authRequired, needAccess('candidates'), wrap(asy
   const notes = jsonList(c.notes);
   if (b.stage && b.stage !== c.stage) notes.push({ at: new Date().toISOString(), by: req.user.name, text: `Moved to ${b.stage}` });
   if (s(b.note, 2000)) notes.push({ at: new Date().toISOString(), by: req.user.name, text: s(b.note, 2000) });
-  const row = await one(`UPDATE rep_candidates SET name = $2, phone = $3, email = $4, region = $5, source = $6, stage = $7, notes = $8, archived = $9,
+  const row = await one(`UPDATE rep_candidates SET name = $2, phone = $3, email = $4, region = $5, source = $6, stage = $7, notes = $8, archived = $9, started_on = COALESCE(started_on, $11),
       updated_at = now(), updated_by = $10 WHERE id = $1 RETURNING *`,
     [id, b.name !== undefined ? s(b.name) || c.name : c.name, b.phone !== undefined ? s(b.phone, 40) : c.phone, b.email !== undefined ? s(b.email, 200) : c.email,
       b.region !== undefined ? s(b.region, 80) : c.region, b.source !== undefined ? s(b.source) : c.source, b.stage || c.stage,
-      JSON.stringify(notes.slice(-100)), b.archived === true, req.user.name]);
+      JSON.stringify(notes.slice(-100)), b.archived === true, req.user.name,
+      // Becoming a rep starts their 90 days (the office can change the date)
+      b.stage === 'Active rep' ? new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : null]);
   await audit(req.user.id, 'candidate.edit', { id, stage: b.stage, archived: b.archived === true }, req.ip);
   res.json(candidateOut(row));
 }));
@@ -5269,8 +5289,8 @@ r.post('/handoffs', auth.authRequired, wrap(async (req, res) => {
   if (!s(b.reason, 1000)) return res.status(400).json({ error: 'Say why they need a call from Member Development' });
   const open = await one("SELECT id FROM handoffs WHERE member_id = $1 AND status IN ('open','in progress')", [memberId]);
   if (open) return res.status(409).json({ error: 'This member is already with Member Development', id: open.id });
-  const row = await one(`INSERT INTO handoffs (member_id, member_name, ring_name, phone, rep_user_id, rep_name, reason) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-    [memberId, s(b.memberName), s(b.ringName), s(b.phone, 40), req.user.id, req.user.name, s(b.reason, 1000)]);
+  const row = await one(`INSERT INTO handoffs (member_id, member_name, ring_name, phone, rep_user_id, rep_name, reason, at_risk) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+    [memberId, s(b.memberName), s(b.ringName), s(b.phone, 40), req.user.id, req.user.name, s(b.reason, 1000), b.atRisk === true]);
   await audit(req.user.id, 'handoff.add', { id: row.id, member: memberId }, req.ip);
   // Member Development hears about it at once
   const devIds = ids(await setting('devPeople', '[]'));
@@ -5310,6 +5330,7 @@ r.patch('/handoffs/:id', auth.authRequired, needAccess('devel'), wrap(async (req
   const row = await one(`UPDATE handoffs SET notes = $2, status = $3, updated_at = now(), closed_at = CASE WHEN $3 = 'done' THEN now() ELSE NULL END
     WHERE id = $1 RETURNING *`, [id, JSON.stringify(notes.slice(-200)), status]);
   await audit(req.user.id, 'handoff.edit', { id, status, note: !!text }, req.ip);
+  if (text) await pay.quietly('hand-off call', payrun.handoffCalled)(req.user, h, notes.length, text, req.ip);
   res.json({ ...handoffOut(row), zohoNote });
 }));
 /** Elvin ends a membership: Status in Zoho, a note why, and the office told to stop the invoices */

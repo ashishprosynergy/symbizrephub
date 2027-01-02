@@ -1372,6 +1372,13 @@ try{ if(location.hostname==='hub.symbiz.org' && location.pathname==='/' && !loca
     @page{margin:14mm;}
   }
   td.writein{min-width:70px;}
+  .pay-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:12px 0 16px;}
+  .pay-sum div{min-width:0;} .pay-sum span,.pay-sum em{display:block;font-size:12.5px;color:var(--ink-muted);font-style:normal;} .pay-sum strong{display:block;font-size:22px;line-height:1.3;font-variant-numeric:tabular-nums;}
+  .pay-month{width:auto;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card,#fffef9);color:inherit;font:inherit;font-size:14px;}
+  .pay-row{align-items:flex-start;} .pay-side{display:flex;flex-direction:column;align-items:flex-end;gap:5px;text-align:right;flex:0 0 auto;font-variant-numeric:tabular-nums;}
+  .pay-side .btnrow{flex-wrap:nowrap;margin:0;}
+  @media (max-width:640px){ .pay-sum{grid-template-columns:1fr 1fr;} .pay-sum div:first-child{grid-column:1/-1;} .pay-row{flex-direction:column;gap:8px;} .pay-row .row-main{flex:none;width:100%;}
+    .pay-row .pay-side{width:100%;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start;text-align:left;} }
   table.rep{width:100%;border-collapse:collapse;font-size:13px;}
   table.rep th{text-align:left;font-weight:700;color:var(--ink-muted);font-size:11.5px;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap;}
   table.rep td{padding:8px;border-bottom:1px solid var(--line-soft);}
@@ -2415,13 +2422,14 @@ const ICON_PATHS = {
   logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   key:'<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3"/>',
   shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  dollar:'<path d="M12 2v20M17 6.5C17 4.6 14.8 3.5 12 3.5S7 4.8 7 7s2 3.3 5 4 5 1.9 5 4.2-2.2 3.8-5 3.8-5-1.3-5-3.2"/>',
   flag:'<path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/>',
 };
 const VIEW_ICONS = { today:'home', dash:'grid', rings:'ring', allrings:'ring', people:'users', members:'users',
   calendar:'calendar', timesheet:'clock', resources:'folder', callsheet:'printer', manager:'briefcase',
   approvals:'check', ar:'receipt', events:'flag', visits:'pin', unaffiliated:'userplus', reports:'chart', coverage:'map', insights:'trend',
   onboarding:'trend', devel:'users', candidates:'userplus',
-  progress:'trend', team:'user', reminders:'bell', settings:'sliders', checks:'pulse', requests:'inbox', access:'shield', map:'pin', summits:'flag' };
+  progress:'trend', mypay:'dollar', team:'user', reminders:'bell', settings:'sliders', checks:'pulse', requests:'inbox', access:'shield', map:'pin', summits:'flag' };
 function icon(name, size){
   const p = ICON_PATHS[VIEW_ICONS[name] || name] || ICON_PATHS.grid;
   const fill = name === 'more' ? 'currentColor' : 'none';
@@ -6321,7 +6329,7 @@ function openAddLead(){
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
       <button type="submit" class="btn primary">Send to the office</button></div></form>`);
 }
-async function submitLead(ev){
+async function submitLead(ev, sure){
   ev.preventDefault();
   const f=ev.target.elements, err=document.getElementById('leadErr');
   try{
@@ -6330,12 +6338,14 @@ async function submitLead(ev){
       company:f.namedItem('company').value, phone:f.namedItem('phone').value,
       email:f.namedItem('email').value, city:f.namedItem('city').value,
       state:f.namedItem('state').value, source:f.namedItem('source').value,
-      notes:f.namedItem('notes').value, permission:f.namedItem('permission').checked,
+      notes:f.namedItem('notes').value, permission:f.namedItem('permission').checked, confirmDuplicate: !!sure,
     });
-    closeModal();
+    closeModal(); payChanged();
     toast('Lead sent to the office');
     S.pending = await API.pending(); save(); render();
-  }catch(e){ err.style.display='block'; err.textContent=e.message||'Could not send that'; }
+  }catch(e){
+    if(!sure && /is already a (lead|member) in Zoho/.test(e.message || '') && confirm(e.message + '\n\nSend it anyway? The office will see that it may be a duplicate.')) return submitLead({ preventDefault(){}, target: ev.target }, true);
+    err.style.display='block'; err.textContent=e.message||'Could not send that'; }
 }
 
 
@@ -7074,6 +7084,8 @@ function openVisitReport(idOrRing){
       <div class="field"><label>How did it go?</label><textarea name="went" required placeholder="Energy in the room, the facilitator, what the group is working on"></textarea></div>
       <div class="field"><label>Concerns</label><textarea name="concerns" placeholder="Anything the office should know"></textarea></div>
       <div class="field"><label>Follow-up</label><input name="followUp" placeholder="e.g. send Jane the onboarding pack"></div>
+      ${API.live && isRep() && mileRate() ? `<div class="field"><label>Miles you drove, there and back</label><input type="number" name="miles" min="0" max="5000" step="0.1" inputmode="decimal">
+        <div class="hint">Makes the mileage claim for you. Leave empty if you have already claimed it.</div></div>` : ''}
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
         <button class="btn primary" type="submit">File the report</button></div></form>`);
 }
@@ -7081,7 +7093,7 @@ async function submitVisitReport(e, ringId, visitId){
   e.preventDefault(); const f = e.target;
   ringId = ringId || fv(f,'ringId');
   if(!ringId) return toast('Choose the ring you visited');
-  const body = { ringId, date: fv(f,'date'), attendance: fv(f,'attendance'), went: fv(f,'went'), concerns: fv(f,'concerns'), followUp: fv(f,'followUp') };
+  const body = { ringId, date: fv(f,'date'), attendance: fv(f,'attendance'), went: fv(f,'went'), concerns: fv(f,'concerns'), followUp: fv(f,'followUp'), miles: fv(f,'miles') || undefined };
   const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
   try{
     if(API.live) await API.call('/visits/report', { method:'POST', body: JSON.stringify(body) });
@@ -7090,7 +7102,8 @@ async function submitVisitReport(e, ringId, visitId){
     S.visits.push({ id: 'rep_' + Date.now(), ringId, repId: g ? g.repId : ui.me, date: body.date, time: '', location: '', status: 'Completed',
       notes: [body.went, body.concerns && 'Concerns: ' + body.concerns].filter(Boolean).join(' · ') });
     if(g && (!g.lastRepVisit || body.date > g.lastRepVisit)) g.lastRepVisit = body.date;
-    save(); closeModal(); toast('Visit report filed'); render();
+    save(); closeModal(); toast('Visit report filed'); payChanged(); render();
+    if(body.miles) API.expenses().then(v => { S.expenses = (v||[]).map(adapt.expense); save(); }).catch(() => {});
   }catch(ex){ btn.disabled = false; btn.textContent = 'File the report'; toast(ex.message || 'Could not file the report'); }
 }
 
@@ -7469,6 +7482,7 @@ function prefetchView(id){
   else if(id === 'summits' && can('summits')) loadSummits();
   else if(id === 'ar') loadAR();
   else if(id === 'onboarding') loadOnboarding();
+  else if(id === 'mypay') payLoad();
   else if(id === 'devel' && teamCan('devel')) teamLoad('handoffs', '/handoffs');
   else if(id === 'candidates' && teamCan('candidates')) teamLoad('candidates', '/candidates');
 }
@@ -8334,6 +8348,7 @@ async function submitLog(e,memberId,facId){
       const how = await sendActivity(body, { ringId: g.id, repId: localRep, memberId: contact, type, who, date, nextDue: null, outcome: logOutcome, notes }, `the ${type.toLowerCase()} with ${who}`);
       closeModal(); apptLogged();
       toast(how === 'sent' ? 'Logged and saved to Zoho' : 'No signal: saved on this phone, and it will be sent when you have signal');
+      if(how === 'sent') payChanged();
     }catch(ex){ toast(ex.message || 'Could not log that'); }
     return;
   }
@@ -8716,6 +8731,7 @@ function navItems(){
     ['people','People','☰'],
     ['calendar','Calendar','▦'],
     ['timesheet','Hours','$'],
+    ['mypay','My pay','$'],
     ['resources','Forms','⎘'],
   ];
   const base = [
@@ -8737,7 +8753,7 @@ function navItems(){
 function navGroups(){
   if(isRep()) return [
     ['', [['today','Today'],['rings','My Rings'],['people','People'],['onboarding','Onboarding'],['ar','A/R over 60 days'],['map','Member map'],['calendar','Calendar'],['events','Events & summits']]],
-    ['Your work', [['timesheet','Hours & expenses'],['resources','Forms'],['callsheet','Call sheet'],['access','Your account & Claude'],
+    ['Your work', [['mypay','My pay'],['timesheet','Hours & expenses'],['resources','Forms'],['callsheet','Call sheet'],['access','Your account & Claude'],
       ...(teamCan('devel') ? [['devel','Member Development']] : []), ...(teamCan('candidates') ? [['candidates','Rep candidates']] : [])]],
   ];
   const office = [
@@ -10250,7 +10266,7 @@ function renderContentSafe(el){
 const VIEW_TITLE = { manager:'Rep manager', approvals:'Approvals', calendar:'Calendar', members:'Members', map:'Member map', summits:'Summits', summitDetail:'Summits', allrings:'Rings',
   visits:'Visits', unaffiliated:'Not in a Growth Ring', reports:'Reports', coverage:'Coverage', insights:'Retention', team:'Reps', repAccount:'Reps',
   reminders:'Reminders', ar:'A/R over 60 days', events:'Events & summits', timesheet:'Hours and expenses', checks:'System check', settings:'Settings', access:'Access & security',
-  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates', doc:'Forms' };
+  onboarding:'Onboarding', devel:'Member Development', candidates:'Rep candidates', doc:'Forms', mypay:'My pay' };
 
 /* ═══ Documents inside Rep Hub ═══
    The job description, the manual and the forms open on a Rep Hub page,
@@ -10296,6 +10312,7 @@ function renderContentInner(el){
   if(v==='onboarding'){ el.innerHTML=vOnboarding(); return; }
   if(v==='devel'){ el.innerHTML=vDevel(); return; }
   if(v==='candidates'){ el.innerHTML=vCandidates(); return; }
+  if(v==='mypay'){ el.innerHTML=vMyPay(); return; }
   if(!canView(v)){ el.innerHTML = noAccess(VIEW_TITLE[v] || 'This screen'); return; }
   if(v==='ringDetail'){ el.innerHTML=vRingDetail(); return; }
   if(v==='memberDetail'){ el.innerHTML=vMemberDetail(); return; }
@@ -10399,7 +10416,7 @@ function tabbarHTML(){
   // Four screens and "More". Office people used to get the first five of
   // eleven with no way to reach Settings, Reps or Reports on a phone.
   const main = isRep()
-    ? [['today','Today'],['rings','Rings'],['calendar','Calendar'],['timesheet','Hours']]
+    ? [['today','Today'],['rings','Rings'],['calendar','Calendar'],payOn() ? ['mypay','My pay'] : ['timesheet','Hours']]
     // The first four screens this person can open, Overview first
     : [['dash','Overview'],['approvals','Approvals'],['calendar','Calendar'],['members','Members'],['manager','Reps'],
        ['allrings','Rings'],['reports','Reports']].filter(([id]) => canView(id)).slice(0, 4)
@@ -11588,6 +11605,7 @@ function openHandoff(id){
     <form onsubmit="submitHandoff(event,'${esc(m.id)}')">
       <div class="field"><label>Why do they need a call from Member Development?</label>
         <textarea name="reason" rows="3" required placeholder="Thinking of leaving, business struggling, wants a coach…"></textarea></div>
+      <label style="display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:0 0 12px;font-weight:500;cursor:pointer"><input type="checkbox" name="atRisk" style="width:auto;margin:0"> At risk of leaving</label>
       <div id="hoErr" style="display:none;color:var(--rust);font-size:13px;margin-bottom:8px"></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
         <button type="submit" class="btn primary">Hand off</button></div></form>`);
@@ -11598,7 +11616,7 @@ async function submitHandoff(ev, id){
   const m = window.__hoMember || {}, err = document.getElementById('hoErr'), btn = ev.target.querySelector('[type=submit]');
   btn.disabled = true;
   try{
-    await API.call('/handoffs', { method:'POST', body: JSON.stringify({ memberId: id, memberName: m.name, ringName: m.ring, phone: m.phone, reason: ev.target.elements.namedItem('reason').value }) });
+    await API.call('/handoffs', { method:'POST', body: JSON.stringify({ memberId: id, memberName: m.name, ringName: m.ring, phone: m.phone, reason: ev.target.elements.namedItem('reason').value, atRisk: ev.target.elements.namedItem('atRisk').checked }) });
     team.handoffs = null; closeModal(); toast('Handed off to Member Development');
   }catch(e){ err.style.display = 'block'; err.textContent = e.message || 'Could not hand off'; btn.disabled = false; }
 }
@@ -11679,7 +11697,7 @@ function vDevel(){
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <div style="min-width:0"><div class="row-title clicky" onclick="openMember('${esc(h.member_id)}')">${esc(h.member_name || 'Member')}</div>
           <div class="row-sub">${esc([h.ring_name, h.phone, 'handed off by ' + (h.rep_name || '?') + ' ' + fmt(String(h.created_at).slice(0,10))].filter(Boolean).join(' · '))}</div></div>
-        <span class="tag ${h.status === 'open' ? 'warn' : h.status === 'done' ? 'ok' : 'info'}">${esc(h.status)}</span></div>
+        <span>${h.at_risk ? '<span class="tag overdue">at risk</span> ' : ''}<span class="tag ${h.status === 'open' ? 'warn' : h.status === 'done' ? 'ok' : 'info'}">${esc(h.status)}</span></span></div>
       <div class="ho-reason">${esc(h.reason || '')}</div>
       ${h.notes.length ? `<div class="cand-notes">${h.notes.slice().reverse().map(n => `<div><span class="muted">${fmt(String(n.at).slice(0,10))} · ${esc(n.by || '')}</span><br>${esc(n.text)}</div>`).join('')}</div>` : ''}
       ${h.status !== 'done' ? `<div class="btnrow" style="margin-top:8px">
@@ -12244,11 +12262,146 @@ async function submitTime(e) {
   save(); queueWrite('time'); logAudit('Submitted hours'); closeModal(); toast('Hours submitted'); render();
 }
 
+/* ═══ My pay ═══
+   A rep's own performance pay: the month's total, what each thing pays, what
+   they logged, and a way to put it right. Calls, visits and leads use the same
+   forms as everywhere else, so nothing is logged twice. Amounts come from the
+   server; nothing here is worked out on the phone. */
+var myPay = { now: null, month: '', data: null, err: '', busy: null };
+const payPeek = () => !!previewRepId && !selfRepView;      // the office looking at a rep's screen sees no pay, least of all its own
+/** true, false, or undefined while it is not known yet */
+function payOn(){
+  if(!API.live || !isRep() || payPeek()) return false;
+  if(myPay.who !== API.token) myPay = { now: null, month: '', data: null, err: '', busy: null, who: API.token };
+  if(!myPay.now && !myPay.asked) setTimeout(payLoad, 0);
+  return myPay.now ? !!myPay.now.onPlan : undefined;
+}
+function payLoad(month){
+  if(!API.live || payPeek()) return Promise.resolve();
+  if(month !== undefined) myPay.month = month;
+  if(myPay.busy && myPay.busyFor === myPay.month) return myPay.busy;
+  const mine = myPay, want = mine.month; mine.asked = true; mine.busyFor = want; mine.err = '';
+  mine.busy = API.call('/hub/pay/mine' + (want ? '?month=' + want : '')).then(v => {
+    if(mine !== myPay || mine.month !== want) return;
+    mine.data = v; if(!want || !mine.now) mine.now = v;
+  }).catch(e => { mine.err = e.message || 'Could not load your pay'; if(!mine.now) mine.now = { onPlan: false, unknown: true }; })
+    .finally(() => { mine.busy = null; if(mine === myPay && ui.me){ if(ui.view === 'mypay') renderContent(); else render(); } });
+  return mine.busy;
+}
+/** Something that may count was just logged: read it again */
+function payChanged(){ if(payOn()){ myPay.data = null; payLoad(); } }
+const payMoney = n => Number(n || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const payRate = i => i.rate == null ? 'No rate set' : i.unit === 'percent' ? `${i.rate}% of dues` : i.unit === 'hour' ? payMoney(i.rate) + ' an hour' : payMoney(i.rate);
+const PAY_STATE = { pay: ['ok', 'Paid'], unpaid: ['later', 'Not paid'], track: ['info', 'Tracked only'], wait: ['soon', 'Waiting'], hold: ['soon', 'On hold'] };
+function vMyPay(){
+  const head = sub => `<div class="section-head"><div><h2>My pay</h2><div class="sub">${sub}</div></div>`;
+  if(payPeek()) return head('Each rep sees their own here.') + `</div><div class="empty">A rep's pay is not shown in this view. If you review pay, open <a href="/hub/pay">Pay plan in Symbiz Hub</a>.</div>`;
+  if(!API.live) return head('What you have logged and what it pays.') + `</div><div class="empty">Sign in to see your pay.</div>`;
+  payOn();
+  const d = myPay.data;
+  if(!d){ if(!myPay.err) payLoad();
+    return head('What you have logged and what it pays.') + '</div>' + (myPay.err ? `<div class="callout rust">${esc(myPay.err)} <button class="btn sm" onclick="payLoad();renderContent()">Try again</button></div>` : skeleton(5)); }
+  if(!d.onPlan) return head('What you have logged and what it pays.') + `</div><div class="card"><div class="row-title">You are not on performance pay yet</div>
+    <div class="row-sub" style="margin-top:4px">Once the office sets you up, this page shows what each call, visit and lead pays, what you have logged, and your statement for each month. Until then your hours are paid as they are now.</div>
+    <div class="btnrow" style="margin-top:12px"><button class="btn sm" onclick="setView('timesheet')">Hours &amp; expenses</button></div></div>`;
+  const s = d.statement, open = s.status === 'open';
+  const stand = s.status === 'approved' ? `Approved by ${esc(s.approvedBy)}${d.testRun ? ' (test run)' : s.bill === 'made' ? ', sent for payment' : ''}`
+    : s.status === 'reviewed' ? `Reviewed by ${esc(s.reviewedBy)}, waiting for approval` : d.over ? 'Waiting for the office to review' : 'Month in progress';
+  const can = d.active ? d.items.filter(i => i.enter && i.mode !== 'off') : [], show = d.items.filter(i => i.rate != null || i.logged > 0 || i.mode === 'track');
+  const months = [...new Set([d.month, ...d.months])].sort().reverse();
+  return head(`What you have logged and what it pays${d.startsOn ? `, from ${fmt(d.startsOn)}` : ''}.`) + `
+      <select aria-label="Month" class="pay-month" onchange="payLoad(this.value)">${months.map(m => `<option value="${m}" ${m === d.month ? 'selected' : ''}>${new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</option>`).join('')}</select></div>
+    ${d.testRun ? '<div class="callout">This is a test run. Everything works as it will, but these amounts are not paid yet.</div>' : ''}
+    ${open && s.note ? `<div class="callout rust">Sent back by the office: ${esc(s.note)}</div>` : ''}
+    <div class="card pay-sum">
+      <div><span>${esc(d.monthName)}</span><strong>${payMoney(d.total)}</strong><em>${stand}</em></div>
+      <div><span>Waiting</span><strong>${payMoney(d.waiting)}</strong><em>${d.waitingCount ? `${d.waitingCount} for the office to confirm` : 'Nothing waiting'}${d.held ? `. ${payMoney(d.held)} on hold` : ''}</em></div>
+      <div><span>${esc(d.yearName)} so far</span><strong>${payMoney(d.yearTotal)}</strong><em>through ${esc(d.monthName)}</em></div></div>
+    ${can.length ? `<div class="section-head sub-head"><div><h3>Log something</h3></div></div>
+      <div class="btnrow pay-log">${can.map(i => `<button class="btn" onclick="payLog('${i.key}')">${esc(i.name)}</button>`).join('')}</div>
+      <div class="row-sub" style="margin:8px 0 14px">Calls, visits and leads you log anywhere in Rep Hub count here by themselves. Mileage goes in <a href="#" onclick="event.preventDefault();openExpense('mileage')">Mileage</a>.</div>` : ''}
+    <div class="section-head sub-head"><div><h3>Logged in ${esc(d.monthName)}</h3></div></div>
+    <div class="card" style="padding:2px 14px">${d.entries.map(e => { const [tone, label] = PAY_STATE[e.state] || ['later', e.state];
+      return `<div class="row pay-row"><div class="row-main" style="min-width:0">
+        <div class="row-title">${esc(e.name)}${e.qty !== 1 ? ` <span class="muted">× ${Number(e.qty).toLocaleString()}</span>` : ''}</div>
+        <div class="row-sub">${[fmt(e.date), esc(e.person), esc(e.ring), e.outcome && e.outcome !== 'Connected' ? esc(e.outcome) : '', e.miles ? e.miles + ' miles' : ''].filter(Boolean).join(' · ')}</div>
+        ${e.note ? `<div class="row-sub">${esc(e.note.length > 160 ? e.note.slice(0, 160) + '…' : e.note)}</div>` : ''}
+        ${e.reason ? `<div class="row-sub"${e.state === 'unpaid' ? ' style="color:var(--rust)"' : ''}>${esc(e.reason)}</div>` : ''}
+        ${e.ask ? `<div class="row-sub"><strong>You asked:</strong> ${esc(e.ask)}</div>` : ''}</div>
+        <div class="pay-side"><strong>${e.state === 'track' ? '' : payMoney(e.amount)}</strong><span class="tag ${tone}">${label}</span>
+          ${e.locked ? '' : `<span class="btnrow">${e.own ? `<button class="btn sm" onclick="payEdit(${e.id})">Edit</button><button class="btn sm" onclick="payRemove(${e.id})">Remove</button>`
+            : `<button class="btn sm" onclick="payAsk(${e.id})">Something wrong?</button>`}</span>`}</div></div>`; }).join('') || '<div class="empty">Nothing logged yet.</div>'}</div>
+    <div class="section-head sub-head" style="margin-top:18px"><div><h3>What counts</h3></div></div>
+    <div class="card" style="padding:2px 14px">${show.map(i => `<div class="row pay-row"><div class="row-main" style="min-width:0"><div class="row-title">${esc(i.name)}</div>
+        <div class="row-sub">${i.mode === 'track' ? 'Tracked only, not paid' : i.mode === 'off' ? 'Off now' : payRate(i)}${i.limit && i.mode !== 'track' ? ` · up to ${esc(i.limit)}` : ''}${i.auto ? ' · added for you' : ''}</div></div>
+      <div class="pay-side"><strong>${i.mode === 'track' ? '' : payMoney(i.amount)}</strong><span class="row-sub">${i.logged} logged${i.over ? `, ${i.over} past the limit` : ''}</span></div></div>`).join('') || '<div class="empty">No rates are set yet.</div>'}</div>`;
+}
+/** Each item opens the form that already exists for it */
+function payLog(key){
+  const i = myPay.data.items.find(x => x.key === key); if(!i) return;
+  if(i.how === 'call') return openLog({ type: 'Facilitator Call' });
+  if(i.how === 'member') return openLog({ type: 'Member Call' });
+  if(i.how === 'visit') return openVisitReport('');
+  if(i.how === 'lead') return openAddLead();
+  payForm(i, null);
+}
+function payEdit(id){
+  const e = myPay.data.entries.find(x => x.id === id), i = e && myPay.data.items.find(x => x.key === e.item);
+  if(e) payForm(i || { key: e.item, name: e.name, how: e.proof === 'claim' ? 'office' : e.proof, unit: 'each' }, e);
+}
+var payRef = '';
+async function payForm(i, e){
+  payRef = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);      // one save is one entry, however often it is sent
+  const v = e || { date: myPay.data.today, qty: i.unit === 'each' ? 1 : '', person: '', outcome: '', note: '', miles: '' };
+  const events = i.how === 'hours' && !e ? await API.call('/hub/pay/mine/events').catch(() => []) : [];
+  const COLD = ['No answer', 'Not interested', 'Call back', 'Lead'];
+  openModal(`<h3>${e ? 'Edit: ' : ''}${esc(i.name)}</h3>
+    ${i.rate !== undefined ? `<p class="lead">${i.mode === 'track' ? 'Tracked only, not paid.' : `${payRate(i)}${i.limit ? `, up to ${esc(i.limit)}` : ''}.`}${i.how === 'cold' ? '' : ' The office confirms it.'}</p>` : ''}
+    <form onsubmit="payFormSave(event,'${i.key}',${e ? e.id : 0})">
+      ${events.length ? `<div class="field"><label>Event you were asked to work</label><select onchange="const o=this.selectedOptions[0];if(this.value){this.form.note.value=o.text;this.form.date.value=o.dataset.on}"><option value="">Another event</option>
+        ${events.map(x => `<option value="${x.id}" data-on="${esc(x.date)}">${esc(x.name)}</option>`).join('')}</select></div>` : ''}
+      <div class="two"><div class="field"><label>Date</label><input type="date" name="date" required max="${esc(myPay.data.today)}" value="${esc(v.date)}"></div>
+        ${i.how === 'hours' ? `<div class="field"><label>Hours</label><input type="number" name="qty" min="0.25" max="24" step="0.25" inputmode="decimal" required value="${v.qty}"></div>`
+          : i.how === 'cold' ? `<div class="field"><label>How did it go?</label><select name="outcome" required><option value="">Pick one</option>${COLD.map(o => `<option ${o === v.outcome ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`
+          : `<div class="field"><label>${i.unit === 'percent' ? 'Dues it is worked out on ($)' : 'How many'}</label><input type="number" name="qty" min="0" step="${i.unit === 'percent' ? '0.01' : '1'}" required value="${v.qty}"></div>`}</div>
+      ${i.how === 'hours' ? '' : `<div class="field"><label>${i.how === 'cold' ? 'Business' : 'Who is it for?'}</label><input name="person" maxlength="200" ${i.how === 'cold' ? 'required' : ''} value="${esc(v.person)}"></div>`}
+      <div class="field"><label>${i.how === 'hours' ? 'Which event, and what did you do?' : i.how === 'cold' ? 'Notes' : 'What is it for?'}</label><textarea name="note" rows="3" ${i.how === 'cold' ? '' : 'required'}>${esc(v.note)}</textarea></div>
+      ${i.how === 'hours' ? `<div class="field"><label>Miles you drove, there and back</label><input type="number" name="miles" min="0" max="5000" step="0.1" inputmode="decimal" value="${v.miles || ''}"><div class="hint">Becomes a mileage claim once the office confirms the event.</div></div>` : ''}
+      <div id="payErr" role="alert" style="display:none;color:var(--rust);font-size:13px;margin-bottom:8px"></div>
+      <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button type="submit" class="btn primary">Save</button></div></form>`);
+}
+async function payFormSave(ev, key, id){
+  ev.preventDefault(); const f = ev.target, btn = f.querySelector('[type=submit]'), err = document.getElementById('payErr'); btn.disabled = true;
+  const body = Object.fromEntries(['date','qty','person','outcome','note','miles'].filter(k => f.elements.namedItem(k)).map(k => [k, fv(f, k)]));
+  try{
+    await API.call('/hub/pay/mine/entries' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body: JSON.stringify(id ? body : { ...body, item: key, clientRef: payRef }) });
+    closeModal(); toast('Saved'); payLoad();
+  }catch(e){ btn.disabled = false; err.style.display = 'block'; err.textContent = e.message || 'Could not save'; }
+}
+async function payRemove(id){
+  const e = myPay.data.entries.find(x => x.id === id);
+  if(!e || !confirm(`Remove ${e.name.toLowerCase()} on ${fmt(e.date)}?`)) return;
+  try{ await API.call('/hub/pay/mine/entries/' + id, { method: 'DELETE' }); toast('Removed'); }catch(x){ toast(x.message || 'Could not remove it'); }
+  payLoad();
+}
+function payAsk(id){
+  const e = myPay.data.entries.find(x => x.id === id); if(!e) return;
+  openModal(`<h3>${esc(e.name)}, ${fmt(e.date)}</h3><p class="lead">Say what should change. The office sees it on this entry and puts it right.</p>
+    <form onsubmit="payAskSave(event,${id})"><div class="field"><label>What is wrong?</label><textarea name="note" rows="3" maxlength="300" required>${esc(e.ask || '')}</textarea></div>
+      <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button type="submit" class="btn primary">Send</button></div></form>`);
+}
+async function payAskSave(ev, id){
+  ev.preventDefault(); const btn = ev.target.querySelector('[type=submit]'); btn.disabled = true;
+  try{ await API.call(`/hub/pay/mine/entries/${id}/ask`, { method: 'POST', body: JSON.stringify({ note: fv(ev.target, 'note') }) }); closeModal(); toast('Sent to the office'); payLoad(); }
+  catch(e){ btn.disabled = false; toast(e.message || 'Could not send it'); }
+}
+
 /* Mileage and drivers have their own short forms: the office asked for one
    place reps fill these in, rather than a paper sheet. Mileage needs no receipt
    and is worked out at the office's rate; a driver is paid back with their
    name, the trip and what was paid. Everything else is the receipt form. */
 const mileRate = () => Number(S.settings && S.settings.mileageRate) || 0;
+const myMileRate = () => (payOn() && !previewRepId && myPay.now.mileageRate) || mileRate();
 function openExpense(kind) {
   pendingReceipt = null;
   if(!kind) return openModal(`<h3>What are you claiming?</h3>
@@ -12273,7 +12426,9 @@ function openExpense(kind) {
   const actions = label => `<div class="m-actions"><button type="button" class="btn" onclick="openExpense()">Back</button>
       <button type="submit" class="btn primary">${label}</button></div>`;
   if(kind === 'mileage'){
-    const rate = mileRate();
+    // On the pay plan: the kind of trip is asked, and some have their own rate
+    if(payOn() === undefined) return payLoad().then(() => openExpense('mileage'));
+    const rate = myMileRate();
     return openModal(`<h3>Mileage</h3>
       <p class="lead">Miles driven on your own car. No receipt needed.</p>
       <form onsubmit="submitExpense(event,'mileage')">
@@ -12283,6 +12438,9 @@ function openExpense(kind) {
           <div class="field"><label>Total miles</label><input type="number" name="miles" step="0.1" min="0.1" max="5000" inputmode="decimal" required oninput="mileageTotal(this.form)"></div>
           <div class="field"><label>Amount</label>${rate ? `<input name="amount" readonly tabindex="-1" style="background:var(--surface-2,#f4f3ef)" value="$0.00">
             <div class="hint">At $${rate.toFixed(2)} a mile</div>` : `<input type="number" name="amount" step="0.01" min="0" placeholder="0.00" required>`}</div></div>
+        ${payOn() ? `<div class="field"><label>What kind of trip?</label><select name="tripType" required><option value="">Pick one</option>
+          <option value="ring">Ring visit or meeting</option><option value="event">Requested show or sales event</option><option value="summit">Summit</option><option value="approved">Approved in advance</option></select>
+          <div class="hint">Other travel is not paid, unless it was approved beforehand. The office checks those.</div></div>` : ''}
         ${purpose}
         ${actions('Submit mileage')}</form>`);
   }
@@ -12361,7 +12519,7 @@ function printBlankClaimSheet(){
   w.document.close();
 }
 function mileageTotal(f){
-  const rate = mileRate(), out = f.elements.namedItem('amount');
+  const rate = myMileRate(), out = f.elements.namedItem('amount');
   if(rate && out) out.value = money((parseFloat(f.elements.namedItem('miles').value) || 0) * rate);
 }
 async function submitExpense(e, kind) {
@@ -12370,9 +12528,9 @@ async function submitExpense(e, kind) {
   if(kind === 'mileage' || kind === 'driver'){
     const miles = parseFloat(fv(f, 'miles')) || 0, round = f.elements.namedItem('round').checked;
     const route = `${fv(f, 'from').trim()} → ${fv(f, 'to').trim()}${round ? ' and back' : ''}`;
-    const rate = mileRate();
+    const rate = myMileRate();
     if(kind === 'mileage'){
-      base = { date: fv(f, 'date'), category: 'Mileage', miles, vendor: splitRepName(me().name || '').name,
+      base = { date: fv(f, 'date'), category: 'Mileage', miles, tripType: fv(f, 'tripType') || undefined, vendor: splitRepName(me().name || '').name,
         amount: rate ? Math.round(miles * rate * 100) / 100 : (parseFloat(fv(f, 'amount')) || 0),
         description: `${miles} miles, on personal vehicle: ${route}. ${fv(f, 'purpose').trim()}${rate ? ` (at $${rate.toFixed(2)} a mile)` : ''}` };
     } else {

@@ -89,7 +89,9 @@ export function Approvals() {
   const { shown, pager } = usePages(list, 25, show);
   async function give(l: Lead, userId: string) {
     setProblem('');
-    try { await api(`/hub/sales/leads/${l.id}/assign`, { method: 'PUT', json: { userId } }); leads.reload(); }
+    const note = userId ? window.prompt(`A note for ${name(userId)} about ${l.name}:`, '') : '';
+    if (note === null) return;
+    try { await api(`/hub/sales/leads/${l.id}/assign`, { method: 'PUT', json: { userId, note } }); leads.reload(); }
     catch (e) { setProblem((e as Error).message); }
   }
   return (
