@@ -100,6 +100,8 @@ async function readRings() {
     regionName: r.Region_Lookup?.name || '', made: eastern(r.Created_Time) }]));
 }
 
+const havePaid = async () => new Set((await query("SELECT contact_id FROM pay_dues WHERE status = 'matched' AND kind = 'payment' AND amount > 0")).map(r => r.contact_id));
+
 /** Memberships and the ring each member is in → pay_members. A move to a higher LifeStage is noted. */
 async function readMembers(rings) {
   const [deals, links] = await Promise.all([
@@ -114,7 +116,9 @@ async function readMembers(rings) {
   const by = new Map();
   for (const d of deals) { const id = d.Contact_Name?.id && String(d.Contact_Name.id); if (id && !isTest(d.Contact_Name.name)) by.set(id, [...(by.get(id) || []), d]); }
   const was = new Map((await query('SELECT * FROM pay_members')).map(r => [r.contact_id, r])), now = U.today();
-  const live = s => /active/i.test(s || '') && !/inactive/i.test(s || '');
+  // Zoho's stage is moved to Active by hand, sometimes months after the dues came in. Until it is, the payment in Books decides.
+  const billed = s => /invoice generated/i.test(s || ''), live = s => (/active/i.test(s || '') && !/inactive/i.test(s || '')) || billed(s);
+  const paying = await havePaid();
   let count = 0;
   for (const [id, ds] of by) {
     const open = ds.filter(d => live(d.Stage));
@@ -124,12 +128,12 @@ async function readMembers(rings) {
     // Someone who has left keeps the ring they were in: it counts in that rep's renewal rate
     const at = ring ? [ring.id, ring.name, ring.rep, ring.region, ring.regionName]
       : open.length ? [null, null, null, null, null] : [old?.ring_id || null, old?.ring_name || null, old?.ring_rep || null, old?.region_id || null, old?.region_name || null];
-    await query(`INSERT INTO pay_members (contact_id, name, deals, live, tier, frequency, start_on, made_on, ended_on, ring_id, ring_name, ring_rep, region_id, region_name, seen_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now()) ON CONFLICT (contact_id) DO UPDATE SET name = EXCLUDED.name, deals = EXCLUDED.deals, live = EXCLUDED.live,
+    await query(`INSERT INTO pay_members (contact_id, name, deals, live, tier, frequency, start_on, made_on, ended_on, ring_id, ring_name, ring_rep, region_id, region_name, unpaid, seen_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now()) ON CONFLICT (contact_id) DO UPDATE SET name = EXCLUDED.name, deals = EXCLUDED.deals, live = EXCLUDED.live,
         tier = EXCLUDED.tier, frequency = EXCLUDED.frequency, start_on = EXCLUDED.start_on, made_on = EXCLUDED.made_on, ended_on = EXCLUDED.ended_on, ring_id = EXCLUDED.ring_id,
-        ring_name = EXCLUDED.ring_name, ring_rep = EXCLUDED.ring_rep, region_id = EXCLUDED.region_id, region_name = EXCLUDED.region_name, seen_at = now()`,
+        ring_name = EXCLUDED.ring_name, ring_rep = EXCLUDED.ring_rep, region_id = EXCLUDED.region_id, region_name = EXCLUDED.region_name, unpaid = EXCLUDED.unpaid, seen_at = now()`,
     [id, cur.Contact_Name.name || '', JSON.stringify(ds.map(d => String(d.id))), open.length > 0, tier || null, cur.Billing_Frequency || null, starts[0] || null, made[0] || null,
-      open.length ? null : cur.Expiry_Date || null, ...at]);
+      open.length ? null : cur.Expiry_Date || null, ...at, open.length > 0 && open.every(d => billed(d.Stage)) && !paying.has(id)]);
     const up = TIERS.indexOf(tier), from = old ? TIERS.indexOf(tierOf(old.tier)) : -1;
     if (open.length && from >= 0 && up > from) {
       await query('INSERT INTO pay_upgrades (contact_id, name, from_tier, to_tier, seen_on) VALUES ($1,$2,$3,$4,$5)', [id, cur.Contact_Name.name || '', tierOf(old.tier), tier, now]);
@@ -239,6 +243,8 @@ async function readPayments() {
     if (m.status === 'matched' && (!late.has(m.contact) || i.due_date < late.get(m.contact))) late.set(m.contact, i.due_date);
   }
   await query('UPDATE pay_members SET overdue_on = NULL WHERE overdue_on IS NOT NULL');
+  const paying = await havePaid();
+  for (const m of await query('SELECT contact_id FROM pay_members WHERE unpaid = TRUE')) if (paying.has(m.contact_id)) await query('UPDATE pay_members SET unpaid = FALSE WHERE contact_id = $1', [m.contact_id]);
   for (const [c, d] of late) await query('UPDATE pay_members SET overdue_on = $2 WHERE contact_id = $1', [c, d]);
   return { payments: payments.length, removed: gone, toCheck: (await waitingDues()).length };
 }
@@ -278,7 +284,7 @@ const readActivity = async since => (await zoho.coqlPaged(`select id, Visit_Type
 /** New members, their calls and the ring meetings they came to → pay_newcomers */
 async function readNewcomers(acts) {
   const now = U.today(), since = U.addDays(now, -150);
-  const [members, sent, had] = await Promise.all([query('SELECT * FROM pay_members WHERE live = TRUE'), query('SELECT contact_id, created_at FROM sales_handoffs WHERE contact_id IS NOT NULL'),
+  const [members, sent, had] = await Promise.all([query('SELECT * FROM pay_members WHERE live = TRUE AND unpaid = FALSE'), query('SELECT contact_id, created_at FROM sales_handoffs WHERE contact_id IS NOT NULL'),
     query('SELECT * FROM pay_newcomers')]);
   const handed = new Map(sent.map(h => [h.contact_id, eastern(h.created_at)])), kept = new Map(had.map(r => [r.contact_id, r]));
   const list = [];
@@ -339,6 +345,7 @@ async function readNewRings(rings, since) {
 }
 
 const paidUp = (m, on) => (!m.live ? { ok: false, why: 'The membership is not active' }
+  : m.unpaid ? { ok: false, why: 'The first dues have not come in yet' }
   : m.overdue_on && days(U.day(m.overdue_on), on) > OVERDUE ? { ok: false, why: `Dues unpaid since ${U.day(m.overdue_on)}` } : { ok: true, why: null });
 
 /** Who is a paid-up member, and whose ring they are in. This month's picture is taken again each night, so the last one is the last day's. */

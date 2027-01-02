@@ -5505,6 +5505,30 @@ describe('Performance pay worked out from Zoho and Zoho Books', () => {
     }
   });
 
+  test('a member whose Zoho stage was never moved to Active counts once their dues come in, not before', async () => {
+    store.Deals.push(member(31, ago(20), { Stage: 'Invoice Generated' }), member(32, ago(20), { Stage: 'Recurring Invoice Generated' }), member(33, ago(20), { Stage: 'Application NDA Process' }));
+    store.Group_Members.push(...[31, 32, 33].map(n => ({ id: 'L' + n, Growth_Ring_Groups: { id: 'RR1' }, Members: { id: 'RM' + n } })));
+    const shot = async n => (await db.query('SELECT paid_up, why FROM pay_snapshots WHERE contact_id = $1 AND month = $2', ['RM' + n, now.slice(0, 7)]))[0];
+    const fresh = async n => (await db.query('SELECT contact_id FROM pay_newcomers WHERE contact_id = $1', ['RM' + n])).length;
+    try {
+      paid(31, 'INV-31', ago(10), 1000);
+      await go();
+      assert.equal((await shot(31)).paid_up, true, 'paid: counts the same night');
+      assert.equal((await shot(32)).paid_up, false); assert.match((await shot(32)).why, /first dues/);
+      assert.equal(await shot(33), undefined, 'an application is not a member');
+      assert.deepEqual([await fresh(31), await fresh(32)], [1, 0]);
+      paid(32, 'INV-32', ago(1), 1000);
+      await go();
+      assert.equal((await shot(32)).paid_up, true); assert.equal(await fresh(32), 1);
+      await go(); assert.equal((await shot(32)).paid_up, true, 'and stays so');
+    } finally {
+      store.Deals = store.Deals.filter(d => !['D31', 'D32', 'D33'].includes(d.id)); store.Group_Members = store.Group_Members.filter(l => !['L31', 'L32', 'L33'].includes(l.id));
+      booksStore.invoices = booksStore.invoices.filter(i => !['INV-31', 'INV-32'].includes(i.invoice_number)); booksStore.payments = booksStore.payments.filter(p => !['PINV-31', 'PINV-32'].includes(p.payment_id));
+      for (const x of ['pay_members', 'pay_newcomers', 'pay_snapshots', 'pay_dues']) await db.query(`DELETE FROM ${x} WHERE contact_id IN ('RM31','RM32','RM33')`);
+      await go();
+    }
+  });
+
   test('year-end: a support rep’s bonus at the target, and the manager’s highest step for each renewing member', async () => {
     const { yearStart } = await pay.conf(), P = { reps: new Map([['run_sup', { userId: 'run_sup' }]]), users: new Map([['run_sup', { zoho_owner_id: 'C_SUP' }]]) };
     const first = now.slice(0, 7) + '-01', joined = pay.util.addDays(first, -30 - 730), members = Array.from({ length: 20 }, (_, i) => ({ contact_id: 'YE' + i, start_on: joined, live: true, ring_rep: 'C_SUP', region_id: 'REG1' }));

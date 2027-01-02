@@ -1013,6 +1013,8 @@ ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS handoff_id INTEGER;
 ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS account_id TEXT;
 ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS started_on DATE;
 ALTER TABLE rep_candidates ADD COLUMN IF NOT EXISTS bonus_ok_by TEXT;
+-- In Zoho their membership still says an invoice was sent, and no dues have come in yet
+ALTER TABLE pay_members ADD COLUMN IF NOT EXISTS unpaid BOOLEAN DEFAULT FALSE;
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS trip_type TEXT;
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS miles NUMERIC(10,1);
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS trip_ok_by TEXT;
