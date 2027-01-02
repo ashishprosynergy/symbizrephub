@@ -289,7 +289,8 @@ async function settle(scope, want) {
       touched.add(w.userId); out.changed++;
       continue;
     }
-    const rule = ruleFor(rep, item);
+    // The Admin Team bonus belongs to no seat: having a share of it is what counts
+    const rule = item.seats.length ? ruleFor(rep, item) : { mode: 'pay' };
     if (!rep.active || rule.mode === 'off' || w.date > today() || (rep.startsOn && (w.rateOn || w.date) < rep.startsOn)) continue;
     keep.add(k);
     const id = await addEntry(w.userId, { ...w, proof: 'auto', mode: rule.mode }, null, null, { price: false, past });
@@ -355,14 +356,14 @@ const fromLead = quietly('lead', async (user, id, b, ip) => {
   if (rule.mode === 'off' || !rule.enter) return null;
   return addEntry(user.id, { item: 'lead', date: today(), person: clean([b.firstName, b.lastName || b.name].filter(Boolean).join(' ')
       + (b.company ? ` of ${b.company}` : '')), note: long(b.notes || b.note), outcome: b.permission ? 'Agreed to be contacted' : 'Permission not noted',
-    proof: 'lead', ref: `lead:${id}`, mode: rule.mode, needsOk: true }, user.id, ip);
+    proof: 'lead', ref: `lead:${id}`, mode: rule.mode, needsOk: true, okReason: b.regionName || b.regionNone ? null : 'No region was given. Waiting for the office to confirm' }, user.id, ip);
 });
 const leadDecided = quietly('lead decision', async (id, { ok, reason, by }) => {
   const e = await one('SELECT * FROM pay_entries WHERE proof_ref = $1 AND statement_id IS NULL', [`lead:${id}`]);
   if (!e) return;
   if (!ok) await query('UPDATE pay_entries SET needs_ok = FALSE, office_note = $2, decided_by = $3 WHERE id = $1', [e.id, clean(`Lead not accepted: ${reason || ''}`, 300), by]);
   // Permission is part of what makes a lead qualified; and nobody confirms their own
-  else if (e.outcome === 'Agreed to be contacted' && e.user_id !== by) await query('UPDATE pay_entries SET needs_ok = FALSE, decided_by = $2 WHERE id = $1', [e.id, by]);
+  else if (e.outcome === 'Agreed to be contacted' && !/^No region/.test(e.ok_reason || '') && e.user_id !== by) await query('UPDATE pay_entries SET needs_ok = FALSE, decided_by = $2 WHERE id = $1', [e.id, by]);
   await reprice(e.user_id);
 });
 
@@ -821,6 +822,7 @@ function mount(r, { wrap, netlifySite }) {
     }));
   }));
 
+  require('./payproof').mount(r, { auth, wrap });
   require('./payrun').mount(r, { guard, run, notSelf, onPlan, monthParam, netlifySite });
 }
 

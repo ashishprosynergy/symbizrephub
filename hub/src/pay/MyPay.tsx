@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { DateField } from '../datepick';
 import { linkProps } from '../router';
@@ -105,21 +105,33 @@ export function ItemsTable({ m }: { m: PayMonth }) {
 
 const PROOF: Record<string, string> = { call: 'Call log', visit: 'Visit report', lead: 'Lead form', meeting: 'Attendance', office: 'Added by the office', cold: 'Call log', hours: 'Hours', claim: 'Sent to the office', auto: 'From Zoho and Zoho Books', assign: 'Lead given out', handoff: 'Hand-off call' };
 export function EntryTable({ entries, action }: { entries: PayEntry[]; action?: (e: PayEntry) => React.ReactNode }) {
+  const [open, setOpen] = useState(0);
   if (!entries.length) return <p className="muted">Nothing logged yet.</p>;
   return (
     <div className="table-wrap"><table className="table pay-entries">
       <thead><tr><th>Date</th><th>Item</th><th>Proof</th><th>Status</th><th className="right">Amount</th>{action && <th><span className="sr-only">Actions</span></th>}</tr></thead>
-      <tbody>{entries.map(e => (
-        <tr key={e.id}>
+      <tbody>{entries.map(e => (<Fragment key={e.id}>
+        <tr>
           <td className="nowrap">{fmtDate(e.date)}</td>
           <td><strong>{e.name}</strong>{e.qty !== 1 && <span className="muted"> × {e.qty.toLocaleString()}</span>}<div className="small muted">{[e.person, e.ring].filter(Boolean).join(', ')}</div></td>
-          <td className="pay-proof">{PROOF[e.proof] || e.proof}{e.note && <div className="small muted">{e.note.length > 160 ? e.note.slice(0, 160) + '…' : e.note}</div>}</td>
+          <td className="pay-proof"><button type="button" className="linkish" aria-expanded={open === e.id} aria-label={`Proof for ${e.name}, ${fmtDate(e.date)}`} onClick={() => setOpen(open === e.id ? 0 : e.id)}>{PROOF[e.proof] || e.proof}</button>{e.note && <div className="small muted">{e.note.length > 160 ? e.note.slice(0, 160) + '…' : e.note}</div>}</td>
           <td className="pay-proof"><span className={`tag status ${STATE[e.state].tone}`}>{STATE[e.state].text}</span>{e.reason && <div className="small muted">{e.reason}</div>}{e.ask && <div className="small"><strong>Asked:</strong> {e.ask}</div>}</td>
           <td className="num">{e.state === 'track' ? '' : money(e.amount)}</td>
           {action && <td className="num">{action(e)}</td>}
-        </tr>))}</tbody>
+        </tr>
+        {open === e.id && <tr><td colSpan={action ? 6 : 5}><Proof id={e.id} /></td></tr>}</Fragment>))}</tbody>
     </table></div>
   );
+}
+
+/** What an entry was paid on: the call note, visit report, payment or attendance itself */
+function Proof({ id }: { id: number }) {
+  const { data, error, reload } = useLoad(() => api<{ title: string; rows: { label: string; value: string }[]; links: { label: string; url: string }[] }>(`/hub/pay/entries/${id}/proof`), [id]);
+  if (error) return <ErrorBox error={error} retry={reload} />;
+  if (!data) return <Loading />;
+  return <div className="proof"><strong>{data.title}</strong>
+    {data.rows.length ? <dl>{data.rows.map((r, i) => <div key={i}><dt>{r.label}</dt><dd>{/^\d{4}-\d{2}-\d{2}$/.test(r.value) ? fmtDate(r.value) : r.value}</dd></div>)}</dl> : <p className="muted">Nothing more is recorded for this one.</p>}
+    {data.links.length > 0 && <p className="pay-acts">{data.links.map(l => <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}</div>;
 }
 
 const OUTCOMES = ['Connected', 'No answer', 'Left voicemail', 'Rescheduled'];
@@ -136,12 +148,14 @@ function LogForm({ item, today, entry, onSaved }: { item: PayItem; today: string
     : { date: today, outcome: item.how === 'cold' ? '' : 'Connected' });
   const [asked, setAsked] = useState<{ id: number; date: string; name: string }[]>([]);
   const [agreed, setAgreed] = useState(false);
+  const [regions, setRegions] = useState<{ id: string; name: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const ref = useRef(newRef());          // one save is one entry, however often it is sent
   const set = (k: string) => (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value }));
   useEffect(() => {
     if (needRing) api<RingRow[]>('/rings').then(r => { setRings(r); if (r.length === 1) setF(x => ({ ...x, ringId: r[0].id })); }).catch(e => setProblem(e.message));
+    if (item.how === 'lead') api<{ id: string; name: string }[]>('/pending/regions').then(setRegions).catch(e => setProblem(e.message));
     if (item.how === 'member') api<MemberRow[]>('/members').then(setMembers).catch(e => setProblem(e.message));
     if (item.how === 'hours' && !entry) api<{ id: number; date: string; name: string }[]>('/hub/pay/mine/events').then(setAsked).catch(() => {});
   }, [item.how, needRing, entry]);
@@ -156,7 +170,7 @@ function LogForm({ item, today, entry, onSaved }: { item: PayItem; today: string
       } else if (item.how === 'visit') {
         await api('/visits/report', { method: 'POST', json: { ringId: f.ringId, date: f.date, attendance: f.attendance, went: f.note, concerns: f.concerns, followUp: f.followUp, miles: f.miles || undefined } });
       } else if (item.how === 'lead') {
-        const send = (confirmDuplicate: boolean) => api('/pending/lead', { method: 'POST', json: { confirmDuplicate, firstName: f.firstName, lastName: f.lastName, company: f.company, phone: f.phone, email: f.email, city: f.city, state: f.state, source: 'Other', notes: f.note, permission: agreed } });
+        const send = (confirmDuplicate: boolean) => api('/pending/lead', { method: 'POST', json: { confirmDuplicate, firstName: f.firstName, lastName: f.lastName, company: f.company, phone: f.phone, email: f.email, city: f.city, state: f.state, regionId: f.regionId, source: 'Other', notes: f.note, permission: agreed } });
         try { await send(false); } catch (x) {
           const text = (x as Error).message;
           if (!/is already a (lead|member) in Zoho/.test(text) || !window.confirm(`${text}\n\nSend it anyway? The office will see that it may be a duplicate.`)) throw x;
@@ -193,7 +207,8 @@ function LogForm({ item, today, entry, onSaved }: { item: PayItem; today: string
           <label>First name<input value={f.firstName || ''} onChange={set('firstName')} /></label><label>Last name<input value={f.lastName || ''} onChange={set('lastName')} required /></label>
           <label>Business<input value={f.company || ''} onChange={set('company')} required /></label><label>Phone<input type="tel" value={f.phone || ''} onChange={set('phone')} /></label>
           <label>Email<input type="email" value={f.email || ''} onChange={set('email')} /></label><label>Town<input value={f.city || ''} onChange={set('city')} /></label>
-          <label>State<input value={f.state || ''} onChange={set('state')} maxLength={20} /></label></>}
+          <label>State<input value={f.state || ''} onChange={set('state')} maxLength={20} /></label>
+          <label>Region<Select value={f.regionId || ''} onChange={set('regionId')} required aria-label="Region"><option value="">{regions ? 'Pick a region' : 'Loading regions…'}</option>{(regions || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}<option value="none">None of these</option></Select></label></>}
       </div>
       <label>{item.how === 'hours' ? 'Which event, and what did you do?' : item.how === 'visit' ? 'How did it go?' : item.how === 'office' ? 'What is it for?' : 'Notes'}
         <textarea rows={3} value={f.note || ''} onChange={set('note')} required={!['cold', 'lead'].includes(item.how)} /></label>

@@ -6317,6 +6317,7 @@ function openAddLead(){
       <div class="field"><label>Email</label><input name="email" type="email"></div>
       <div class="field"><label>Town</label><input name="city"></div>
       <div class="field"><label>State</label><input name="state" maxlength="20"></div>
+      <div class="field"><label>Region</label><select name="region" id="leadRegion" required><option value="">Loading regions…</option></select></div>
       <div class="field"><label>Where did they come from?</label>
         <select name="source">
           <option>Referral</option><option>Local info meeting ad</option>
@@ -6328,6 +6329,8 @@ function openAddLead(){
       <div id="leadErr" style="display:none;color:var(--rust);font-size:13px;margin-bottom:8px"></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
       <button type="submit" class="btn primary">Send to the office</button></div></form>`);
+  const fill = (list, first) => { const el = document.getElementById('leadRegion'); if(el) el.innerHTML = `<option value="">${first}</option>` + list.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('') + '<option value="none">None of these</option>'; };
+  API.call('/pending/regions').then(list => fill(list, 'Pick a region')).catch(() => fill([], 'The list did not load: pick None of these'));
 }
 async function submitLead(ev, sure){
   ev.preventDefault();
@@ -6337,7 +6340,7 @@ async function submitLead(ev, sure){
       firstName:f.namedItem('firstName').value, lastName:f.namedItem('lastName').value,
       company:f.namedItem('company').value, phone:f.namedItem('phone').value,
       email:f.namedItem('email').value, city:f.namedItem('city').value,
-      state:f.namedItem('state').value, source:f.namedItem('source').value,
+      state:f.namedItem('state').value, regionId:f.namedItem('region').value, source:f.namedItem('source').value,
       notes:f.namedItem('notes').value, permission:f.namedItem('permission').checked, confirmDuplicate: !!sure,
     });
     closeModal(); payChanged();
@@ -7933,6 +7936,13 @@ function pendingDetails(p){
     ${row('Calls', esc([d.facFreq && 'facilitator ' + d.facFreq.toLowerCase(), d.memFreq && 'members ' + d.memFreq.toLowerCase()].filter(Boolean).join(', ')))}
     ${row('Asked for by', esc(p.rep_name || ''))}
   </div>`;
+  if(p.kind === 'convert') return `<div class="pend-details">
+    ${row('Lead', esc(d.name || ''))}
+    ${row('Business', esc(d.company || ''))}
+    ${row('Email', esc(d.email || ''))}
+    ${row('What happens', 'The lead is joined to the member already in Zoho. No new contact, business or deal is made.')}
+    ${row('Check first', `<a target="_blank" rel="noopener" href="https://crm.zoho.com/crm/tab/Leads/${esc(encodeURIComponent(d.leadId || ''))}">The lead in Zoho</a> · <a target="_blank" rel="noopener" href="https://crm.zoho.com/crm/tab/Contacts/${esc(encodeURIComponent(d.contactId || ''))}">The member in Zoho</a>`)}
+  </div>`;
   return `<div class="pend-details">
     ${row('Event', esc(d.eventName || (ev ? ev.title : '')) + (ev ? ' · ' + fmt(ev.date) : ''))}
     ${row('Name', esc(name || d.lastName || ''))}
@@ -7941,6 +7951,7 @@ function pendingDetails(p){
     ${row('Email', d.email ? `<a target="_blank" rel="noopener" href="${esc(mailHref(d.email))}">${esc(d.email)}</a>` : '')}
     ${row('Phone', d.phone ? `<a href="${telHref(d.phone)}">${esc(d.phone)}</a>` : '')}
     ${row('Town', esc([d.city, d.state].filter(Boolean).join(', ')))}
+    ${row('Region', esc(d.regionName || (d.regionNone ? 'None of the regions' : '')))}
     ${row('Industry', esc(d.industry || ''))}
     ${row('Thursday meet and greet', esc(d.meetGreet || ''))}
     ${d.bringingGuest ? row('Guest', esc([[d.guestFirstName, d.guestLastName].filter(Boolean).join(' '), d.guestType, d.guestBusiness, d.guestPhone, d.guestEmail].filter(Boolean).join(' · ')) || 'Yes, details not given') : ''}
@@ -7953,7 +7964,7 @@ function pendingDupes(p){
   return Array.isArray(d.duplicate) ? d.duplicate : [];
 }
 function pendingRows(list, canDecide){
-  const label = { registration:'Registration', cancellation:'Cancellation', lead:'New lead', ring:'New Growth Ring' };
+  const label = { registration:'Registration', cancellation:'Cancellation', lead:'New lead', ring:'New Growth Ring', convert:'Lead to member' };
   return list.map(p=>`<div class="row pend-row">
     <div class="row-main">
       <div class="row-title">${esc(p.summary||label[p.kind]||p.kind)}
@@ -12329,12 +12340,24 @@ function vMyPay(){
         ${e.reason ? `<div class="row-sub"${e.state === 'unpaid' ? ' style="color:var(--rust)"' : ''}>${esc(e.reason)}</div>` : ''}
         ${e.ask ? `<div class="row-sub"><strong>You asked:</strong> ${esc(e.ask)}</div>` : ''}</div>
         <div class="pay-side"><strong>${e.state === 'track' ? '' : payMoney(e.amount)}</strong><span class="tag ${tone}">${label}</span>
+          <span class="btnrow"><button class="btn sm" onclick="payProof(${e.id})">Proof</button></span>
           ${e.locked ? '' : `<span class="btnrow">${e.own ? `<button class="btn sm" onclick="payEdit(${e.id})">Edit</button><button class="btn sm" onclick="payRemove(${e.id})">Remove</button>`
             : `<button class="btn sm" onclick="payAsk(${e.id})">Something wrong?</button>`}</span>`}</div></div>`; }).join('') || '<div class="empty">Nothing logged yet.</div>'}</div>
     <div class="section-head sub-head" style="margin-top:18px"><div><h3>What counts</h3></div></div>
     <div class="card" style="padding:2px 14px">${show.map(i => `<div class="row pay-row"><div class="row-main" style="min-width:0"><div class="row-title">${esc(i.name)}</div>
         <div class="row-sub">${i.mode === 'track' ? 'Tracked only, not paid' : i.mode === 'off' ? 'Off now' : payRate(i)}${i.limit && i.mode !== 'track' ? ` · up to ${esc(i.limit)}` : ''}${i.auto ? ' · added for you' : ''}</div></div>
       <div class="pay-side"><strong>${i.mode === 'track' ? '' : payMoney(i.amount)}</strong><span class="row-sub">${i.logged} logged${i.over ? `, ${i.over} past the limit` : ''}</span></div></div>`).join('') || '<div class="empty">No rates are set yet.</div>'}</div>`;
+}
+/** What an entry was paid on, read from where it is kept */
+async function payProof(id){
+  openModal(`<h3>Proof</h3>${skeleton(3)}`);
+  let body;
+  try{
+    const p = await API.call(`/hub/pay/entries/${id}/proof`);
+    body = `<h3>${esc(p.title)}</h3><div class="pend-details">${p.rows.map(r => `<div class="kv"><span class="k">${esc(r.label)}</span><span>${/^\d{4}-\d{2}-\d{2}$/.test(r.value) ? fmt(r.value) : esc(r.value)}</span></div>`).join('') || 'Nothing more is recorded for this one.'}</div>
+      ${p.links.length ? `<div class="btnrow" style="margin-top:12px">${p.links.map(l => `<a class="btn sm" target="_blank" rel="noopener" href="${esc(l.url)}">${esc(l.label)}</a>`).join('')}</div>` : ''}`;
+  }catch(e){ body = `<h3>Proof</h3><div class="callout rust">${esc(e.message || 'Could not load it')}</div>`; }
+  openModal(`${body}<div class="m-actions"><button class="btn primary" onclick="closeModal()">Close</button></div>`);
 }
 /** Each item opens the form that already exists for it */
 function payLog(key){

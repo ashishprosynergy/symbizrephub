@@ -192,7 +192,7 @@ function SetUp({ o, reload }: { o: Office; reload: () => void }) {
         </div>}
       </Card>
       {who && <PersonSetup key={who} userId={who} seats={o.seats} onSaved={reload} />}
-      <PlanFigures canEdit={o.can.approve} />
+      <PlanFigures canEdit={o.can.approve} onPlan={o.people.filter(x => x.active)} />
       <Deciders />
     </>
   );

@@ -143,6 +143,14 @@ const fakeZoho = http.createServer((req, res) => {
         const nid = String(nextId++); store[mod].push({ id: nid, ...rec }); return { code: 'SUCCESS', action: 'insert', details: { id: nid } };
       }) });
     }
+    // A lead joined to the member already in Zoho
+    const conv = url.pathname.match(/^\/crm\/v8\/Leads\/([^/]+)\/actions\/convert$/);
+    if (conv && req.method === 'POST') {
+      const sent = JSON.parse(body).data[0]; (store.__converted = store.__converted || []).push({ lead: conv[1], ...sent });
+      if (store.__converted.filter(x => x.lead === conv[1]).length > 1) { res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ data: [{ code: 'ID_ALREADY_CONVERTED', message: 'id already converted', status: 'error', details: {} }] })); }
+      return json({ data: [{ code: 'SUCCESS', status: 'success', message: 'converted', details: { Contacts: sent.Contacts, Accounts: sent.Accounts } }] });
+    }
     // A note on a record (Member Development call notes, offboarding)
     const znote = url.pathname.match(/^\/crm\/v8\/([A-Za-z_]+)\/([^/]+)\/Notes$/);
     if (znote && req.method === 'POST') {
@@ -4968,7 +4976,7 @@ describe('Performance pay: seats, rates with start dates, limits, statements and
   });
 
   test('a lead counts once the office approves it, and only with permission', async () => {
-    const add = async (lastName, permission) => J(await invoke('POST', '/pending/lead', { token: rep, body: { firstName: 'L', lastName, company: 'Shop', permission } })).id;
+    const add = async (lastName, permission) => J(await invoke('POST', '/pending/lead', { token: rep, body: { firstName: 'L', lastName, company: 'Shop', permission, regionId: 'none' } })).id;
     const yes = await add('Agreed', true), none = await add('Unasked', false), bad = await add('Repeat', true);
     const month = now.slice(0, 7), state = async n => (await mine(month)).entries.find(e => e.person.includes(n));
     assert.equal((await state('Agreed')).state, 'wait');
@@ -5094,7 +5102,7 @@ describe('Performance pay worked out from Zoho and Zoho Books', () => {
     owner = await auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
     cfg.books.orgId = 'ORG1'; cfg.books.refreshToken = 'test-refresh'; books._resetForTests(); require('../src/access').clear();
     for (const [id, seat] of [['run_sup', 'support'], ['run_sal', 'sales'], ['run_bdr', 'bdr'], ['run_mdr', 'mdr'], ['run_mgr', 'manager']]) assert.equal((await call('PUT', `/reps/${id}`, owner, { seats: [seat], startsOn: ago(150) })).status, 200);
-    const R = { new_member: 10, new_member_renewal: 4, lead_signed: 3, region_new: 2, region_renewal: 1, renewal_first: 30, renewal: 20, placement: 15, first_90: 25, new_ring: 50, member_pay: 1, handoff: 40, save: 60, upgrade: 50, new_rep: 100, region_start: 70, active_rep: 5, handoff_call: 6, lead_assigned: 8, renewal_bonus: 500, event_time: 9 };
+    const R = { new_member: 10, new_member_renewal: 4, lead_signed: 3, region_new: 2, region_renewal: 1, renewal_first: 30, renewal: 20, placement: 15, first_90: 25, new_ring: 50, member_pay: 1, handoff: 40, save: 60, upgrade: 50, new_rep: 100, region_start: 70, active_rep: 5, handoff_call: 6, lead_assigned: 8, renewal_bonus: 500, event_time: 9, lead: 7 };
     assert.equal((await call('POST', '/rates', owner, { rates: Object.entries(R).map(([item, rate]) => ({ item, rate, from: '2020-01-01' })) })).status, 201);
     store.Growth_Ring_Groups = [{ id: 'RR1', Name: 'Run Ring', Regional_Rep: { id: 'C_SUP' }, Region_Lookup: { id: 'REG1', name: 'North' }, Active: true, Created_Time: ago(120) + 'T10:00:00-05:00' }];
     store.Regions = [{ id: 'REG1', Name: 'North', Region_Rep: { id: 'C_SUP' }, Sales_Rep: null, Active: true }];
@@ -5290,6 +5298,145 @@ describe('Performance pay worked out from Zoho and Zoho Books', () => {
     await go(); await go();
     assert.equal((await db.query("SELECT * FROM hub_notifications WHERE text LIKE '%ceiling%' AND user_id = 'adm1'")).length, 1, 'said once');
     await db.q.setSetting('payCeiling', '');
+  });
+
+  test('the first call counts only within 48 hours of joining', () => {
+    const on = d => T.checklist({ joined_on: '2026-06-10', seen: JSON.stringify({ calls: [d], meetings: [] }), marks: '{}' }).call48;
+    assert.deepEqual(['2026-06-10', '2026-06-12', '2026-06-13', '2026-06-20'].map(on), ['2026-06-10', '2026-06-12', null, null]);
+    assert.equal(T.checklist({ joined_on: '2026-06-10', seen: JSON.stringify({ calls: ['2026-06-13'] }), marks: JSON.stringify({ call48: '2026-06-11' }) }).call48, '2026-06-11', 'the office can fill in one that was missed');
+  });
+
+  test('LifeStage dues have start dates: an upgrade is paid at the dues on the day of the invoice', async () => {
+    const was = (await call('GET', '/checks', owner)).plan;
+    assert.deepEqual(was.priceSets, [{ from: '', prices: { Seedling: 100, Sapling: 400 } }], 'a list from before dates were added still works');
+    const put = (from, prices) => call('PUT', '/plan', owner, { prices, pricesFrom: from });
+    assert.equal((await put('soon', { Seedling: 1 })).status, 400);
+    assert.equal((await put(pay.util.addDays(now, 5), { Seedling: 100, Sapling: 800 })).status, 200);
+    const up = async () => Number((await entries('run_mdr', 'upgrade'))[0].qty);
+    assert.equal(await up(), 300, 'dues that start later change nothing today');
+    assert.equal((await put(now, { Seedling: 200, Sapling: 400 })).status, 200);
+    assert.equal(await up(), 200, 'the invoice is on the day the new dues start');
+    await put(now, {}); await put(pay.util.addDays(now, 5), {});
+    assert.equal(await up(), 300);
+    assert.equal((await call('GET', '/checks', owner)).plan.priceSets.length, 1);
+  });
+
+  test('the Admin Team bonus: members on the last day, times the amount, times each share', async () => {
+    const auth2 = async (id, name) => { await db.q.insertUser({ id, email: `${id}@test.org`, name, phone: null, role: 'staff', region: null, password_hash: auth.hash('correct-horse'), zoho_owner_id: null }); return auth.issue({ id, role: 'staff', name }); };
+    const adm = await auth2('run_adm', 'Ada Admin'); await auth2('run_boss', 'Bo Boss');
+    const { yearStart } = await pay.conf(), oldStart = await db.q.getSetting('payYearStart'), oldApp = await db.q.getSetting('payApprovers');
+    try {
+      await db.q.setSetting('payApprovers', JSON.stringify(['run_boss', 'run_adm']));
+      const put = (json, t = owner) => call('PUT', '/plan', t, json);
+      assert.equal((await put({ teamRate: 30, teamShares: [{ userId: 'run_adm', share: 50 }] })).status, 400, 'not on the plan yet');
+      for (const id of ['run_adm', 'run_boss']) assert.equal((await call('PUT', `/reps/${id}`, owner, { seats: [], startsOn: ago(150) })).status, 200);
+      assert.match((await put({ teamShares: [{ userId: 'run_boss', share: 50 }] })).error, /approves pay/);
+      await db.q.setSetting('payApprovers', JSON.stringify(['run_boss']));
+      assert.match((await put({ teamRate: 30, teamShares: [{ userId: 'run_adm', share: 60 }, { userId: 'run_sup', share: 41 }] })).error, /more than 100%/);
+      assert.equal((await put({ teamRate: 30, teamShares: [{ userId: 'run_adm', share: 50 }] })).status, 200);
+      assert.equal((await put({ teamRate: 90 }, adm)).status, 403);
+      // Everyone paid up is counted, in a ring or not
+      await db.query("UPDATE pay_members SET ring_id = NULL WHERE contact_id = 'RM3'");
+      await T.snapshot();
+      const kept = JSON.parse((await db.q.getSetting('payPaidUp')).value)[now.slice(0, 7)], live = (await db.query('SELECT * FROM pay_members WHERE live = TRUE')).length;
+      assert.equal(kept.n, live); assert.equal(kept.on, now);
+      // The pay year started this month: last month's count is the one used
+      await db.q.setSetting('payYearStart', String(Number(now.slice(5, 7))));
+      const end = pay.util.addDays(now.slice(0, 7) + '-01', -1);
+      await db.q.setSetting('payPaidUp', JSON.stringify({ [end.slice(0, 7)]: { n: 10, on: end } }));
+      await payrun.workOut(); await payrun.workOut();
+      const e = await entries('run_adm', 'office_bonus');
+      assert.deepEqual(e.map(x => [Number(x.qty), Number(x.amount), x.state]), [[150, 150, 'wait']], '10 members at 30, half of it, waiting to be checked');
+      assert.match(e[0].note, /10 paid-up members/);
+      await db.q.setSetting('payCashFloor', '1000000');
+      assert.equal((await call('POST', `/entries/${e[0].id}`, owner, { action: 'confirm' })).status, 200);
+      assert.equal((await entries('run_adm', 'office_bonus'))[0].state, 'hold', 'then it waits for cash like the other bonuses');
+      await put({ teamShares: [] });
+      assert.equal((await entries('run_adm', 'office_bonus')).length, 0);
+    } finally {
+      await db.q.setSetting('payYearStart', oldStart ? oldStart.value : String(yearStart)); await db.q.setSetting('payApprovers', oldApp ? oldApp.value : '[]');
+      await db.q.setSetting('payCashFloor', ''); await db.query("DELETE FROM pay_reps WHERE user_id IN ('run_adm','run_boss')"); await go();
+    }
+  });
+
+  test('someone who is both a sales and a support rep: every item once, both shares for a member they sign and support', async () => {
+    await db.q.insertUser({ id: 'run_two', email: 'run_two@test.org', name: 'Tay Twoseats', phone: null, role: 'rep', region: null, password_hash: auth.hash('correct-horse'), zoho_owner_id: 'C_TWO' });
+    const two = await auth.issue({ id: 'run_two', role: 'rep', name: 'Tay Twoseats' });
+    assert.equal((await call('PUT', '/reps/run_two', owner, { seats: ['sales', 'support'], startsOn: ago(150) })).status, 200);
+    store.Growth_Ring_Groups.push({ id: 'RR2', Name: 'Two Ring', Regional_Rep: { id: 'C_TWO' }, Region_Lookup: { id: 'REG1', name: 'North' }, Active: true, Created_Time: ago(600) + 'T10:00:00-05:00' });
+    store.Deals.push(member(21, ago(60)), member(22, ago(372)));
+    store.Group_Members.push(...[21, 22].map(n => ({ id: 'L' + n, Growth_Ring_Groups: { id: 'RR2' }, Members: { id: 'RM' + n } })));
+    store.Rep_Visit_Trackings.push({ id: 'TW1', Visit_Type: 'Member Call', Visit_Date: ago(59), Member: { id: 'RM21' }, Rep: { id: 'C_TWO' }, Outcome: 'Connected' });
+    store.Growth_Ring_Meetings_N.push({ id: 'GM2', Meeting_Datetime: ago(50) + 'T12:00:00-05:00', Growth_Ring_Group: { id: 'RR2' } });
+    store.Attendance_N.push({ id: 'AT2', Parent_Id: { id: 'GM2' }, Member: { id: 'RM21' }, Attended: 'Yes' });
+    await go();
+    assert.equal((await call('PUT', '/credits/new', owner, { contactId: 'RM21', signerId: 'run_two', regionId: 'REG1', signedOn: ago(60) })).status, 200);
+    paid(21, 'INV-21', ago(58), 1000); paid(22, 'INV-22', ago(5), 1000);
+    await go(); await go();
+    const got = (await entries('run_two')).map(e => [e.item, e.person_id, Number(e.qty)]).sort();
+    assert.deepEqual(got.filter(e => e[0] === 'new_member'), [['new_member', 'RM21', 1000]], 'signing them');
+    assert.deepEqual(got.filter(e => e[0] === 'placement'), [['placement', 'RM21', 1]], 'and placing them in their own ring');
+    assert.deepEqual(got.filter(e => e[0] === 'renewal_first'), [['renewal_first', 'RM22', 1]], 'the renewal of a member they support');
+    const month = await call('GET', '/mine', two), on = month.items.filter(i => i.mode !== 'off').map(i => i.key), shared = pay.ITEMS.filter(i => i.seats.includes('sales') && i.seats.includes('support')).map(i => i.key);
+    assert.equal(new Set(on).size, on.length, 'nothing is listed twice');
+    for (const i of pay.ITEMS.filter(x => x.seats.some(s => ['sales', 'support'].includes(s)))) assert.ok(on.includes(i.key), i.key);
+    assert.ok(shared.length > 0);
+    // A rep meeting is one both seats are paid for: one meeting, one entry, one rate
+    assert.ok(shared.includes('rep_meeting'));
+    for (let i = 0; i < 2; i++) await call('POST', '/attendance/import', owner, { date: now, text: 'Tay Twoseats' });
+    assert.equal((await entries('run_two', 'rep_meeting')).length, 1);
+    const people = (await call('GET', '/office', owner)).people.filter(p => p.userId === 'run_two');
+    assert.equal(people.length, 1, 'one statement'); assert.deepEqual(people[0].seats.sort(), ['sales', 'support']);
+  });
+
+  test('proof: a person opens their own, the office everyone’s with links, and nobody else’s', async () => {
+    const proof = (id, t) => call('GET', `/entries/${id}/proof`, t);
+    const e = (await entries('run_sal', 'new_member')).find(x => Number(x.qty) > 0);
+    const own = await proof(e.id, tok.run_sal), office = await proof(e.id, owner);
+    assert.equal(own.title, 'Payment'); assert.ok(own.rows.some(r => r.value === 'INV-1')); assert.deepEqual(own.links, [], 'reps do not use Zoho');
+    assert.ok(office.links.some(l => /books\.zoho\.com.*PINV-1$/.test(l.url)), JSON.stringify(office.links)); assert.ok(office.links.some(l => /Contacts\/RM1$/.test(l.url)));
+    assert.equal((await proof(e.id, tok.run_bdr)).status, 404);
+    for (const x of await db.query('SELECT id, proof_ref FROM pay_entries')) { const p = await proof(x.id, owner); assert.equal(p.status, 200, x.proof_ref); assert.ok(p.title); }
+    const placed = (await entries('run_sup', 'placement'))[0];
+    assert.ok((await proof(placed.id, tok.run_sup)).rows.some(r => r.label === '48-hour call' && r.value === ago(99)));
+  });
+
+  test('a lead has a region from Zoho’s list; without one the office has to confirm it', async () => {
+    store.Regions.push({ id: 'REGT', Name: 'test region', Active: true }, { id: 'REGO', Name: 'Old', Active: false }); zoho.clearCache();
+    const list = J(await invoke('GET', '/pending/regions', { token: tok.run_bdr }));
+    assert.deepEqual(list, [{ id: 'REG1', name: 'North' }]);
+    const send = o => invoke('POST', '/pending/lead', { token: tok.run_bdr, body: { firstName: 'Reg', lastName: 'Ional', company: 'Barn Co', permission: true, confirmDuplicate: true, ...o } });
+    assert.equal((await send({ regionId: 'NOPE' })).statusCode, 400);
+    const a = J(await send({ regionId: 'REG1' })), b = J(await send({ lastName: 'Without' }));
+    for (const x of [a, b]) assert.equal((await invoke('POST', `/pending/${x.id}/approve`, { token: owner, body: {} })).statusCode, 200);
+    assert.equal(store.Leads.find(l => l.Last_Name === 'Ional').Sales_Region.id, 'REG1');
+    const e = await entries('run_bdr', 'lead'), at = id => e.find(x => x.proof_ref === `lead:${id}`);
+    assert.equal(at(a.id).state, 'pay'); assert.equal(at(b.id).state, 'wait'); assert.match(at(b.id).reason, /No region/);
+  });
+
+  test('a signed lead is joined to the member in Zoho once the office approves, never as a second contact', async () => {
+    const H = async (lead, contact) => { const h = (await db.query(`INSERT INTO sales_handoffs (org_id, lead_id, lead_name, email, contact_id, by_user, by_name, note, history) VALUES ('symbiz',$1,'Conny Vert','conny@v.test',$2,'run_sal','Sol Sales','x','[]') RETURNING *`, [lead, contact]))[0];
+      await db.query('INSERT INTO pay_credits (lead_id, handoff_id, member_name, signer_id, signed_on) VALUES ($1,$2,$3,$4,$5)', [lead, h.id, 'Conny Vert', 'run_sal', now]); return h; };
+    const waiting = async () => db.query("SELECT * FROM pending_writes WHERE kind = 'convert' AND status = 'pending'").then(r => r.filter(x => JSON.stringify(x.payload).includes('LDC1')));
+    store.__converted = []; const was = store.Contacts.length;
+    await H('LDC1', null);
+    await go(); assert.equal((await waiting()).length, 0, 'not in Zoho as a member yet: nothing to ask');
+    store.Contacts.push({ id: 'CONV1', Full_Name: 'Conny Vert', Email: 'conny@v.test', Active: true });
+    await go(); await go();
+    const [w, ...more] = await waiting();
+    assert.equal(more.length, 0, 'asked once');
+    const yes = () => invoke('POST', `/pending/${w.id}/approve`, { token: owner, body: {} });
+    const r = await yes(); assert.equal(r.statusCode, 502); assert.match(r.body, /no business/); assert.equal(store.__converted.length, 0, 'nothing was sent');
+    store.Contacts.find(c => c.id === 'CONV1').Account_Name = { id: 'ACC1', name: 'Vert Co' }; zoho.clearCache();
+    assert.equal((await yes()).statusCode, 200);
+    const s = store.__converted[0];
+    assert.deepEqual([s.lead, s.Contacts.id, s.Accounts.id, s.overwrite, s.notify_lead_owner, s.Deals], ['LDC1', 'CONV1', 'ACC1', false, false, undefined]);
+    assert.equal(store.Contacts.length, was + 1);
+    assert.equal((await yes()).statusCode, 409);
+    await go(); assert.equal((await waiting()).length, 0, 'not asked again');
+    assert.equal((await require('../src/hub/convert').run({ leadId: 'LDC1', contactId: 'CONV1' })).already, true, 'one already converted by hand is fine');
+    assert.equal((await invoke('POST', `/pending/${w.id}/approve`, { token: tok.run_sal })).statusCode, 403);
+    store.Contacts.pop(); await db.query("DELETE FROM sales_handoffs WHERE lead_id = 'LDC1'"); await db.query("DELETE FROM pay_credits WHERE lead_id = 'LDC1'"); zoho.clearCache();
   });
 
   test('the attendance sheet, and the two reports', async () => {

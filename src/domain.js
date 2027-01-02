@@ -231,6 +231,7 @@ const toZoho = {
     Lead_Source: l.source || 'Referral',
     Lead_Status: l.status || 'Initial Contact',
     Description: l.notes || undefined,
+    Sales_Region: l.regionId ? { id: l.regionId } : undefined,
   }),
 
   /** Contacts. Deliberately narrow — we do not rewrite member master data. */

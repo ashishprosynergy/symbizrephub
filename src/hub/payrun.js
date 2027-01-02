@@ -57,12 +57,20 @@ function yearNo(start, invoiceOn, frequency) {
 }
 
 /* ── settings of the plan: who set them is in the change log ── */
-const PLAN = { payTargets: '{}', payPrices: '{}', payUpgradeMonths: '6', payCashAccount: '', payDevSpent: '', payDevCap: '', payCashFloor: '' };
+const PLAN = { payTargets: '{}', payPrices: '{}', payUpgradeMonths: '6', payCashAccount: '', payDevSpent: '', payDevCap: '', payCashFloor: '', payTeam: '{}' };
+/** LifeStage dues as they changed over time, oldest first: [{ from, prices }]. Kept before dates were added, a plain list has no start. */
+function priceSets(raw) {
+  const v = parse(raw, {});
+  return (Array.isArray(v) ? v : Object.keys(v || {}).length ? [{ from: '', prices: v }] : []).filter(x => x && x.prices).map(x => ({ from: x.from || '', prices: x.prices })).sort((a, b) => a.from.localeCompare(b.from));
+}
+/** The dues in force on a day */
+const pricesOn = (sets, day) => (sets.filter(s => s.from <= day).pop() || { prices: {} }).prices;
 async function plan() {
   const s = {};
   for (const k of Object.keys(PLAN)) s[k] = await setting(k, PLAN[k]);
-  const t = parse(s.payTargets, {}) || {};
-  return { bonusAt: Number(t.bonusAt) || null, steps: [0, 1, 2].map(i => Number((t.steps || [])[i]) || null), prices: parse(s.payPrices, {}) || {},
+  const t = parse(s.payTargets, {}) || {}, sets = priceSets(s.payPrices), team = parse(s.payTeam, {}) || {};
+  return { bonusAt: Number(t.bonusAt) || null, steps: [0, 1, 2].map(i => Number((t.steps || [])[i]) || null), prices: pricesOn(sets, U.today()), priceSets: sets,
+    teamRate: Number(team.rate) || null, teamShares: (team.shares || []).filter(x => x && x.userId && Number(x.share) > 0).map(x => ({ userId: String(x.userId), share: Number(x.share) })),
     upgradeMonths: Math.max(1, parseInt(s.payUpgradeMonths, 10) || 6), cashAccount: s.payCashAccount || '', cashFloor: Number(s.payCashFloor) || null,
     devSpent: s.payDevSpent === '' ? null : Number(s.payDevSpent), devCap: s.payDevCap === '' ? null : Number(s.payDevCap) };
 }
@@ -298,12 +306,13 @@ async function readNewcomers(acts) {
   }
   return { newMembers: list.length };
 }
-/** The onboarding checklist of one new member: each step's date, or nothing yet */
+/** The onboarding checklist of one new member: each step's date, or nothing yet.
+    The first call is within 48 hours; Zoho keeps only dates, so that is the day they joined or the two after. */
 function checklist(row) {
   const joined = U.day(row.joined_on), seen = parse(row.seen, {}), marks = parse(row.marks, {}), at = d => days(joined, d);
   const calls = (seen.calls || []).filter(d => d >= joined), meets = (seen.meetings || []).filter(d => d >= joined && at(d) <= 90);
   const call = (from, to) => calls.find(d => at(d) >= from && at(d) <= to) || null;
-  const s = { call48: marks.call48 || call(0, 14), call30: marks.call30 || call(15, 45), call60: marks.call60 || call(46, 90),
+  const s = { call48: marks.call48 || call(0, 2), call30: marks.call30 || call(15, 45), call60: marks.call60 || call(46, 90),
     meeting1: marks.meeting1 || meets[0] || null, meeting2: marks.meeting2 || meets.filter(d => d !== marks.meeting1)[marks.meeting1 ? 0 : 1] || null };
   const day60 = U.addDays(joined, 60), day90 = U.addDays(joined, 90);
   const placed = s.call48 && s.meeting1 && s.meeting1 <= day60 && s.call48 <= day60 ? [s.call48, s.meeting1].sort().pop() : null;
@@ -335,7 +344,13 @@ const paidUp = (m, on) => (!m.live ? { ok: false, why: 'The membership is not ac
 /** Who is a paid-up member, and whose ring they are in. This month's picture is taken again each night, so the last one is the last day's. */
 async function snapshot() {
   const now = U.today(), month = now.slice(0, 7);
-  const rows = (await query('SELECT * FROM pay_members WHERE live = TRUE AND ring_id IS NOT NULL'));
+  const all = await query('SELECT * FROM pay_members WHERE live = TRUE'), rows = all.filter(m => m.ring_id);
+  // Every paid-up member, in a ring or not: what the Admin Team bonus is worked out on
+  if (all.length) {
+    const kept = parse(await setting('payPaidUp', '{}'), {});
+    kept[month] = { n: all.filter(m => paidUp(m, now).ok).length, on: now };
+    await q.setSetting('payPaidUp', JSON.stringify(Object.fromEntries(Object.entries(kept).sort().slice(-36))));
+  }
   if (!rows.length) return { members: 0 };
   await query('DELETE FROM pay_snapshots WHERE month = $1', [month]);
   let n = 0;
@@ -359,7 +374,7 @@ async function ledger() {
   return { member, credit, rows: rows.map(r => {
     const m = member.get(r.contact_id), c = credit.get(r.contact_id), start = c ? U.day(c.signed_on) : U.day(m?.start_on), on = U.day(r.invoice_on) || U.day(r.paid_on);
     const from = r.payment_ref && paid.get(r.payment_ref);
-    return { ref: r.ref, kind: r.kind, contact: r.contact_id, name: m?.name || c?.member_name || r.customer || '', amount: Number(r.amount), paidOn: U.day(r.paid_on), invoice: r.invoice_no || '',
+    return { ref: r.ref, kind: r.kind, duesOn: from ? U.day(from.invoice_on) || U.day(from.paid_on) : on, contact: r.contact_id, name: m?.name || c?.member_name || r.customer || '', amount: Number(r.amount), paidOn: U.day(r.paid_on), invoice: r.invoice_no || '',
       rateOn: from ? U.day(from.paid_on) : null, year: start ? yearNo(start, on, r.frequency || m?.frequency) : null, start, credit: c, ring: r.ring_name || '', ringRep: r.ring_rep };
   }) };
 }
@@ -449,10 +464,13 @@ async function handoffPay(L, R, P, set) {
     if (!h) continue;
     if (!u.handoff_id) await query('UPDATE pay_upgrades SET handoff_id = $2, mdr_id = $3 WHERE id = $1', [u.id, h.id, h.mdr_id || sole]);
     if (h.rep_user_id) out.push({ userId: h.rep_user_id, item: 'handoff', date: on, personId: u.contact_id, person: u.name, ref: `hand:${h.id}`, note: `Handed off ${h.on}, moved from ${u.from_tier} to ${u.to_tier}` });
-    const before = Number(set.prices[u.from_tier]), after = Number(set.prices[u.to_tier]), mdr = u.mdr_id || h.mdr_id || sole;
-    if (!mdr || !(after > before)) continue;
+    const mdr = u.mdr_id || h.mdr_id || sole;
+    if (!mdr) continue;
     // The added part of each payment in the first year at the higher LifeStage
     for (const r of L.rows) if (r.contact === u.contact_id && (r.rateOn || r.paidOn) >= on && (r.rateOn || r.paidOn) < anniversary(on, 1)) {
+      // At the dues in force when the invoice was made
+      const was = pricesOn(set.priceSets, r.duesOn), before = Number(was[u.from_tier]), after = Number(was[u.to_tier]);
+      if (!(after > before)) continue;
       ups.push({ userId: mdr, item: 'upgrade', date: r.paidOn, rateOn: r.rateOn, qty: U.cents(r.amount * (after - before) / after), personId: r.contact, person: r.name, ref: `up:${u.id}:${r.ref}`,
         note: `${u.from_tier} to ${u.to_tier}: the added part of ${U.money(r.amount)} on invoice ${r.invoice}` });
     }
@@ -556,6 +574,12 @@ async function yearEndPay(L, R, P, regions, set) {
     const rate = r.due ? r.renewed / r.due * 100 : 0, step = set.steps.reduce((k, at, i) => (at && rate >= at ? i + 1 : k), 0);
     if (step) want.push({ userId, item: `region_step_${step}`, date: from, qty: r.renewed, ref: `year:${y}:region`, note: say(r), needsOk: true, okReason: 'Check the renewals before this is paid' });
   }
+  const count = parse(await setting('payPaidUp', '{}'), {})[end.slice(0, 7)];
+  if (set.teamRate && count?.n) for (const t of set.teamShares) {
+    want.push({ userId: t.userId, item: 'office_bonus', date: from, qty: U.cents(count.n * set.teamRate * t.share / 100), ref: `year:${y}:team`, needsOk: true,
+      okReason: count.on < end ? `Members were counted on ${count.on}, not on the last day of the year` : 'Check the member count before this is paid',
+      note: `${count.n} paid-up members on ${count.on}, at ${U.money(set.teamRate)} each, ${t.share}% share` });
+  }
   return pay().settle(`year:${y}:`, want);
 }
 
@@ -571,7 +595,7 @@ async function linkCredits() {
     await query('UPDATE sales_handoffs SET contact_id = $2 WHERE id = $1 AND contact_id IS NULL', [c.handoff_id, String(hit[0].id)]);
     n++;
   }
-  return { linked: n };
+  return { linked: n, toConvert: await require('./convert').askMissing() };
 }
 
 /** At 90% of the yearly ceiling, and again when it is reached, the people who decide are told once */
@@ -946,7 +970,25 @@ function mount(r, { guard, run, notSelf, onPlan, monthParam, netlifySite }) {
     const b = req.body || {}, was = await plan(), num = (v, what, top = 1e7) => { if (v == null || v === '') return null; const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > top) throw no(400, `${what} is not right`); return n; };
     if (b.bonusAt !== undefined || b.steps !== undefined) await q.setSetting('payTargets', JSON.stringify({ bonusAt: b.bonusAt === undefined ? was.bonusAt : num(b.bonusAt, 'The bonus target', 100),
       steps: b.steps === undefined ? was.steps : [0, 1, 2].map(i => num((b.steps || [])[i], 'A target', 100)) }));
-    if (b.prices !== undefined) await q.setSetting('payPrices', JSON.stringify(Object.fromEntries(TIERS.map(t => [t, num((b.prices || {})[t], `The dues for ${t}`)]).filter(([, v]) => v))));
+    if (b.prices !== undefined) {
+      const from = String(b.pricesFrom || ''), prices = Object.fromEntries(TIERS.map(t => [t, num((b.prices || {})[t], `The dues for ${t}`)]).filter(([, v]) => v));
+      if (from && !U.isDay(from)) throw no(400, 'Pick the date these dues start');
+      // A set with nothing in it takes that date away again
+      await q.setSetting('payPrices', JSON.stringify([...was.priceSets.filter(s => s.from !== from), ...(Object.keys(prices).length ? [{ from, prices }] : [])].sort((x, y) => x.from.localeCompare(y.from))));
+    }
+    if (b.teamRate !== undefined || b.teamShares !== undefined) {
+      const shares = b.teamShares === undefined ? was.teamShares : (Array.isArray(b.teamShares) ? b.teamShares : []).map(x => ({ userId: String(x.userId || ''), share: num(x.share, 'A share', 100) })).filter(x => x.share);
+      const P = await people(), { approvers } = await pay().conf(), share = (list, id) => list.find(x => x.userId === id)?.share || 0;
+      for (const x of shares) {
+        if (!P.reps.get(x.userId)?.active) throw no(400, 'Add that person to the pay plan first');
+        if (approvers.includes(x.userId)) throw no(400, `${P.users.get(x.userId)?.name || 'That person'} approves pay, so they take no Admin Team bonus`);
+      }
+      if (new Set(shares.map(x => x.userId)).size !== shares.length) throw no(400, 'Each person can have one share');
+      if (U.sum(shares, x => x.share) > 100) throw no(400, 'The shares come to more than 100%');
+      const rate = b.teamRate === undefined ? was.teamRate : num(b.teamRate, 'The amount for each member', 1000);
+      if (share(shares, req.user.id) !== share(was.teamShares, req.user.id) || (share(shares, req.user.id) && rate !== was.teamRate)) throw no(403, 'Nobody can set their own share. Someone else has to do this one.');
+      await q.setSetting('payTeam', JSON.stringify({ rate, shares }));
+    }
     if (b.upgradeMonths !== undefined) { const n = num(b.upgradeMonths, 'The months', 36); if (!Number.isInteger(n) || n < 1) throw no(400, 'Enter whole months'); await q.setSetting('payUpgradeMonths', String(n)); }
     if (b.cashAccount !== undefined) await q.setSetting('payCashAccount', U.clean(b.cashAccount, 120));
     for (const [k, s, what] of [['cashFloor', 'payCashFloor', 'The amount'], ['devSpent', 'payDevSpent', 'The amount spent'], ['devCap', 'payDevCap', 'The budget']]) if (b[k] !== undefined) await q.setSetting(s, String(num(b[k], what) ?? ''));
@@ -976,5 +1018,5 @@ function mount(r, { guard, run, notSelf, onPlan, monthParam, netlifySite }) {
   r.get('/hub/pay/report/quarter', ...guard('review'), run(async (req, res) => res.json(await quarterReport(req.query.q))));
 }
 
-module.exports = { mount, nightly, workOut, creditFromHandoff, leadAssigned, handoffCalled, leadDuplicate, tripFor, tripWaits, milesExpense, TRIPS,
-  _test: { yearNo, checklist, matchInvoice, anniversary, namesIn, renewalRate } };
+module.exports = { mount, nightly, workOut, ledger, creditFromHandoff, leadAssigned, handoffCalled, leadDuplicate, tripFor, tripWaits, milesExpense, TRIPS,
+  _test: { yearNo, checklist, matchInvoice, anniversary, namesIn, renewalRate, priceSets, pricesOn, yearEndPay, snapshot, plan } };

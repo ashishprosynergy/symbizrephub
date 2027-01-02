@@ -829,6 +829,11 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .pay-seats { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
 .pay-acts { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; justify-content: flex-end; }
 .table td.pay-proof, .pay-entries td:nth-child(2) { white-space: normal; min-width: 150px; max-width: 320px; }
+.pay-proof .linkish { text-align: left; }
+.proof dl { display: grid; gap: 4px; margin: 8px 0; max-width: 620px; }
+.proof dl > div { display: grid; grid-template-columns: 150px 1fr; gap: 10px; }
+.proof dt { color: var(--muted); }
+.proof dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .logcall h3 { font-size: 16px; margin-bottom: 12px; }
 .logcall label.check input { display: inline-block; width: 18px; margin: 0; }

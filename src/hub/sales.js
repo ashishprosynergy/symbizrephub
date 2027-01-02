@@ -670,6 +670,8 @@ function mountHandoffs(r, { need, wrap, siteUrl }) {
       ring ? ring.id : null, ring ? ring.name : null, ring ? ring.repZohoId : null, note, req.user.id, req.user.name, JSON.stringify(history)]);
     await audit(req.user.id, 'hub.sales.handoff', { lead: leadId, handoff: row.id, ring: ring && ring.id }, req.ip);
     await require('./pay').quietly('new member credit', require('./payrun').creditFromHandoff)(req.user, row, { lead: l, ring, signerId: signer && signer.userId }, req.ip);
+    // The lead is joined to the member's contact in Zoho once the office approves it
+    const convert = await require('./pay').quietly('lead to member', require('./convert').ask)(row);
     // The suggested ring's rep hears about it, when they have a Rep Hub login
     let told = null;
     if (ring && ring.repZohoId) {
@@ -681,7 +683,7 @@ function mountHandoffs(r, { need, wrap, siteUrl }) {
         told = rep.name;
       }
     }
-    res.status(201).json({ ...handoffOut(row), told });
+    res.status(201).json({ ...handoffOut(row), told, convert: !!convert });
   }));
 }
 

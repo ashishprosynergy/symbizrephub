@@ -3045,10 +3045,21 @@ r.post('/pending/cancellation', auth.authRequired, wrap(async (req, res) => {
   res.status(201).json({ id: out[0]?.id, status: 'pending' });
 }));
 
+/** The regions a lead can be in: Zoho's own list, without tests and the catch-all */
+const leadRegions = async () => (await zoho.coql(`select id, Name, Active from ${M.REGION} where id is not null limit 200`))
+  .filter(x => x.Active !== false && x.Name && !/\btest\b|^default$/i.test(x.Name)).map(x => ({ id: String(x.id), name: x.Name })).sort((a, b) => a.name.localeCompare(b.name));
+r.get('/pending/regions', auth.authRequired, wrap(async (req, res) => res.json(await leadRegions())));
+
 /** A rep adds a lead they have met. */
 r.post('/pending/lead', auth.authRequired, wrap(async (req, res) => {
   const b = req.body || {};
   if (!b.lastName && !b.name) return res.status(400).json({ error: 'A name is required' });
+  delete b.regionName;
+  if (b.regionId === 'none') { b.regionNone = true; delete b.regionId; } else if (b.regionId) {
+    const at = (await leadRegions()).find(x => x.id === String(b.regionId));
+    if (!at) return res.status(400).json({ error: 'Pick the region from the list' });
+    b.regionId = at.id; b.regionName = at.name;
+  }
   // Already a lead or a member? Said before it is sent; sent anyway, the office sees it too
   const dup = await payrun.leadDuplicate(b).catch(e => { console.error('[lead] duplicate check:', e.message); return null; });
   if (dup && !b.confirmDuplicate) return res.status(409).json({ error: `${dup.name || 'This person'} is already ${dup.kind} in Zoho (same ${dup.by}).`, duplicate: dup });
@@ -3130,6 +3141,9 @@ r.post('/pending/:id/approve', auth.authRequired, auth.requireOffice, access.req
       const out = await zoho.insertRecords(M.RING, [{ ...toZoho.ring({ name: p.name, facId: p.facId, repZohoId: row.rep_zoho_id || undefined,
         capacity: p.capacity, description: desc }), Active: true }]);
       zohoId = out[0]?.details?.id;
+
+    } else if (row.kind === 'convert') {
+      zohoId = (await require('./hub/convert').run(p)).contactId;
 
     } else {
       return res.status(400).json({ error: `Unknown request type: ${row.kind}` });

@@ -66,8 +66,8 @@ export function Checks({ onPlan, today }: { onPlan: { userId: string; name: stri
       </Card>
 
       <Card title="New members' first 90 days">
-        <p className="small muted">Dates come from the call log and ring attendance. Fill in one that was missed there.</p>
-        {!d.newcomers.length ? <p className="muted">None yet.</p> : <div className="table-wrap"><table className="table"><thead><tr><th>Member</th><th>First call</th><th>30-day call</th><th>60-day call</th><th>First meeting</th><th>Second meeting</th></tr></thead>
+        <p className="small muted">Dates come from the call log and ring attendance. The 48-hour call is one logged by the second day after they joined. Fill in a date that was missed there.</p>
+        {!d.newcomers.length ? <p className="muted">None yet.</p> : <div className="table-wrap"><table className="table"><thead><tr><th>Member</th><th>48-hour call</th><th>30-day call</th><th>60-day call</th><th>First meeting</th><th>Second meeting</th></tr></thead>
           <tbody>{d.newcomers.map(n => <tr key={n.id}><td><strong>{n.name}</strong><div className="small muted">{n.ring || 'No ring yet'}. Joined {fmtDate(n.joined)}, day 90 is {fmtDate(n.day90)}</div>
             {n.done90 ? <span className="tag status good">90 days done</span> : n.placed ? <span className="tag status info">Placed</span> : null}</td>
             {(['call48', 'call30', 'call60', 'meeting1', 'meeting2'] as const).map(k => <td key={k}><DayCell value={n[k]} label={`${n.name}: ${k}`} off={working} onSave={v => put(`/newcomers/${n.id}`, { [k]: v })} /></td>)}</tr>)}</tbody></table></div>}

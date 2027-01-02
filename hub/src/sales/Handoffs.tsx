@@ -74,18 +74,18 @@ function HandoffForm({ lead, onCancel, onDone }: { lead: Lead; onCancel: () => v
   async function save(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError('');
     try {
-      const out = await api<Handoff & { told: string | null }>(`/hub/sales/leads/${lead.id}/handoff`, { method: 'POST', json: { note, ringId: ringId || undefined, signerId: signerId || undefined } });
-      setTold(out.told || '');
+      const out = await api<Handoff & { told: string | null; convert: boolean }>(`/hub/sales/leads/${lead.id}/handoff`, { method: 'POST', json: { note, ringId: ringId || undefined, signerId: signerId || undefined } });
+      setTold(`${out.told ? ` ${out.told} has been emailed.` : ' They see it on Onboarding in Rep Hub.'}${out.convert ? ' The office has been asked to convert the lead in Zoho.' : ''}`);
       setTimeout(onDone, 1600);
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
-  if (told !== null) return <div className="note" role="status">Handed to Member Support.{told ? ` ${told} has been emailed.` : ' They see it on Onboarding in Rep Hub.'}</div>;
+  if (told !== null) return <div className="note" role="status">Handed to Member Support.{told}</div>;
   const opt = (r: { id: string; name: string; room: number; state: string }) =>
     <option key={r.id} value={r.id}>{r.name} ({r.room} free{r.state ? `, ${r.state}` : ''})</option>;
   return (
     <form className="logcall" onSubmit={save}>
       <p className="small" style={{ marginTop: 0 }}>For someone who has joined: Member Support takes them from here and places them in a ring.
-        Nothing in Zoho is changed.</p>
+        Once they are in Zoho as a member, the office is asked to convert this lead into that member, so it stays clear who found and signed them.</p>
       <label>Note for Member Support<textarea rows={4} value={note} onChange={e => setNote(e.target.value)} required minLength={5}
         placeholder="Who they are, what their business needs, the best time to call" /></label>
       <label>Suggested ring<Select value={ringId} onChange={e => setRingId(e.target.value)}>
