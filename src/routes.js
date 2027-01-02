@@ -403,6 +403,17 @@ async function withHub(req, out) {
   }
   return out;
 }
+/** The same after an emailed code, with the trips to the database side by side so nobody waits for each in turn */
+async function finishAfterCode(req, user) {
+  const label = deviceLabel(req.headers['user-agent']);
+  const [out, hub, device] = await Promise.all([auth.finishLogin(user, req.ip),
+    req.body?.hub ? require('./hub').meOf(user).catch(() => undefined) : undefined,
+    req.body?.trust ? auth.trustDevice(user.id, label) : undefined,
+    req.body?.trust ? audit(user.id, 'device.trusted', { label }, req.ip) : undefined]);
+  if (hub) out.hub = hub;
+  if (device) out.device = device;
+  return out;
+}
 
 r.get('/auth/captcha', wrap(async (req, res) => {
   res.set('Cache-Control', 'public, max-age=60');
@@ -778,9 +789,9 @@ const CODE_TRIES = 5;
 r.post('/auth/login/code', wrap(async (req, res) => {
   const userId = auth.readChallenge(req.body?.challenge);
   if (!userId) return res.status(401).json({ error: 'That took too long. Sign in again.', restart: true });
-  const user = await q.userById(userId);
+  const [user, wrong] = await Promise.all([q.userById(userId), q.recentAuditCount(userId, 'login.codeFailed', 15)]);
   if (!user || user.active === false) return res.status(401).json({ error: 'That account is no longer active', restart: true });
-  if (((await q.recentAuditCount(user.id, 'login.codeFailed', 15))?.c || 0) >= CODE_TRIES) {
+  if ((wrong?.c || 0) >= CODE_TRIES) {
     return res.status(429).json({ error: 'Too many wrong codes. Sign in again to get a new one.', restart: true });
   }
   const code = String(req.body?.code || '').replace(/\D/g, '');
@@ -789,12 +800,7 @@ r.post('/auth/login/code', wrap(async (req, res) => {
     await audit(user.id, 'login.codeFailed', {}, req.ip);
     return res.status(401).json({ error: problem });
   }
-  const out = await withHub(req, await auth.finishLogin(user, req.ip));
-  if (req.body?.trust) {
-    out.device = await auth.trustDevice(user.id, deviceLabel(req.headers['user-agent']));
-    await audit(user.id, 'device.trusted', { label: deviceLabel(req.headers['user-agent']) }, req.ip);
-  }
-  res.json(out);
+  res.json(await finishAfterCode(req, user));
 }));
 
 r.post('/auth/login/resend', wrap(async (req, res) => {

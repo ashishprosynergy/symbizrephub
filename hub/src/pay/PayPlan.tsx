@@ -24,7 +24,7 @@ export function PayPlan() {
         {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}
       </div>
       {tab === 'statements' ? <Statements o={data} setMonth={setMonth} reload={reload} />
-        : tab === 'checks' ? <Checks onPlan={data.people.filter(p => p.active)} today={data.today} /> : tab === 'reports' ? <Reports o={data} />
+        : tab === 'checks' ? <Checks onPlan={data.people.filter(p => p.active)} toSetUp={() => setTab('people')} today={data.today} /> : tab === 'reports' ? <Reports o={data} />
         : tab === 'attendance' ? <Attendance today={data.today} items={data.items.filter(i => i.how === 'meeting')} />
           : tab === 'people' ? <SetUp o={data} reload={reload} /> : tab === 'rates' ? <Rates o={data} /> : <Log />}
     </div>

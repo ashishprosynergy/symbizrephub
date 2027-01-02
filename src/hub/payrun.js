@@ -821,6 +821,7 @@ function mount(r, { guard, run, notSelf, onPlan, monthParam, netlifySite }) {
 
   /** Read Zoho and Books again now. On Netlify it goes to the background job. */
   r.post('/hub/pay/run', ...guard('review'), run(async (req, res) => {
+    if (!(await one('SELECT user_id FROM pay_reps WHERE active = TRUE LIMIT 1'))) throw no(400, 'Nobody is on the pay plan yet, so there is nothing to read. Add a person in Set-up first');
     await audit(req.user.id, 'pay.run', {}, req.ip);
     const site = netlifySite(req);
     if (site && await require('../routes').kickBackground(site, 'nightly-background?pay=1')) return res.json({ started: true });

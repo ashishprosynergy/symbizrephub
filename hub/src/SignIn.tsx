@@ -3,7 +3,7 @@ import { api, ApiError, session, type Me } from './api';
 import { captchaConfig, renderBox, scoreToken, type CaptchaConfig } from './captcha';
 import { Icon, Logo } from './ui';
 
-interface LoginAnswer { token?: string; device?: string; twoStep?: boolean; challenge?: string; sentTo?: string; hub?: Me }
+interface LoginAnswer { token?: string; device?: string; twoStep?: boolean; challenge?: string; sentTo?: string; sending?: boolean; hub?: Me }
 
 /** One sign-in for every workspace: the same account and password as Rep Hub. */
 export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
@@ -18,6 +18,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
   const [challenge, setChallenge] = useState('');
   const [sentTo, setSentTo] = useState('');
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [captcha, setCaptcha] = useState<CaptchaConfig>({ siteKey: null, type: 'v3' });
@@ -94,8 +95,8 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
     setError(''); setBusy(true);
     try {
       const token = await robotToken();
-      const out = await api<LoginAnswer>('/auth/login', { method: 'POST', json: { email, password, device: session.device, captcha: token, hub: true } });
-      if (out.twoStep) { setChallenge(out.challenge || ''); setSentTo(out.sentTo || ''); setStep('code'); return; }
+      const out = await api<LoginAnswer>('/auth/login', { method: 'POST', json: { email, password, device: session.device, captcha: token, hub: true, sendLater: true } });
+      if (out.twoStep) { setNote(''); setCode(''); setChallenge(out.challenge || ''); setSentTo(out.sentTo || ''); setStep('code'); if (out.sending) sendFirstCode(out.challenge || ''); return; }
       finish(out);
     } catch (err) {
       const e2 = err as ApiError;
@@ -103,6 +104,13 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
       else setError(e2.message || 'Could not sign in');
       box.current?.reset();
     } finally { setBusy(false); }
+  }
+
+  // The code screen opens at once; the email goes out meanwhile (Gmail takes a few seconds)
+  async function sendFirstCode(ch: string) {
+    setSending(true);
+    try { await api('/auth/login/resend', { method: 'POST', json: { challenge: ch } }); }
+    catch (err) { setError((err as Error).message); } finally { setSending(false); }
   }
 
   async function submitCode(e: React.FormEvent) {
@@ -188,7 +196,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (me?: Me) => void }) {
         ) : (
           <form onSubmit={submitCode}>
             <h1>Check your email</h1>
-            <p className="muted">We sent a six-digit code to <strong>{sentTo}</strong>.</p>
+            <p className="muted" role="status">{sending ? 'Sending a six-digit code to ' : 'Look for the six-digit code sent to '}<strong>{sentTo}</strong>{sending ? '…' : '.'}</p>
             <label>Code<input inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={e => setCode(e.target.value)} required autoFocus /></label>
             <label className="check"><input type="checkbox" checked={trust} onChange={e => setTrust(e.target.checked)} /> Don't ask again on this device for 30 days</label>
             {error && <div className="alert" role="alert">{error}</div>}

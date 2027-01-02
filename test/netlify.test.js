@@ -2054,6 +2054,20 @@ describe('owner, permissions and 2-step sign-in', () => {
     assert.equal(again.statusCode, 409, 'only once');
   });
 
+  test('the hub shows the code screen before the email is sent, then asks for it, and one answer finishes the sign-in', async () => {
+    const before = codeFor('admin@test.org');
+    const first = json(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse', hub: true, sendLater: true } }));
+    assert.deepEqual([first.twoStep, first.sending, first.token], [true, true, undefined]);
+    assert.equal(codeFor('admin@test.org'), before, 'no email yet');
+    assert.equal((await invoke('POST', '/auth/login/resend', { body: { challenge: first.challenge } })).statusCode, 200);
+    const code = codeFor('admin@test.org'); assert.ok(code && code !== before);
+    const ok = json(await invoke('POST', '/auth/login/code', { body: { challenge: first.challenge, code, trust: true, hub: true } }));
+    assert.ok(ok.token && ok.device); assert.equal(ok.hub.owner, true); assert.ok(ok.hub.workspaces.length);
+    const next = json(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse', device: ok.device, hub: true, sendLater: true } }));
+    assert.ok(next.token && next.hub, 'a remembered device needs no code');
+    await db.query("DELETE FROM trusted_devices WHERE user_id = 'adm1'");
+  });
+
   test('the owner signs in with a password and an emailed code, and can trust a device', async () => {
     const first = json(await invoke('POST', '/auth/login', { body: { email: 'admin@test.org', password: 'correct-horse' } }));
     assert.equal(first.twoStep, true);
@@ -5503,6 +5517,14 @@ describe('Performance pay worked out from Zoho and Zoho Books', () => {
       await db.q.setSetting('payYearStart', oldStart ? oldStart.value : String(yearStart)); await db.q.setSetting('payApprovers', oldApp ? oldApp.value : '[]');
       await db.q.setSetting('payCashFloor', ''); await db.query("DELETE FROM pay_reps WHERE user_id IN ('run_adm','run_boss')"); await go();
     }
+  });
+
+  test('reading Zoho says so when nobody is on the plan, instead of starting a job that does nothing', async () => {
+    await db.query('UPDATE pay_reps SET active = FALSE');
+    try {
+      const r = await call('POST', '/run', owner, {});
+      assert.equal(r.status, 400); assert.match(r.error, /Nobody is on the pay plan/);
+    } finally { await db.query('UPDATE pay_reps SET active = TRUE'); }
   });
 
   test('a member whose Zoho stage was never moved to Active counts once their dues come in, not before', async () => {

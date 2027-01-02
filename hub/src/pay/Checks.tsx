@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { DateField } from '../datepick';
 import { Card, ErrorBox, Loading, Picker, Select, fmtDate, useLoad } from '../ui';
@@ -22,11 +22,22 @@ interface ChecksData {
 type Put = (path: string, json?: unknown, method?: string) => Promise<boolean>;
 
 /** What Rep Hub worked out from Zoho and Zoho Books, and the few things a person has to settle */
-export function Checks({ onPlan, today }: { onPlan: { userId: string; name: string }[]; today: string }) {
+export function Checks({ onPlan, toSetUp, today }: { toSetUp: () => void; onPlan: { userId: string; name: string }[]; today: string }) {
   const { data: d, error, reload } = useLoad(() => api<ChecksData>('/hub/pay/checks'), []);
   const { working, save, alert } = useSave();
   const [said, setSaid] = useState('');
-  if (error) return <ErrorBox error={error} retry={reload} />;
+  // While Zoho is being read: look every 10 seconds, for up to 10 minutes, until there is a newer reading
+  const [reading, setReading] = useState<{ was: string; since: number } | null>(null);
+  const at = d?.run?.at || '';
+  useEffect(() => {
+    if (!reading) return;
+    if (at && at !== reading.was) { setReading(null); setSaid('Done. This page is up to date.'); return; }
+    const t = window.setInterval(() => {
+      if (Date.now() - reading.since > 600000) { setReading(null); setSaid('The reading did not finish. Try again in a few minutes.'); } else reload();
+    }, 10000);
+    return () => window.clearInterval(t);
+  }, [reading, at]);
+  if (error && !d) return <ErrorBox error={error} retry={reload} />;
   if (!d) return <Loading />;
   const put: Put = async (path, json, method = 'PUT') => {
     setSaid('');
@@ -37,11 +48,13 @@ export function Checks({ onPlan, today }: { onPlan: { userId: string; name: stri
   const people = d.people.map(p => ({ value: p.userId, label: p.name })), members = d.members.map(m => ({ value: m.id, label: m.name }));
   const failed = (d.run?.steps || []).filter(s => !s.ok);
   const runNow = async () => { setSaid(''); let started = false;
-    if (await save(async () => { started = !!(await api<{ started: boolean }>('/hub/pay/run', { method: 'POST', json: {} })).started; })) { setSaid(started ? 'Started. It takes a few minutes; open this page again after that.' : 'Done.'); reload(); } };
+    if (await save(async () => { started = !!(await api<{ started: boolean }>('/hub/pay/run', { method: 'POST', json: {} })).started; })) { if (started) setReading({ was: at, since: Date.now() }); else setSaid('Done.'); reload(); } };
   return (
     <>
       {alert}{said && <div className="note" role="status">{said}</div>}
-      <Card title="From Zoho and Zoho Books" action={<button className="btn small" disabled={working} onClick={runNow}>{working ? 'Working…' : 'Read them now'}</button>}>
+      <Card title="From Zoho and Zoho Books" action={<button className="btn small" disabled={working || !!reading || !onPlan.length} onClick={runNow}>{working || reading ? 'Reading…' : 'Read them now'}</button>}>
+        {!onPlan.length && <div className="note">Nobody is on the pay plan yet, so nothing is read from Zoho. <button type="button" className="linkish" onClick={toSetUp}>Add a person in Set-up</button> first.</div>}
+        {reading && <p role="status">Reading Zoho and Zoho Books. It takes a few minutes, and this page updates by itself.</p>}
         <p className="muted">{d.run ? `Last read ${new Date(d.run.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : 'Not read yet.'} It happens every night.</p>
         {failed.map(s => <div className="alert" key={s.name}>{s.name}: {s.text}</div>)}
       </Card>
