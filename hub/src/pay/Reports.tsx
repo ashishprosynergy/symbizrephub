@@ -4,6 +4,7 @@ import { DateField } from '../datepick';
 import { Card, ErrorBox, Loading, Picker, Select, Stat, fmtDate, useLoad } from '../ui';
 import { MonthPick } from './MyPay';
 import { money, useSave, type Office } from './types';
+import { useUnsaved } from '../unsaved';
 
 interface Row { id: number; who: string; item: string; date: string; about: string; reason: string; note: string }
 interface MonthReport { month: string; monthName: string; total: number; people: { name: string; amount: number }[]; seats: { seat: string; amount: number }[]; items: { item: string; count: number; amount: number }[]; over: Row[]; late: Row[]; noProof: Row[] }
@@ -60,6 +61,9 @@ export function PlanFigures({ canEdit, onPlan }: { canEdit: boolean; onPlan: { u
   const [team, setTeam] = useState<{ userId: string; share: string }[] | null>(null);
   const [set, setSet] = useState<string | null>(null);          // which list of dues is open: its start date, or 'new'
   const { working, save, alert } = useSave();
+  const [saved, setSaved] = useState(false);
+  const dirty = Object.keys(f).length > 0 || !!team;
+  useUnsaved(dirty, 'the plan figures');
   if (!data) return null;
   const p = data.plan, last = p.priceSets[p.priceSets.length - 1], open = set ?? last?.from ?? '', shown = p.priceSets.find(x => x.from === open)?.prices || (open === 'new' && last?.prices) || {};
   const was: Record<string, string> = { bonusAt: String(p.bonusAt ?? ''), s0: String(p.steps[0] ?? ''), s1: String(p.steps[1] ?? ''), s2: String(p.steps[2] ?? ''), upgradeMonths: String(p.upgradeMonths), cashAccount: p.cashAccount, teamRate: String(p.teamRate ?? ''), newFrom: '',
@@ -75,7 +79,7 @@ export function PlanFigures({ canEdit, onPlan }: { canEdit: boolean; onPlan: { u
     if (f.teamRate !== undefined) json.teamRate = f.teamRate;
     if (team) json.teamShares = team.filter(x => x.userId);
     if (f.cash) json.cash = f.cash;
-    if (await save(() => api('/hub/pay/plan', { method: 'PUT', json }))) { setF({}); setTeam(null); setSet(null); reload(); } };
+    if (await save(() => api('/hub/pay/plan', { method: 'PUT', json }))) { setF({}); setTeam(null); setSet(null); setSaved(true); reload(); } };
   return <Card title="Plan figures"><form className="logcall" onSubmit={send}>{alert}{!canEdit && <p className="muted">Only a pay approver can change these.</p>}
     <h3>Year-end targets, % of members renewed</h3><div className="two">{field('bonusAt', 'Support rep bonus')}{field('s0', 'Region, first target')}{field('s1', 'Region, second target')}{field('s2', 'Region, third target')}</div>
     <h3>Dues for each LifeStage ($ a year)</h3><p className="small muted">An upgrade is paid at the dues in force on the day of the invoice, so add a new list when dues change and keep the old one.</p>
@@ -90,5 +94,5 @@ export function PlanFigures({ canEdit, onPlan }: { canEdit: boolean; onPlan: { u
     {canEdit && <p><button type="button" className="linkish small" onClick={() => setTeam([...shares, { userId: '', share: '' }])}>Add a person</button></p>}
     <h3>Cash</h3><div className="two">{field('cashFloor', 'Bonuses wait while cash is below ($)')}{field('cashAccount', 'Bank account in Zoho Books', 'Its balance is read every night', 'text')}{field('cash', 'Or enter the balance now ($)')}</div>
     <h3>Zoho development</h3><div className="two">{field('devSpent', 'Spent so far ($)')}{field('devCap', 'Budget ($)')}</div>
-    {canEdit && <div className="row-end"><button className="btn primary" disabled={working || (!Object.keys(f).length && !team)}>Save</button></div>}</form></Card>;
+    {canEdit && <div className={`save-bar${dirty ? ' on' : ''}`}><span className="small" role="status">{working ? 'Saving…' : dirty ? 'Changes not saved yet' : saved ? 'Saved' : 'No changes to save'}</span><button className="btn primary" disabled={working || !dirty}>Save</button></div>}</form></Card>;
 }

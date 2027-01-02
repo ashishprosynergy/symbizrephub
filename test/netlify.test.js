@@ -5021,6 +5021,14 @@ describe('Performance pay: seats, rates with start dates, limits, statements and
     assert.equal((await mine()).entries.filter(e => e.item === 'rep_meeting').length, 1);
     assert.equal((await call('POST', '/reps/pay_rep/entries', reviewer, { item: 'new_member', date: last('20'), qty: 200, note: 'x' })).status, 400, 'not one of their items');
     await call('PUT', '/reps/pay_rep', approver, { seats: ['support', 'sales'], items: { event_time: { mode: 'off' } } });
+    // One Save with a new seat and one touched item: that item changes, what was set before stays, and the seat still brings its own
+    const setup = async () => { const x = await call('GET', '/reps/pay_rep/setup', approver); return Object.fromEntries(x.items.map(i => [i.key, i.mode])); };
+    const had = await setup();
+    assert.equal((await call('PUT', '/reps/pay_rep', approver, { seats: ['support'], change: { rep_meeting: { mode: 'track' } } })).status, 200);
+    const then = await setup();
+    assert.deepEqual([then.event_time, then.rep_meeting, had.new_member, then.new_member], ['off', 'track', 'pay', 'off']);
+    assert.equal((await call('PUT', '/reps/pay_rep', approver, { change: { rep_meeting: { mode: 'nonsense' } } })).status, 400);
+    await call('PUT', '/reps/pay_rep', approver, { seats: ['support', 'sales'], items: { event_time: { mode: 'off' } } });
     assert.equal((await call('POST', '/reps/pay_rep/entries', reviewer, { item: 'new_member', date: last('20'), qty: 200, person: 'New Co', note: 'Invoice 1' })).status, 201);
     assert.equal((await mine()).entries.find(e => e.item === 'new_member').amount, 20);
     assert.equal((await mine()).total, 7 + 11 + 20);

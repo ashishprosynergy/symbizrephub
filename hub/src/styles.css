@@ -863,3 +863,7 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .pw-box input { width: 100%; padding-right: 48px; }
 .pw-eye { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--ink-muted); cursor: pointer; border-radius: 8px; }
 .pw-field { margin-bottom: 14px; } .pw-field label { margin-bottom: 6px; }
+.save-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 14px; padding: 12px 0 0; border-top: 1px solid var(--line-soft); color: var(--ink-muted); }
+.save-bar .row-end { margin-left: auto; } @media (max-width: 640px) { .save-bar .btn { padding-inline: 14px; } }
+.save-bar .alert { flex: 1 0 100%; margin: 0; }
+.save-bar.on { position: sticky; bottom: 0; z-index: 30; background: var(--surface); margin-inline: -22px; padding: 12px 22px; color: var(--ink); font-weight: 500; }

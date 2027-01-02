@@ -1,3 +1,4 @@
+import { okToLeave } from './unsaved';
 import { useEffect, useState } from 'react';
 
 /* A tiny router: the hub has a handful of pages, all under /hub/.
@@ -41,7 +42,7 @@ export function linkProps(path: string) {
     href: hubHref(path),
     onClick: (e: React.MouseEvent) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-      e.preventDefault(); go(path);
+      e.preventDefault(); if (okToLeave()) go(path);
     },
   };
 }

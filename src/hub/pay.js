@@ -740,7 +740,10 @@ function mount(r, { wrap, netlifySite }) {
     if (!user || user.active === false) throw no(404, 'No active account for that person');
     const was = await repOf(userId);
     const seats = Array.isArray(b.seats) ? seatKeys.filter(k => b.seats.includes(k)) : was?.seats || [];
-    const given = b.items && typeof b.items === 'object' ? b.items : was?.items || {};
+    const obj = v => (v && typeof v === 'object' ? v : null);
+    // items: all of them. change: only the ones that were touched, on top of what was set before
+    const given = { ...(obj(b.items) || was?.items || {}) };
+    for (const [k, c] of Object.entries(obj(b.change) || {})) if (obj(c)) given[k] = { ...given[k], ...c };
     // Only what differs from the seats' standard is kept, so a change of seat still brings its items
     const items = {};
     for (const i of ITEMS) {

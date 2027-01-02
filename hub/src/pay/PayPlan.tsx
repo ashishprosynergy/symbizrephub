@@ -6,6 +6,8 @@ import { EntryTable, ItemsTable, MonthPick, StatementLine } from './MyPay';
 import { Checks } from './Checks';
 import { PlanFigures, Reports } from './Reports';
 import { money, newRef, rateText, useSave, type Mode, type Office, type PayEntry, type PayMonth } from './types';
+import { readPlan } from './planpaste';
+import { okToLeave, useUnsaved } from '../unsaved';
 
 const TABS = [['statements', 'Statements'], ['checks', 'To check'], ['attendance', 'Meeting attendance'], ['people', 'Set-up'], ['rates', 'Rates'], ['reports', 'Reports'], ['log', 'Changes']] as const;
 type Tab = typeof TABS[number][0];
@@ -21,7 +23,7 @@ export function PayPlan() {
     <div className="page">
       <div className="page-head"><div><h1>Pay plan</h1><p className="muted">Each rep's month is reviewed, then approved, then becomes a bill in Zoho Books.</p></div></div>
       <div className="seg tabs" role="tablist" aria-label="Pay plan">
-        {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}
+        {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => { if (k !== tab && okToLeave()) setTab(k); }}>{label}</button>)}
       </div>
       {tab === 'statements' ? <Statements o={data} setMonth={setMonth} reload={reload} />
         : tab === 'checks' ? <Checks onPlan={data.people.filter(p => p.active)} toSetUp={() => setTab('people')} today={data.today} /> : tab === 'reports' ? <Reports o={data} />
@@ -262,10 +264,10 @@ function SetUp({ o, reload }: { o: Office; reload: () => void }) {
     <>
       <Card title="People on the plan">
         {alert}
-        {o.people.length > 0 ? <div className="seg tabs">{o.people.map(p => <button key={p.userId} className={who === p.userId ? 'on' : ''} onClick={() => setWho(p.userId)}>{p.name}</button>)}</div> : <p className="muted">Nobody yet.</p>}
+        {o.people.length > 0 ? <div className="seg tabs">{o.people.map(p => <button key={p.userId} className={who === p.userId ? 'on' : ''} onClick={() => { if (p.userId !== who && okToLeave(o.people.find(x => x.userId === who)?.name)) setWho(p.userId); }}>{p.name}</button>)}</div> : <p className="muted">Nobody yet.</p>}
         {o.can.approve && <div className="add-row">
           <Picker value={add} onChange={setAdd} label="Add a person" placeholder="Add a person…" options={o.candidates.map(c => ({ value: c.userId, label: c.name }))} />
-          <button className="btn" disabled={!add || working} onClick={async () => { if (await save(() => api(`/hub/pay/reps/${encodeURIComponent(add)}`, { method: 'PUT', json: { seats: [] } }))) { setWho(add); setAdd(''); reload(); } }}>Add</button>
+          <button className="btn" disabled={!add || working} onClick={async () => { if (okToLeave(o.people.find(x => x.userId === who)?.name) && await save(() => api(`/hub/pay/reps/${encodeURIComponent(add)}`, { method: 'PUT', json: { seats: [] } }))) { setWho(add); setAdd(''); reload(); } }}>Add</button>
         </div>}
       </Card>
       {who && <PersonSetup key={who} userId={who} seats={o.seats} onSaved={reload} />}
@@ -275,75 +277,117 @@ function SetUp({ o, reload }: { o: Office; reload: () => void }) {
   );
 }
 
+/** The bottom of a set-up card: always shows a Save button, and whether anything is waiting to be saved */
+function SaveBar({ dirty, working, saved, problem, onSave, onUndo }: { dirty: boolean; working: boolean; saved: boolean; problem: React.ReactNode; onSave: () => void; onUndo: () => void }) {
+  return (
+    <div className={`save-bar${dirty ? ' on' : ''}`}>
+      {problem}
+      <span className="small" role="status">{working ? 'Saving…' : dirty ? 'Changes not saved yet' : saved ? 'Saved' : 'No changes to save'}</span>
+      <span className="row-end">{dirty && <button type="button" className="btn" disabled={working} onClick={onUndo}>Undo</button>}
+        <button type="button" className="btn primary" disabled={!dirty || working} onClick={onSave}>Save</button></span>
+    </div>
+  );
+}
+
+type Draft = Partial<Pick<Setup, 'seats' | 'startsOn' | 'payee' | 'testRun' | 'active'>> & { miles?: string };
 function PersonSetup({ userId, seats, onSaved }: { userId: string; seats: Office['seats']; onSaved: () => void }) {
-  const { data, error, reload } = useLoad(() => api<Setup>(`/hub/pay/reps/${encodeURIComponent(userId)}/setup`), [userId]);
-  const [payee, setPayee] = useState<string | null>(null);
-  const [miles, setMiles] = useState<string | null>(null);
+  const { data, error, reload, set } = useLoad(() => api<Setup>(`/hub/pay/reps/${encodeURIComponent(userId)}/setup`), [userId]);
+  const [d, setD] = useState<Draft>({});
+  const [touched, setTouched] = useState<Record<string, { mode?: Mode; enter?: boolean }>>({});
+  const [saved, setSaved] = useState(false);
   const { working, save, alert } = useSave();
-  if (error) return <ErrorBox error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const off = !data.canEdit || working;
-  const put = async (json: unknown) => { const ok = await save(() => api(`/hub/pay/reps/${encodeURIComponent(userId)}`, { method: 'PUT', json })); reload(); if (ok) onSaved(); return ok; };
-  const setItem = (key: string, change: Partial<SetupItem>) => put({ items: Object.fromEntries(data.items.map(i => { const x = i.key === key ? { ...i, ...change } : i; return [i.key, { enter: x.enter, mode: x.mode }]; })) });
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const was = data && { seats: data.seats, startsOn: data.startsOn, payee: data.payee, testRun: data.testRun, active: data.active, miles: String(data.mileageRate ?? '') };
+  const dirty = Object.keys(d).length > 0 || Object.keys(touched).length > 0;
+  useUnsaved(dirty, data?.name || 'this person');
+  if (error && !data) return <ErrorBox error={error} retry={reload} />;
+  if (!data || !was) return <Loading />;
+  const off = !data.canEdit || working, now = { ...was, ...d };
+  // Put back to what it was: no longer a change
+  const edit = (c: Draft) => { setSaved(false); setD(x => Object.fromEntries(Object.entries({ ...x, ...c }).filter(([k, v]) => !same(v, was[k as keyof Draft]))) as Draft); };
+  // A change of seat brings that seat's standard items; what was set by hand stays
+  const usual = (i: SetupItem, held: string[]): Mode => (i.seats.some(k => held.includes(k)) ? 'pay' : 'off');
+  const before = (i: SetupItem) => ({ mode: i.mode === usual(i, data.seats) ? usual(i, now.seats) : i.mode, enter: i.enter });
+  const items = data.items.map(i => ({ ...i, ...before(i), ...touched[i.key] }));
+  const setItem = (i: SetupItem, c: { mode?: Mode; enter?: boolean }) => { setSaved(false); setTouched(x => {
+    const next = { ...x[i.key], ...c }, std = before(data.items.find(y => y.key === i.key)!), { [i.key]: _, ...rest } = x;
+    if (next.mode === std.mode) delete next.mode;
+    if (next.enter === std.enter) delete next.enter;
+    return Object.keys(next).length ? { ...rest, [i.key]: next } : rest; }); };
+  const undo = () => { setD({}); setTouched({}); };
+  const saveAll = async () => {
+    const { miles, ...rest } = d, url = `/hub/pay/reps/${encodeURIComponent(userId)}`;
+    if (rest.testRun === false && !window.confirm(`End the test run? From now on, ${data.name}'s approved statements become bills in Zoho Books.`)) return;
+    const ok = await save(async () => {
+      if (Object.keys(rest).length || Object.keys(touched).length) { await api(url, { method: 'PUT', json: { ...rest, change: touched } }); setD(miles === undefined ? {} : { miles }); setTouched({}); }
+      if (miles !== undefined) await api(url + '/mileage', { method: 'PUT', json: { rate: miles } });
+      set(await api<Setup>(url + '/setup')); setD({});
+    });
+    if (ok) setSaved(true); else reload();
+    onSaved();
+  };
   return (
     <Card title={data.name}>
-      {alert}
       {!data.canEdit && <p className="muted">Only a pay approver can change this, and nobody can change their own.</p>}
       <div className="setting"><span><strong>Seats</strong><br /><span className="small muted">Each brings its standard items. Someone can hold more than one.</span></span>
-        <span className="pay-seats">{seats.map(s => <button key={s.key} className={`chip${data.seats.includes(s.key) ? ' on' : ''}`} aria-pressed={data.seats.includes(s.key)} disabled={off}
-          onClick={() => put({ seats: data.seats.includes(s.key) ? data.seats.filter(k => k !== s.key) : [...data.seats, s.key] })}>{s.name}</button>)}</span></div>
+        <span className="pay-seats">{seats.map(s => <button key={s.key} className={`chip${now.seats.includes(s.key) ? ' on' : ''}`} aria-pressed={now.seats.includes(s.key)} disabled={off}
+          onClick={() => edit({ seats: seats.map(x => x.key).filter(k => (k === s.key) !== now.seats.includes(k)) })}>{s.name}</button>)}</span></div>
       <div className="setting"><span><strong>Starts on</strong><br /><span className="small muted">Nothing before this date is paid by the plan.</span></span>
-        {off ? <span>{data.startsOn ? fmtDate(data.startsOn) : 'Not set'}</span> : <DateField value={data.startsOn || ''} aria-label="Starts on" onChange={v => v && v !== data.startsOn && put({ startsOn: v })} />}</div>
+        {off ? <span>{now.startsOn ? fmtDate(now.startsOn) : 'Not set'}</span> : <DateField value={now.startsOn || ''} aria-label="Starts on" onChange={v => v && edit({ startsOn: v })} />}</div>
       <div className="setting"><span><strong>Mileage rate</strong><br /><span className="small muted">Dollars a mile, for this person only. Empty means the usual rate.</span></span>
-        <span className="add-row"><input type="number" min="0" step="0.001" value={miles ?? (data.mileageRate ?? '')} disabled={!data.canMiles || working} aria-label="Mileage rate" onChange={e => setMiles(e.target.value)} />
-          <button className="btn small" disabled={!data.canMiles || working || miles === null} onClick={async () => { if (await save(() => api(`/hub/pay/reps/${encodeURIComponent(userId)}/mileage`, { method: 'PUT', json: { rate: miles } }))) setMiles(null); reload(); }}>Save</button></span></div>
+        <span className="add-row"><input type="number" min="0" step="0.001" value={now.miles} disabled={!data.canMiles || working} aria-label="Mileage rate" onChange={e => edit({ miles: e.target.value })} /></span></div>
       <div className="setting"><span><strong>Zoho Books vendor</strong><br /><span className="small muted">Who the bill is made to, spelled as it is in Zoho Books.</span></span>
-        <span className="add-row"><input value={payee ?? data.payee} disabled={off} aria-label="Zoho Books vendor" onChange={e => setPayee(e.target.value)} />
-          <button className="btn small" disabled={off || payee === null || payee === data.payee} onClick={async () => { if (await put({ payee })) setPayee(null); }}>Save</button></span></div>
+        <span className="add-row"><input value={now.payee} disabled={off} aria-label="Zoho Books vendor" onChange={e => edit({ payee: e.target.value })} /></span></div>
       <div className="setting"><span><strong>Test run</strong><br /><span className="small muted">Statements work in full, but nothing goes to accounting or Zoho Books.</span></span>
-        <label className="switch"><input type="checkbox" checked={data.testRun} disabled={off} onChange={e => { const v = e.target.checked; if (v || window.confirm(`End the test run? From now on, ${data.name}'s approved statements become bills in Zoho Books.`)) put({ testRun: v }); }} /> On</label></div>
+        <label className="switch"><input type="checkbox" checked={now.testRun} disabled={off} onChange={e => edit({ testRun: e.target.checked })} /> On</label></div>
       <div className="setting"><span><strong>On the plan</strong><br /><span className="small muted">Off stops new entries, and My pay says they are not on the plan. What is there is kept.</span></span>
-        <label className="switch"><input type="checkbox" checked={data.active} disabled={off} onChange={e => put({ active: e.target.checked })} /> On</label></div>
+        <label className="switch"><input type="checkbox" checked={now.active} disabled={off} onChange={e => edit({ active: e.target.checked })} /> On</label></div>
       <p className="small muted">Changes to an item apply to what is logged from now on.</p>
       <div className="table-wrap"><table className="table">
         <thead><tr><th>Item</th><th>Standard for</th><th>Pay</th><th>Can enter it</th></tr></thead>
-        <tbody>{data.items.map(i => (
+        <tbody>{items.map(i => (
           <tr key={i.key}><td>{i.name}</td>
             <td className="small muted">{i.seats.length === seats.length ? 'Every seat' : i.seats.map(k => seats.find(s => s.key === k)?.name).join(', ')}</td>
-            <td><Select value={i.mode} disabled={off} aria-label={`${i.name}: pay`} onChange={e => setItem(i.key, { mode: e.target.value as Mode })}>
+            <td><Select value={i.mode} disabled={off} aria-label={`${i.name}: pay`} onChange={e => setItem(i, { mode: e.target.value as Mode })}>
               <option value="pay">Paid</option><option value="track">Only tracked</option><option value="off">Off</option></Select></td>
             <td>{i.how === 'meeting' ? <span className="small muted">Office ticks it</span>
-              : <label className="switch"><input type="checkbox" checked={i.enter} disabled={off || i.mode === 'off'} aria-label={`Can enter ${i.name}`} onChange={e => setItem(i.key, { enter: e.target.checked })} />
+              : <label className="switch"><input type="checkbox" checked={i.enter} disabled={off || i.mode === 'off'} aria-label={`Can enter ${i.name}`} onChange={e => setItem(i, { enter: e.target.checked })} />
                 <span className="small muted">{i.auto ? 'Added by itself' : i.how === 'office' ? 'You confirm each one' : ''}</span></label>}</td>
           </tr>))}</tbody>
       </table></div>
+      {(data.canEdit || data.canMiles) && <SaveBar dirty={dirty} working={working} saved={saved} problem={alert} onSave={saveAll} onUndo={undo} />}
     </Card>
   );
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+interface Who { reviewers: string[]; approvers: string[]; ceiling: number; yearStart: number; canEdit: boolean; people: { userId: string; name: string }[] }
 function Deciders() {
-  const { data, reload } = useLoad(() => api<{ reviewers: string[]; approvers: string[]; ceiling: number; yearStart: number; canEdit: boolean; people: { userId: string; name: string }[] }>('/hub/pay/settings'), []);
-  const [ceiling, setCeiling] = useState<string | null>(null);
+  const { data, set } = useLoad(() => api<Who>('/hub/pay/settings'), []);
+  const [d, setD] = useState<{ reviewers?: string[]; approvers?: string[]; ceiling?: string; yearStart?: number }>({});
+  const [saved, setSaved] = useState(false);
   const { working, save, alert } = useSave();
+  const dirty = Object.keys(d).length > 0;
+  useUnsaved(dirty, 'who decides');
   if (!data) return null;
   const off = !data.canEdit || working, name = (id: string) => data.people.find(p => p.userId === id)?.name || id;
-  const put = async (json: unknown) => { await save(() => api('/hub/pay/settings', { method: 'PUT', json })); reload(); };
+  const was = { reviewers: data.reviewers, approvers: data.approvers, ceiling: String(data.ceiling || ''), yearStart: data.yearStart }, now = { ...was, ...d };
+  const edit = (c: typeof d) => { setSaved(false); setD(x => Object.fromEntries(Object.entries({ ...x, ...c }).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k as keyof typeof was])))); };
+  const saveAll = async () => { if (await save(async () => { await api('/hub/pay/settings', { method: 'PUT', json: d }); set(await api<Who>('/hub/pay/settings')); setD({}); })) setSaved(true); };
   const list = (key: 'reviewers' | 'approvers', title: string, hint: string) => (
     <div className="setting"><span><strong>{title}</strong><br /><span className="small muted">{hint}</span></span>
-      <span className="pay-seats">{data[key].map(id => <button key={id} className="chip on" disabled={off} aria-label={`Take ${name(id)} off`} onClick={() => put({ [key]: data[key].filter(x => x !== id) })}>{name(id)} ×</button>)}
-        {data.canEdit && <Picker value="" label={`Add: ${title}`} placeholder="Add…" onChange={v => v && put({ [key]: [...data[key], v] })} options={data.people.filter(p => !data[key].includes(p.userId)).map(p => ({ value: p.userId, label: p.name }))} />}</span></div>);
+      <span className="pay-seats">{now[key].map(id => <button key={id} className="chip on" disabled={off} aria-label={`Take ${name(id)} off`} onClick={() => edit({ [key]: now[key].filter(x => x !== id) })}>{name(id)} ×</button>)}
+        {data.canEdit && <Picker value="" label={`Add: ${title}`} placeholder="Add…" onChange={v => v && edit({ [key]: [...now[key], v] })} options={data.people.filter(p => !now[key].includes(p.userId)).map(p => ({ value: p.userId, label: p.name }))} />}</span></div>);
   return (
     <Card title="Who decides">
-      {alert}
       {!data.canEdit && <p className="muted">Only the owner can change these.</p>}
       {list('reviewers', 'Reviews statements', 'Confirms entries, ticks attendance, marks the month reviewed.')}
       {list('approvers', 'Approves statements', 'Approves pay, and sets people up and their rates. The owner always can.')}
       <div className="setting"><span><strong>Yearly ceiling for all plan pay</strong><br /><span className="small muted">A warning goes out from 90% of it. Past it, an approver has to confirm each new entry.</span></span>
-        <span className="add-row"><input type="number" min="0" value={ceiling ?? (data.ceiling || '')} disabled={off} aria-label="Yearly ceiling" onChange={e => setCeiling(e.target.value)} />
-          <button className="btn small" disabled={off || ceiling === null} onClick={async () => { await put({ ceiling }); setCeiling(null); }}>Save</button></span></div>
+        <span className="add-row"><input type="number" min="0" value={now.ceiling} disabled={off} aria-label="Yearly ceiling" onChange={e => edit({ ceiling: e.target.value })} /></span></div>
       <div className="setting"><span><strong>Pay year starts in</strong><br /><span className="small muted">Used for yearly limits and the year's total.</span></span>
-        <Select value={String(data.yearStart)} disabled={off} aria-label="Pay year starts in" onChange={e => put({ yearStart: Number(e.target.value) })}>{MONTHS.map((m, i) => <option key={m} value={String(i + 1)}>{m}</option>)}</Select></div>
+        <Select value={String(now.yearStart)} disabled={off} aria-label="Pay year starts in" onChange={e => edit({ yearStart: Number(e.target.value) })}>{MONTHS.map((m, i) => <option key={m} value={String(i + 1)}>{m}</option>)}</Select></div>
+      {data.canEdit && <SaveBar dirty={dirty} working={working} saved={saved} problem={alert} onSave={saveAll} onUndo={() => setD({})} />}
     </Card>
   );
 }
@@ -352,32 +396,40 @@ function Deciders() {
 interface RateRow { id: number; item: string; userId: string | null; who: string; rate: number | null; cap: number | null; from: string; by: string; at: string }
 function Rates({ o }: { o: Office }) {
   const { data, error, reload } = useLoad(() => api<{ canEdit: boolean; rates: RateRow[]; people: { userId: string; name: string }[] }>('/hub/pay/rates'), []);
-  const [f, setF] = useState({ item: '', userId: '', rate: '', cap: '', from: o.today });
+  const [f, setF] = useState({ item: '', userId: '', rate: '', cap: '', from: o.today.slice(0, 7) + '-01' });
   const [paste, setPaste] = useState<string | null>(null);
   const { working, save, alert } = useSave();
-  const [bad, setBad] = useState('');
+  const [done, setDone] = useState('');
+  const typed = paste !== null ? !!paste.trim() : !!(f.item || f.rate);
+  useUnsaved(typed, 'the rates');
   if (error) return <ErrorBox error={error} retry={reload} />;
   if (!data) return <Loading />;
   const items = o.items.filter(i => i.key !== 'adjustment' && i.key !== 'office_bonus'), picked = items.find(i => i.key === f.item);
-  const send = async (rates: unknown[]) => { if (await save(() => api('/hub/pay/rates', { method: 'POST', json: { rates } }))) { setF(x => ({ ...x, item: '', rate: '', cap: '' })); setPaste(null); reload(); } };
-  const sendPaste = () => {
-    setBad('');
-    const rows = [];
-    for (const line of (paste || '').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))) {
-      const [name, rate, cap] = line.split(/[,\t]/).map(s => s.trim());
-      const item = items.find(i => i.key === name || i.name.toLowerCase() === name.toLowerCase());
-      if (!item || !rate || isNaN(Number(rate)) || (cap && isNaN(Number(cap)))) { setBad(`This line was not understood: ${line}`); return; }
-      rows.push({ item: item.key, rate, cap: cap || null, from: f.from });
-    }
-    if (rows.length) send(rows);
+  const send = async (rates: unknown[]) => { setDone(''); if (await save(() => api('/hub/pay/rates', { method: 'POST', json: { rates } }))) { setF(x => ({ ...x, item: '', rate: '', cap: '' })); setPaste(null); setDone(`Saved ${rates.length === 1 ? 'the rate' : `${rates.length} rates`}`); reload(); } };
+  const read = paste === null ? null : readPlan(paste, items, f.from);
+  const sendPaste = async () => {
+    if (!read || read.bad.length) return;
+    setDone('');
+    // Rates that are already set just so are left alone, so saving the same list twice adds nothing
+    const rates = read.rates.filter(r => { const was = data.rates.find(x => x.item === r.item && !x.userId && x.from <= r.from); return !was || was.rate !== Number(r.rate) || (was.cap ?? null) !== (r.cap == null ? null : Number(r.cap)); });
+    let skipped = '';
+    if (await save(async () => {
+      if (rates.length) await api('/hub/pay/rates', { method: 'POST', json: { rates } });
+      if (Object.keys(read.plan).length) await api('/hub/pay/plan', { method: 'PUT', json: read.plan });
+      if (Object.keys(read.who).length) {
+        if ((await api<Who>('/hub/pay/settings')).canEdit) await api('/hub/pay/settings', { method: 'PUT', json: read.who });
+        else skipped = ' The yearly ceiling and the pay year were left as they are: only the owner can change them.';
+      }
+    })) { setPaste(null); setDone(`Saved ${read.rates.length} rates and ${read.figures.length} plan figures.${skipped}`); }
+    reload();
   };
   const current = (key: string) => data.rates.find(r => r.item === key && !r.userId && r.from <= o.today);
   const per = (key: string) => { const p = items.find(i => i.key === key)?.per; return p ? `${p[0] === 'rep' ? '' : `for each ${p[0]}`}${p[1] === 'ever' ? '' : ` a ${p[1]}`}`.trim() : ''; };
   const show = (r: RateRow) => { const i = items.find(x => x.key === r.item); return r.rate == null ? 'Same as everyone' : rateText({ unit: i?.unit || 'each', rate: r.rate }); };
   return (
     <>
-      {data.canEdit && <Card title="Set a rate" action={<button className="btn small ghost" onClick={() => setPaste(p => p === null ? '' : null)}>{paste === null ? 'Paste several' : 'One at a time'}</button>}>
-        {alert}{bad && <div className="alert" role="alert">{bad}</div>}
+      {data.canEdit && <Card title="Set a rate" action={<button className="btn small ghost" onClick={() => setPaste(p => p === null ? '' : null)}>{paste === null ? 'Paste the plan' : 'One at a time'}</button>}>
+        {alert}
         <div className="logcall">
           <div className="two">
             <label>Starts on<DateField value={f.from} onChange={v => v && setF(x => ({ ...x, from: v }))} required aria-label="Starts on" /></label>
@@ -386,8 +438,11 @@ function Rates({ o }: { o: Office }) {
               <label>Who<Select value={f.userId} onChange={e => setF(x => ({ ...x, userId: e.target.value }))} aria-label="Who"><option value="">Everyone</option>{data.people.map(p => <option key={p.userId} value={p.userId}>Only {p.name}</option>)}</Select></label></>}
             {paste === null && picked?.per && <label>Most that are paid, {per(picked.key)}<input type="number" min="0" step="1" value={f.cap} placeholder="No limit" onChange={e => setF(x => ({ ...x, cap: e.target.value }))} /></label>}
           </div>
-          {paste !== null && <label>One line each: item, rate, limit<textarea rows={8} value={paste} onChange={e => setPaste(e.target.value)} placeholder="Ring visit, 10, 2" /></label>}
-          <div className="row-end"><button className="btn primary" disabled={working || (paste === null ? !f.item : !paste.trim())} onClick={() => paste === null ? send([{ ...f, userId: f.userId || null }]) : sendPaste()}>Save</button></div>
+          {paste !== null && <label>The whole plan, one line each: item, rate, limit<textarea rows={8} value={paste} onChange={e => setPaste(e.target.value)} placeholder="Ring visit, 10, 2" /></label>}
+          {read && !!paste?.trim() && (read.bad.length ? <div className="alert" role="alert">Nothing is saved until these are put right:{read.bad.slice(0, 5).map((b, i) => <div key={i}>{b}</div>)}</div>
+            : <div className="note">{read.rates.length} rates, starting {fmtDate(read.rates[0]?.from || f.from)}{read.figures.length > 0 && <>, and:<br />{read.figures.map(([k, v]) => <div key={k}>{k}: <strong>{v}</strong></div>)}</>}</div>)}
+          <div className="row-end"><span className="small muted" role="status">{working ? 'Saving…' : paste !== null ? !paste.trim() && 'Paste your list above, then save' : !f.item ? done || 'Pick an item first, then save' : ''}</span>
+            <button className="btn primary" disabled={working || (paste === null ? !f.item : !paste.trim() || !!read?.bad.length)} onClick={() => paste === null ? send([{ ...f, userId: f.userId || null }]) : sendPaste()}>Save</button></div>
           <p className="tiny muted">A new rate applies from its start date. Reviewed and approved months never change.</p>
         </div>
       </Card>}
