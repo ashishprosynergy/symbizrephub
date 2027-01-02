@@ -861,6 +861,33 @@ ALTER TABLE pay_entries ADD COLUMN IF NOT EXISTS ask TEXT;
 ALTER TABLE pay_reps ADD COLUMN IF NOT EXISTS starts_on DATE;
 ALTER TABLE pay_reps ADD COLUMN IF NOT EXISTS mileage_rate NUMERIC(8,4);
 
+-- Rep meetings: the check-in code, and who Google Meet says was there (src/hub/attend.js)
+CREATE TABLE IF NOT EXISTS pay_meetings (
+  met_on      DATE PRIMARY KEY,
+  code        TEXT,
+  code_until  TIMESTAMPTZ,
+  opened_by   TEXT,
+  told        BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE TABLE IF NOT EXISTS pay_meet_people (
+  ref         TEXT PRIMARY KEY,
+  conference  TEXT NOT NULL,
+  met_on      DATE NOT NULL,
+  kind        TEXT NOT NULL,
+  google_id   TEXT,
+  name        TEXT,
+  minutes     INTEGER NOT NULL DEFAULT 0,
+  user_id     TEXT,
+  ignored     BOOLEAN NOT NULL DEFAULT FALSE,
+  counted     BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE INDEX IF NOT EXISTS idx_pay_meet_people_day ON pay_meet_people (met_on);
+CREATE TABLE IF NOT EXISTS pay_meet_ids (
+  google_id   TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  set_by      TEXT
+);
+
 -- What src/hub/payrun.js reads each night and works pay out from
 CREATE TABLE IF NOT EXISTS pay_members (
   contact_id  TEXT PRIMARY KEY,

@@ -47,6 +47,8 @@ async function run() {
   if (await books.configured().catch(() => false)) await step('books', () => books.makeBills({ budgetMs: 12000 }));
   // On the 1st: last month's pay statements are ready to review
   await step('pay month', () => require('../../src/hub/pay').monthStart());
+  // Who was at the rep meeting, once Google Meet's list is complete
+  await step('rep meeting', () => require('../../src/hub/attend').readMeet());
   // Anything a step above queued gets its chance now, not in 15 minutes
   await step('outbox again', () => reminders.flushOutbox({ budgetMs: 4000 }));
 }

@@ -73,7 +73,11 @@ async function proofOf(e, U, payrun) {
     title = 'New ring';
     const x = await one('SELECT * FROM pay_rings WHERE ring_id = $1', [a]);
     if (x) { add('Ring', x.ring_name); add('Started', U.day(x.launched_on)); add('Checked', U.day(x.checked_on)); add('Paying members', x.paying); }
-  } else if (kind === 'meeting') { title = 'Attendance'; add('Meeting on', a); } else if (kind === 'recruit') title = 'Recruit'; else if (kind === 'year') title = 'Year-end figures'; else if (['reps', 'start'].includes(kind)) title = 'Region figures';
+  } else if (kind === 'meeting') {
+    title = 'Attendance'; add('Meeting on', a);
+    for (const p of e.item === 'rep_meeting' ? await query('SELECT * FROM pay_meet_people WHERE met_on = $1 AND user_id = $2', [a, e.user_id]) : []) add('On Google Meet', `As ${p.name || 'a guest'}, ${p.minutes} minutes`);
+    if (e.entered_by === e.user_id) add('Sent in by', await name(e.user_id));
+  } else if (kind === 'recruit') title = 'Recruit'; else if (kind === 'year') title = 'Year-end figures'; else if (['reps', 'start'].includes(kind)) title = 'Region figures';
   else { title = e.proof === 'office' ? 'Added by the office' : 'Entered by hand'; add('Entered by', await name(e.entered_by)); add('Miles', e.miles); }
   if (!rows.some(x => x.label === 'Notes')) add('Note', e.note);
   if (e.decided_by) add('Checked by', await name(e.decided_by));

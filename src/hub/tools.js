@@ -1055,7 +1055,7 @@ function mount(r, deps) {
   /** Google Meet for hub meetings: the script for the meetings account, and whether it is connected */
   r.get('/hub/leadership/meet', ...lead('admin'), wrap(async (req, res) => {
     const s = await gmeet.state();
-    res.json({ connected: !!(s && s.url), email: (s && s.email) || '', since: (s && s.at) || null, script: await gmeet.scriptSource() });
+    res.json({ connected: !!(s && s.url), email: (s && s.email) || '', since: (s && s.at) || null, script: await gmeet.scriptSource(), manifest: gmeet.MANIFEST, reads: ((s && s.version) || 1) >= 2 });
   }));
   r.put('/hub/leadership/meet', ...lead('admin'), wrap(async (req, res) => {
     try {

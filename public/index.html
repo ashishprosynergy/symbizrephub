@@ -12328,6 +12328,9 @@ function vMyPay(){
       <div><span>${esc(d.monthName)}</span><strong>${payMoney(d.total)}</strong><em>${stand}</em></div>
       <div><span>Waiting</span><strong>${payMoney(d.waiting)}</strong><em>${d.waitingCount ? `${d.waitingCount} for the office to confirm` : 'Nothing waiting'}${d.held ? `. ${payMoney(d.held)} on hold` : ''}</em></div>
       <div><span>${esc(d.yearName)} so far</span><strong>${payMoney(d.yearTotal)}</strong><em>through ${esc(d.monthName)}</em></div></div>
+    ${d.active && d.items.some(i => i.key === 'rep_meeting' && i.mode !== 'off') ? `<div class="section-head sub-head"><div><h3>Rep meeting</h3></div></div>
+      <div class="btnrow"><button class="btn" onclick="payMeeting()">I was at a rep meeting</button></div>
+      <div class="row-sub" style="margin:8px 0 14px">On Google Meet with your own account you are counted automatically, soon after the meeting. Use this if you joined by phone, on someone else's account, on a shared screen or on Zoom.</div>` : ''}
     ${can.length ? `<div class="section-head sub-head"><div><h3>Log something</h3></div></div>
       <div class="btnrow pay-log">${can.map(i => `<button class="btn" onclick="payLog('${i.key}')">${esc(i.name)}</button>`).join('')}</div>
       <div class="row-sub" style="margin:8px 0 14px">Calls, visits and leads you log anywhere in Rep Hub count here by themselves. Mileage goes in <a href="#" onclick="event.preventDefault();openExpense('mileage')">Mileage</a>.</div>` : ''}
@@ -12347,6 +12350,31 @@ function vMyPay(){
     <div class="card" style="padding:2px 14px">${show.map(i => `<div class="row pay-row"><div class="row-main" style="min-width:0"><div class="row-title">${esc(i.name)}</div>
         <div class="row-sub">${i.mode === 'track' ? 'Tracked only, not paid' : i.mode === 'off' ? 'Off now' : payRate(i)}${i.limit && i.mode !== 'track' ? ` · up to ${esc(i.limit)}` : ''}${i.auto ? ' · added for you' : ''}</div></div>
       <div class="pay-side"><strong>${i.mode === 'track' ? '' : payMoney(i.amount)}</strong><span class="row-sub">${i.logged} logged${i.over ? `, ${i.over} past the limit` : ''}</span></div></div>`).join('') || '<div class="empty">No rates are set yet.</div>'}</div>`;
+}
+/** In, whatever they joined with: the code read out in the meeting, or a request the office confirms */
+async function payMeeting(){
+  openModal(`<h3>Rep meeting</h3>${skeleton(3)}`);
+  let who = []; try{ who = (await API.call('/hub/pay/mine/meeting')).people; }catch(e){ /* they can still type a name */ }
+  openModal(`<h3>Rep meeting</h3><form onsubmit="payMeetingSave(event)">
+    <div class="field"><label>Code read out in the meeting</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6 digits" oninput="payMeetingShow(this.form)"></div>
+    <div class="field" data-f="date"><label>No code? Meeting date</label><input type="date" name="date" max="${esc(myPay.data.today)}" value="${esc(myPay.data.today)}"></div>
+    <div class="field"><label>How did you join?</label><select name="how" required onchange="payMeetingShow(this.form)"><option value="">Pick one</option><option value="account">On someone else's account</option><option value="phone">By phone</option><option value="shared">Sharing a screen</option><option value="zoom">On Zoom</option><option value="own">On my own account</option></select></div>
+    <div class="field" data-f="whose" hidden><label>Whose account, or who with?</label><select name="whose" onchange="payMeetingShow(this.form)"><option value="">Pick a person</option>${who.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}<option value="other">Someone else</option></select></div>
+    <div class="field" data-f="whoseName" hidden><label>Their name</label><input name="whoseName" maxlength="80"></div>
+    <div class="field"><label>Anything the office should know?</label><input name="note" maxlength="300"></div>
+    <div id="payErr" role="alert" style="display:none;color:var(--rust);font-size:13px;margin-bottom:8px"></div>
+    <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button><button type="submit" class="btn primary">Send to the office</button></div></form>`);
+}
+function payMeetingShow(f){
+  const code = fv(f, 'code').trim(), how = fv(f, 'how'), w = how === 'account' || how === 'shared', show = (k, on) => { f.querySelector(`[data-f=${k}]`).hidden = !on; };
+  show('date', !code); show('whose', w); show('whoseName', w && fv(f, 'whose') === 'other');
+  f.querySelector('[type=submit]').textContent = code ? 'Check in' : 'Send to the office';
+}
+async function payMeetingSave(ev){
+  ev.preventDefault(); const f = ev.target, btn = f.querySelector('[type=submit]'), err = document.getElementById('payErr'); btn.disabled = true;
+  const b = Object.fromEntries(['code','date','how','whose','whoseName','note'].map(k => [k, fv(f, k)])); if(b.whose === 'other') b.whose = '';
+  try{ const r = await API.call('/hub/pay/mine/meeting', { method: 'POST', body: JSON.stringify(b) }); closeModal(); toast(r.counted ? 'You are checked in' : 'Sent to the office to confirm'); payLoad(''); }
+  catch(e){ btn.disabled = false; err.style.display = 'block'; err.textContent = e.message || 'Could not send it'; }
 }
 /** What an entry was paid on, read from where it is kept */
 async function payProof(id){

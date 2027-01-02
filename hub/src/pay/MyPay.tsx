@@ -17,11 +17,13 @@ export function MyPay() {
   const [editing, setEditing] = useState<PayEntry | null>(null);
   const [done, setDone] = useState('');
   const [problem, setProblem] = useState('');
+  const [meeting, setMeeting] = useState(false);
   if (error) return <div className="page"><ErrorBox error={error} retry={reload} /></div>;
   if (!data) return busy ? <Loading /> : null;
   if (data.onPlan === false) return <div className="page empty"><h1>My pay</h1><p className="muted">You are not on performance pay yet. Once the office sets you up, this page shows what each item pays, what you have logged, and your statement for each month.</p></div>;
   const current = data.month === data.today.slice(0, 7);
   const canLog = data.items.filter(i => i.enter && i.mode !== 'off');
+  const meets = data.active && data.items.some(i => i.key === 'rep_meeting' && i.mode !== 'off');
   const remove = async (e: PayEntry) => {
     if (!window.confirm(`Remove this ${e.name.toLowerCase()} on ${fmtDate(e.date)}?`)) return;
     setProblem('');
@@ -50,6 +52,11 @@ export function MyPay() {
       </div>
       {data.statement.note && data.statement.status === 'open' && <div className="note">Sent back by the office: {data.statement.note}</div>}
 
+      {meets && <Card title="Rep meeting" action={meeting ? <button className="btn small ghost" onClick={() => setMeeting(false)}>Close</button> : undefined}>
+        {meeting ? <MeetingForm today={data.today} onSaved={text => { setMeeting(false); setDone(text); if (current) reload(); else setMonth(''); }} />
+          : <div className="pay-log"><button className="btn" onClick={() => { setDone(''); setMeeting(true); }}>I was at a rep meeting</button></div>}
+        <p className="tiny muted">On Google Meet with your own account you are counted automatically, soon after the meeting. Use this if you joined by phone, on someone else&apos;s account, on a shared screen or on Zoom.</p>
+      </Card>}
       {canLog.length > 0 && data.active && (
         <Card title="Log something" action={logging !== null ? <button className="btn small ghost" onClick={() => setLogging(null)}>Close</button> : undefined}>
           {logging === null
@@ -132,6 +139,33 @@ function Proof({ id }: { id: number }) {
   return <div className="proof"><strong>{data.title}</strong>
     {data.rows.length ? <dl>{data.rows.map((r, i) => <div key={i}><dt>{r.label}</dt><dd>{/^\d{4}-\d{2}-\d{2}$/.test(r.value) ? fmtDate(r.value) : r.value}</dd></div>)}</dl> : <p className="muted">Nothing more is recorded for this one.</p>}
     {data.links.length > 0 && <p className="pay-acts">{data.links.map(l => <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}</p>}</div>;
+}
+
+const JOINED: [string, string][] = [['account', 'On someone else’s account'], ['phone', 'By phone'], ['shared', 'Sharing a screen'], ['zoom', 'On Zoom'], ['own', 'On my own account']];
+/** In, whatever they joined with: the code read out in the meeting, or a request the office confirms */
+function MeetingForm({ today, onSaved }: { today: string; onSaved: (text: string) => void }) {
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  const [f, setF] = useState<Record<string, string>>({ date: today, code: '', how: '', whose: '' });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const set = (k: string) => (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value }));
+  useEffect(() => { api<{ people: { id: string; name: string }[] }>('/hub/pay/mine/meeting').then(r => setPeople(r.people)).catch(e => setProblem(e.message)); }, []);
+  const withWho = f.how === 'account' || f.how === 'shared';
+  return (
+    <form className="logcall" onSubmit={async e => { e.preventDefault(); setBusy(true); setProblem('');
+      try { const r = await api<{ counted: boolean }>('/hub/pay/mine/meeting', { method: 'POST', json: { ...f, whose: f.whose === 'other' ? '' : f.whose } }); onSaved(r.counted ? 'You are checked in to the rep meeting.' : 'Sent to the office to confirm.'); } catch (x) { setProblem((x as Error).message); setBusy(false); } }}>
+      {problem && <div className="alert" role="alert">{problem}</div>}
+      <div className="two">
+        <label>Code read out in the meeting<input value={f.code} onChange={set('code')} inputMode="numeric" autoComplete="one-time-code" maxLength={7} placeholder="6 digits" /></label>
+        {!f.code && <label>No code? Meeting date<DateField value={f.date} onChange={v => setF(x => ({ ...x, date: v }))} required aria-label="Meeting date" /></label>}
+        <label>How did you join?<Select value={f.how} onChange={set('how')} required aria-label="How did you join"><option value="">Pick one</option>{JOINED.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></label>
+        {withWho && <label>{f.how === 'account' ? 'Whose account?' : 'Who with?'}<Select value={f.whose} onChange={set('whose')} required={f.how === 'account'} aria-label={f.how === 'account' ? 'Whose account' : 'Who with'}><option value="">Pick a person</option>{people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="other">Someone else</option></Select></label>}
+        {withWho && f.whose === 'other' && <label>Their name<input value={f.whoseName || ''} onChange={set('whoseName')} required maxLength={80} /></label>}
+      </div>
+      <label>Anything the office should know?<input value={f.note || ''} onChange={set('note')} maxLength={300} /></label>
+      <div className="row-end"><button className="btn primary" disabled={busy}>{busy ? 'Sending…' : f.code ? 'Check in' : 'Send to the office'}</button></div>
+    </form>
+  );
 }
 
 const OUTCOMES = ['Connected', 'No answer', 'Left voicemail', 'Rescheduled'];

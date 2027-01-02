@@ -148,18 +148,22 @@ function Attendance({ today, items }: { today: string; items: { key: string; nam
   const [item, setItem] = useState('rep_meeting');
   const [sheet, setSheet] = useState('');
   const [found, setFound] = useState<Found | null>(null);
-  const { data, error, reload } = useLoad(() => api<{ people: { userId: string; name: string; here: boolean; locked: boolean }[] }>(`/hub/pay/attendance?date=${date}&item=${item}`), [date, item]);
+  const { data, error, reload } = useLoad(() => api<{ people: { userId: string; name: string; here: boolean; waiting: boolean; note: string; locked: boolean }[] }>(`/hub/pay/attendance?date=${date}&item=${item}`), [date, item]);
   const { working, save, alert } = useSave();
   return (
-    <Card title="Who was at the meeting">
-      {alert}{error && <ErrorBox error={error} retry={reload} />}
+    <>
+    <Card title="Which meeting">
       <div className="logcall two">
         <label>Meeting date<DateField value={date} onChange={v => v && setDate(v)} required aria-label="Meeting date" /></label>
         <label>Counts as<Select value={item} onChange={e => setItem(e.target.value)} aria-label="Counts as">{items.map(i => <option key={i.key} value={i.key}>{i.name}</option>)}</Select></label>
       </div>
+    </Card>
+    {item === 'rep_meeting' && <GoogleList date={date} onChanged={reload} />}
+    <Card title="Who was at the meeting">
+      {alert}{error && <ErrorBox error={error} retry={reload} />}
       {data && !data.people.length && <p className="muted">Nobody on the plan has this item.</p>}
       {data?.people.map(p => (
-        <div className="setting" key={p.userId}><span>{p.name}{p.locked && <span className="small muted"> (cannot be changed by you here)</span>}</span>
+        <div className="setting" key={p.userId}><span>{p.name}{p.locked && <span className="small muted"> (cannot be changed by you here)</span>}{p.waiting && <> <span className="tag status warn">Waiting</span></>}{p.note && <><br /><span className="small muted">{p.note}</span></>}</span>
           <label className="switch"><input type="checkbox" checked={p.here} disabled={working || p.locked} aria-label={`${p.name} was there`}
             onChange={async e => { const here = e.target.checked; await save(() => api('/hub/pay/attendance', { method: 'PUT', json: { date, item, userId: p.userId, here } })); reload(); }} /> Was there</label></div>))}
       <form className="logcall" onSubmit={async e => { e.preventDefault(); if (await save(async () => setFound(await api<Found>('/hub/pay/attendance/import', { method: 'POST', json: { date, item, text: sheet } })))) { setSheet(''); reload(); } }}>
@@ -171,6 +175,79 @@ function Attendance({ today, items }: { today: string; items: { key: string; nam
       </form>
       {found && <div className="note" role="status">{found.ticked.length ? `Ticked: ${found.ticked.join(', ')}. ` : 'Nobody on the plan was on it. '}{found.skipped.length > 0 && `Not ticked: ${found.skipped.join(', ')}. `}{found.others.length > 0 && `Not on the plan, or not recognized: ${found.others.join(', ')}.`}</div>}
     </Card>
+    </>
+  );
+}
+
+interface Seen { key: string; name: string; kind: 'signed' | 'guest' | 'phone'; minutes: number; userId: string | null; ignored: boolean; short: boolean; suggest: string | null }
+interface Google { date: string; today: string; canSetUp: boolean; connected: boolean; reads: boolean; link: string; minMinutes: number; day: number | null; readAt: string | null; problem: string;
+  code: { code: string; until: string } | null; reps: { id: string; name: string }[]; people: Seen[] }
+const KIND = { signed: 'Google account', guest: 'Guest, typed their own name', phone: 'Phone call' };
+const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** The check-in code, and who Google Meet says was there, with anyone it could not place */
+function GoogleList({ date, onChanged }: { date: string; onChanged: () => void }) {
+  const { data: d, error, reload } = useLoad(() => api<Google>(`/hub/pay/attendance/google?date=${date}`), [date]);
+  const { working, save, alert } = useSave();
+  const [told, setTold] = useState('');
+  const again = () => { reload(); onChanged(); };
+  if (error) return <ErrorBox error={error} retry={reload} />;
+  if (!d) return <Loading />;
+  const open = d.people.filter(p => !p.userId && !p.ignored), rest = d.people.filter(p => p.userId || p.ignored);
+  return (
+    <>
+      <Card title="Check-in code">
+        {alert}
+        {d.code ? <><p className="pay-code" aria-label="Code">{d.code.code.slice(0, 3)} {d.code.code.slice(3)}</p>
+          <p className="muted">Read it out in today&apos;s meeting. Reps type it on My pay. It works until {new Date(d.code.until).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.</p>
+          <button className="btn" disabled={working} onClick={async () => { await save(() => api('/hub/pay/attendance/code', { method: 'DELETE' })); reload(); }}>Stop the code</button></>
+          : <><p className="muted">For anyone on a phone, a shared screen, someone else&apos;s account or Zoom. Show it during the meeting only, and read it out near the end.</p>
+            <button className="btn primary" disabled={working} onClick={async () => { await save(() => api('/hub/pay/attendance/code', { method: 'POST', json: {} })); reload(); }}>Show a code for today&apos;s meeting</button></>}
+      </Card>
+      <Card title="From Google Meet" action={d.connected && d.link ? <button className="btn small" disabled={working} onClick={async () => { setTold('');
+        await save(async () => { const r = await api<{ meetings: number; counted: number; toMatch: number }>('/hub/pay/attendance/read', { method: 'POST', json: {} }); setTold(r.meetings ? `Read ${r.meetings} ${r.meetings === 1 ? 'call' : 'calls'}: ${r.counted} counted, ${r.toMatch} to match.` : 'Nothing new since the last time.'); }); again(); }}>{working ? 'Reading…' : 'Read now'}</button> : undefined}>
+        {told && <div className="note" role="status">{told}</div>}
+        {d.problem && <div className="alert" role="alert">{d.problem}</div>}
+        {(!d.connected || !d.reads) && <p className="muted">Not reading attendance yet. An admin sets it up once in Leadership, Settings, Google Meet.</p>}
+        {d.connected && d.reads && !d.link && <p className="muted">Enter the rep meeting&apos;s Google Meet link below to start.</p>}
+        {d.link && !d.people.length && <p className="muted">Nobody on Google&apos;s list for this date. It is read about 20 minutes after the meeting ends, and Google keeps it for 30 days.</p>}
+        {open.length > 0 && <h3>Who were they?</h3>}
+        {open.map(p => <Match key={p.key} p={p} reps={d.reps} date={date} done={again} />)}
+        {rest.length > 0 && <h3>Matched</h3>}
+        {rest.map(p => <Match key={p.key} p={p} reps={d.reps} date={date} done={again} />)}
+        {d.canSetUp && <MeetSetup key={d.link + d.minMinutes + d.day} d={d} done={reload} />}
+      </Card>
+    </>
+  );
+}
+function Match({ p, reps, date, done }: { p: Seen; reps: Google['reps']; date: string; done: () => void }) {
+  const settled = !!p.userId || p.ignored;
+  const [edit, setEdit] = useState(false);
+  const [who, setWho] = useState(p.userId || p.suggest || '');
+  const [remember, setRemember] = useState(false);
+  const { working, save, alert } = useSave();
+  const put = async (userId: string) => { if (await save(() => api('/hub/pay/attendance/google', { method: 'PUT', json: { date, key: p.key, userId, remember } }))) { setEdit(false); done(); } };
+  return (
+    <div className="setting meet-row">
+      <span><strong>{p.name || 'No name'}</strong><br /><span className="small muted">{KIND[p.kind]}, {p.minutes} minutes{p.short ? ', too short to count by itself' : ''}</span>{alert}</span>
+      {settled && !edit ? <span>{p.ignored ? <span className="muted">Not a rep</span> : reps.find(r => r.id === p.userId)?.name || 'A rep'} <button className="linkish small" aria-label={`Change who ${p.name || 'this'} was`} onClick={() => setEdit(true)}>Change</button></span>
+        : <span className="meet-pick"><Select value={who} onChange={e => setWho(e.target.value)} aria-label={`Who ${p.name || 'this'} was`}><option value="">Pick a rep</option>{reps.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
+          {p.kind === 'signed' && <label className="check small"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Always this person</label>}
+          <span className="pay-acts"><button className="btn small primary" disabled={working || !who} onClick={() => put(who)}>Count</button><button className="btn small" disabled={working} onClick={() => put('')}>Not a rep</button></span></span>}
+    </div>
+  );
+}
+function MeetSetup({ d, done }: { d: Google; done: () => void }) {
+  const [f, setF] = useState({ link: d.link, minMinutes: String(d.minMinutes), day: d.day == null ? '' : String(d.day) });
+  const { working, save, alert } = useSave();
+  return (
+    <form className="logcall" onSubmit={async e => { e.preventDefault(); if (await save(() => api('/hub/pay/attendance/setup', { method: 'PUT', json: f }))) done(); }}>
+      <h3>Which meeting to read</h3>{alert}
+      <label>Google Meet link of the rep meeting<input value={f.link} onChange={e => setF({ ...f, link: e.target.value })} placeholder="https://meet.google.com/abc-defg-hij" /></label>
+      <div className="two"><label>Count someone after (minutes)<input type="number" min="1" max="240" value={f.minMinutes} onChange={e => setF({ ...f, minMinutes: e.target.value })} required /></label>
+        <label>Meeting day<Select value={f.day} onChange={e => setF({ ...f, day: e.target.value })} aria-label="Meeting day"><option value="">Any day</option>{WEEK.map((w, i) => <option key={w} value={i}>{w}</option>)}</Select></label></div>
+      <p className="small muted">The meeting has to be on the connected account&apos;s calendar. Use a link that is only for rep meetings.</p>
+      <div className="row-end"><button className="btn" disabled={working}>Save</button></div>
+    </form>
   );
 }
 

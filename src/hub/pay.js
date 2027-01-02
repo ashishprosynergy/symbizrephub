@@ -692,10 +692,11 @@ function mount(r, { wrap, netlifySite }) {
     const item = meetingItem(String(req.query.item || 'rep_meeting')), date = String(req.query.date || today());
     if (!isDay(date)) throw no(400, 'Pick a date');
     const [reps, rows, names] = await Promise.all([query('SELECT * FROM pay_reps WHERE active = TRUE'),
-      query('SELECT user_id, statement_id FROM pay_entries WHERE proof_ref = $1 AND item = $2', [`meeting:${date}`, item.key]), nameMap()]);
+      query('SELECT user_id, statement_id, state, needs_ok, office_note, note, ok_reason FROM pay_entries WHERE proof_ref = $1 AND item = $2', [`meeting:${date}`, item.key]), nameMap()]);
     const had = new Map(rows.map(x => [x.user_id, x]));
     res.json({ date, item: item.key, people: reps.map(repOut).filter(x => ruleFor(x, item).mode !== 'off' || had.has(x.userId))
-      .map(x => ({ userId: x.userId, name: names[x.userId] || '', here: had.has(x.userId), locked: !!had.get(x.userId)?.statement_id || x.userId === req.user.id }))
+      .map(x => ({ userId: x.userId, name: names[x.userId] || '', here: had.has(x.userId) && !had.get(x.userId).needs_ok && !had.get(x.userId).office_note,
+        waiting: !!had.get(x.userId)?.needs_ok, note: [had.get(x.userId)?.note, had.get(x.userId)?.ok_reason, had.get(x.userId)?.office_note].filter(Boolean).join('. '), locked: !!had.get(x.userId)?.statement_id || x.userId === req.user.id }))
       .sort((a, b) => a.name.localeCompare(b.name)) });
   }));
   r.put('/hub/pay/attendance', ...guard('review'), run(async (req, res) => {
@@ -706,7 +707,10 @@ function mount(r, { wrap, netlifySite }) {
     const mode = ruleFor(rep, item).mode;
     if (b.here) {
       if (mode === 'off') throw no(400, `${item.name} is switched off for this person`);
-      await addEntry(rep.userId, { item: item.key, date: b.date, proof: 'meeting', ref: `meeting:${b.date}`, mode, decidedBy: req.user.id }, req.user.id, req.ip);
+      const had = await one('SELECT ok_reason FROM pay_entries WHERE user_id = $1 AND item = $2 AND proof_ref = $3', [rep.userId, item.key, `meeting:${b.date}`]);
+      if (had?.ok_reason === PAST && !req.pay.approve) throw no(403, 'Past the yearly ceiling, a pay approver has to confirm it');
+      if (item.key === 'rep_meeting') await require('./attend').credit(rep, b.date, { note: had ? '' : 'Ticked by the office', by: req.user.id, ip: req.ip, office: true, approve: req.pay.approve });
+      else await addEntry(rep.userId, { item: item.key, date: b.date, proof: 'meeting', ref: `meeting:${b.date}`, mode, decidedBy: req.user.id }, req.user.id, req.ip);
     } else {
       const e = await one('SELECT * FROM pay_entries WHERE user_id = $1 AND item = $2 AND proof_ref = $3', [rep.userId, item.key, `meeting:${b.date}`]);
       if (e) await removeEntry(e, req);
@@ -823,9 +827,10 @@ function mount(r, { wrap, netlifySite }) {
   }));
 
   require('./payproof').mount(r, { auth, wrap });
+  require('./attend').mount(r, { guard, run, notSelf, onPlan });
   require('./payrun').mount(r, { guard, run, notSelf, onPlan, monthParam, netlifySite });
 }
 
-module.exports = { conf, lowCash, repOf, repOut, ruleFor, itemBy, settle, addEntry, reprice, spentIn, yearOf, nameMap, notify, rateAt, loadRates, monthOf, entryOut, quietly,
+module.exports = { PAST, conf, lowCash, repOf, repOut, ruleFor, itemBy, settle, addEntry, reprice, spentIn, yearOf, nameMap, notify, rateAt, loadRates, monthOf, entryOut, quietly,
   util: { clean, long, day, isDay, isMonth, today, cents, sum, addDays, nextMonth, monthName, money, parse, esc, no, businessDays },
   mount, accessOf, fromActivity, noteAdded, fromLead, leadDecided, monthStart, ITEMS, SEATS, _businessDays: businessDays, _rateAt: rateAt };

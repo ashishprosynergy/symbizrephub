@@ -173,12 +173,13 @@ export function LeadershipSettings({ tab }: { tab: SettingsTab }) {
 
 /** Google Meet for hub meetings (Jeremy, 16 Dec): a short script in the Symbiz meetings account makes each meeting's link */
 function GoogleMeet() {
-  type Info = { connected: boolean; email: string; since: string | null; script: string };
+  type Info = { connected: boolean; email: string; since: string | null; script: string; manifest: string; reads: boolean };
   const info = useLoad(() => api<Info>('/hub/leadership/meet'), []);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copied2, setCopied2] = useState(false);
   async function connect(off = false) {
     setBusy(true); setProblem('');
     try {
@@ -194,6 +195,24 @@ function GoogleMeet() {
       <SettingsTabs on="meet" />
       {(info.error || problem) && <ErrorBox error={info.error || problem} />}
       {!d && info.busy && <Loading />}
+      {d && d.connected && (d.reads ? <Card title="Rep meeting attendance is on"><p>The hub reads who was at the rep meeting. The meeting link is set in <a {...linkProps('/pay')}>Pay plan</a>, Meeting attendance.</p></Card> : (
+        <Card title="Also read who was at the rep meeting">
+          <p className="muted">Set up once, signed in to Google as <strong>{d.email || 'the meetings account'}</strong>. It is free.</p>
+          <ol className="steps">
+            <li>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">a new Google Cloud project</a>, name it Symbiz Hub, and create it.</li>
+            <li>In that project turn on two APIs: <a href="https://console.cloud.google.com/apis/library/meet.googleapis.com" target="_blank" rel="noreferrer">Google Meet REST API</a> and <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noreferrer">Google Calendar API</a>.</li>
+            <li>Open <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a>, press Get started, and choose <strong>Internal</strong> as the audience.</li>
+            <li>Copy the <strong>project number</strong> from the project&apos;s home page. In the Apps Script project: <strong>Project Settings → Change project</strong>, and paste it.</li>
+            <li>Also in Project Settings, tick <strong>Show &quot;appsscript.json&quot;</strong>. In the editor, replace that file with this one: <button className="btn small" onClick={() => { navigator.clipboard.writeText(d.manifest).then(() => setCopied2(true)); }}>{copied2 ? 'Copied' : 'Copy appsscript.json'}</button></li>
+            <li>Replace the script itself with the new one: <button className="btn small" onClick={() => { navigator.clipboard.writeText(d.script).then(() => setCopied(true)); }}>{copied ? 'Copied' : 'Copy the script'}</button></li>
+            <li><strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>, and allow the access Google asks for. The web app URL stays the same.</li>
+            <li>Paste the same web app URL here, so the hub checks the new version.</li>
+          </ol>
+          <form className="inline-form" onSubmit={e => { e.preventDefault(); connect(); }}>
+            <input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://script.google.com/macros/s/…/exec" aria-label="Web app URL again" style={{ flex: 1, minWidth: 0 }} />
+            <button className="btn primary" disabled={busy || !url.trim()}>{busy ? 'Checking…' : 'Check'}</button>
+          </form>
+        </Card>))}
       {d && (d.connected ? (
         <Card title="Google Meet is on" action={<button className="btn ghost" disabled={busy} onClick={() => connect(true)}>Switch off</button>}>
           <p>New meetings and L10s without a link get a Google Meet from <strong>{d.email || 'the meetings account'}</strong>, on its calendar, with the team invited.{d.since ? <span className="muted"> Connected {fmtDate(d.since)}.</span> : null}</p>

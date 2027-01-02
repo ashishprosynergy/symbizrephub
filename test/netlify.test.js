@@ -5067,6 +5067,151 @@ describe('Performance pay: seats, rates with start dates, limits, statements and
 });
 
 /* The part nobody types: Zoho and Books are fakes, people and amounts made up. */
+describe('Who was at the rep meeting: Google Meet, the check-in code, and requests', () => {
+  const J = r => JSON.parse(r.body);
+  const auth = require('../src/auth'), attend = require('../src/hub/attend'), gmeet = require('../src/lib/gmeet');
+  const { handler } = require('../netlify/functions/api');
+  const call = async (method, path, who, body) => { const r = await handler({
+    httpMethod: method, path: `/.netlify/functions/api/hub/pay${path.split('?')[0]}`, rawUrl: `http://localhost/.netlify/functions/api/hub/pay${path}`,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${tok[who]}` },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {}, body: body ? JSON.stringify(body) : null, isBase64Encoded: false }, {});
+  return { status: r.statusCode, ...J(r) }; };
+  const tok = {}, now = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const ago = n => { const d = new Date(now + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+  const D1 = ago(3), D2 = ago(2), D3 = ago(1);
+  const P = (id, kind, name, minutes, user = '') => ({ id, kind, name, minutes, user });
+  const conf = (id, date, people) => ({ id, start: `${date}T17:00:00Z`, end: `${date}T18:00:00Z`, people });
+  let google = [], asked = null, real;
+  const of = async (u, d) => { const e = await db.one('SELECT * FROM pay_entries WHERE user_id = $1 AND item = $2 AND proof_ref = $3', [u, 'rep_meeting', `meeting:${d}`]); return e ? (e.needs_ok ? 'waiting' : e.state) : null; };
+
+  before(async () => {
+    for (const [id, name, role] of [['at_a', 'Ana Ash', 'rep'], ['at_b', 'Ben Birch', 'rep'], ['at_c', 'Cam Cedar', 'rep'], ['at_d', 'Dee Dogwood', 'rep'], ['at_rev', 'Rae Review', 'staff']]) {
+      await db.q.insertUser({ id, email: `${id}@test.org`, name, phone: null, role, region: null, password_hash: auth.hash('correct-horse'), zoho_owner_id: null });
+      tok[id] = await auth.issue({ id, role, name });
+      if (role === 'rep') await db.query("INSERT INTO pay_reps (user_id, seats, active, starts_on) VALUES ($1, '[\"sales\"]', TRUE, $2)", [id, ago(10)]);
+    }
+    await db.query("INSERT INTO pay_reps (user_id, seats, active, starts_on) VALUES ('at_rev', '[\"sales\"]', TRUE, $1)", [ago(10)]);
+    tok.adm1 = await auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+    await db.q.setSetting('owner_user_id', 'adm1'); await db.q.setSetting('payReviewers', '["at_rev"]'); await db.q.setSetting('payCeiling', '');
+    require('../src/access').clear();
+    await db.query("INSERT INTO pay_rates (item, rate, starts_on, set_by) VALUES ('rep_meeting', 9, '2020-01-01', 'adm1')");
+    await db.q.setSetting('gmeet', JSON.stringify({ url: 'http://x', version: 2 }));
+    real = gmeet.attendance; gmeet.attendance = async (codes, since, have) => { asked = { codes, since, have }; return google.filter(m => !have.includes(m.id)); };
+  });
+  after(async () => {
+    gmeet.attendance = real;
+    for (const t of ['pay_meetings', 'pay_meet_people', 'pay_meet_ids']) await db.query(`DELETE FROM ${t}`);
+    await db.query("DELETE FROM pay_entries WHERE user_id LIKE 'at_%'"); await db.query("DELETE FROM pay_reps WHERE user_id LIKE 'at_%'");
+    await db.query("DELETE FROM pay_rates WHERE item = 'rep_meeting' AND rate = 9");
+    for (const k of ['owner_user_id', 'payReviewers', 'gmeet', 'payMeet']) await db.q.setSetting(k, '');
+    require('../src/access').clear();
+  });
+
+  test('only an approver sets the link, and a wrong one is refused', async () => {
+    assert.equal((await call('PUT', '/attendance/setup', 'at_rev', { link: 'https://meet.google.com/abc-defg-hij', minMinutes: 10 })).status, 403);
+    assert.equal((await call('PUT', '/attendance/setup', 'adm1', { link: 'https://zoom.us/j/1', minMinutes: 10 })).status, 400);
+    assert.equal((await call('PUT', '/attendance/setup', 'adm1', { link: 'https://meet.google.com/abc-defg-hij?authuser=0', minMinutes: 10, day: '' })).status, 200);
+  });
+
+  test('their own account is counted; a guest, a phone, a short stay or an unknown account goes to the office', async () => {
+    google = [conf('c1', D1, [P('c1/1', 'signed', 'Ana Ash', 50, 'users/1'), P('c1/2', 'guest', 'Ben Birch', 50), P('c1/3', 'phone', '+1 555-***-**12', 48), P('c1/4', 'signed', 'Family iPad', 52, 'users/9'), P('c1/5', 'signed', 'Dee Dogwood', 3, 'users/4')])];
+    const out = await attend.readMeet();
+    assert.deepEqual([out.meetings, out.counted, out.toMatch], [1, 1, 4]);
+    assert.deepEqual(asked.codes, ['abc-defg-hij']);
+    assert.deepEqual([await of('at_a', D1), await of('at_b', D1), await of('at_d', D1)], ['pay', null, null]);
+    const g = await call('GET', `/attendance/google?date=${D1}`, 'at_rev');
+    assert.equal(g.people.find(p => p.name === 'Ben Birch').suggest, 'at_b', 'a typed name is only a suggestion');
+    assert.equal(g.people.find(p => p.name === 'Dee Dogwood').short, true);
+    assert.equal((await db.query("SELECT id FROM hub_notifications WHERE user_id = 'at_b' AND text LIKE 'You were not seen%'")).length, 1);
+    assert.equal((await db.query("SELECT id FROM hub_notifications WHERE user_id = 'at_a' AND text LIKE 'You were not seen%'")).length, 0);
+    await attend.readMeet();
+    assert.equal((await db.query("SELECT id FROM pay_entries WHERE user_id = 'at_a'")).length, 1, 'reading again adds nothing');
+    assert.equal((await db.query("SELECT id FROM hub_notifications WHERE user_id = 'at_b' AND text LIKE 'You were not seen%'")).length, 1);
+  });
+
+  test('the office says who an account was, can have it remembered, and cannot match themselves', async () => {
+    assert.equal((await call('PUT', '/attendance/google', 'at_rev', { date: D1, key: 'c1/3', userId: 'at_rev' })).status, 403);
+    assert.equal((await call('PUT', '/attendance/google', 'at_a', { date: D1, key: 'c1/3', userId: 'at_a' })).status, 403);
+    assert.equal((await call('PUT', '/attendance/google', 'at_rev', { date: D1, key: 'g:users/9', userId: 'at_c', remember: true })).status, 200);
+    assert.equal(await of('at_c', D1), 'pay');
+    google.push(conf('c2', D2, [P('c2/1', 'signed', 'Family iPad', 40, 'users/9'), P('c2/2', 'signed', 'Ana Ash', 40, 'users/1')]));
+    await attend.readMeet();
+    assert.equal(await of('at_c', D2), 'pay', 'known the next time');
+    // The office corrects a match: the first rep's credit moves to the right one
+    assert.equal((await call('PUT', '/attendance/google', 'at_rev', { date: D2, key: 'g:users/9', userId: 'at_d' })).status, 200);
+    assert.deepEqual([await of('at_c', D2), await of('at_d', D2)], [null, 'pay']);
+  });
+
+  test('an entry the office took away does not come back', async () => {
+    assert.equal((await call('PUT', '/attendance', 'at_rev', { date: D2, item: 'rep_meeting', userId: 'at_a', here: false })).status, 200);
+    await attend.readMeet();
+    assert.equal(await of('at_a', D2), null);
+  });
+
+  test('a request waits for the office; joining on another rep\'s account puts that rep\'s credit in question', async () => {
+    assert.equal((await call('POST', '/mine/meeting', 'at_b', { date: D1, how: 'account' })).status, 400, 'whose account?');
+    const r = await call('POST', '/mine/meeting', 'at_b', { date: D1, how: 'account', whose: 'at_a' });
+    assert.deepEqual([r.status, r.counted], [201, false]);
+    assert.deepEqual([await of('at_b', D1), await of('at_a', D1)], ['waiting', 'waiting']);
+    assert.equal((await call('POST', '/mine/meeting', 'at_b', { date: D1, how: 'phone' })).status, 409, 'once only');
+    const list = (await call('GET', `/attendance?date=${D1}`, 'at_rev')).people;
+    assert.match(list.find(p => p.userId === 'at_a').note, /Ben Birch says they joined on this account/);
+    for (const userId of ['at_a', 'at_b']) assert.equal((await call('PUT', '/attendance', 'at_rev', { date: D1, item: 'rep_meeting', userId, here: true })).status, 200);
+    assert.deepEqual([await of('at_b', D1), await of('at_a', D1)], ['pay', 'pay']);
+  });
+
+  test('asked before Google\'s list is read: the account\'s owner still waits', async () => {
+    await call('POST', '/mine/meeting', 'at_b', { date: D3, how: 'account', whose: 'at_a' });
+    google.push(conf('c3', D3, [P('c3/1', 'signed', 'Ana Ash', 40, 'users/1'), P('c3/2', 'signed', 'Cam Cedar', 40, 'users/3')]));
+    await attend.readMeet({ back: 5 });
+    assert.deepEqual([await of('at_a', D3), await of('at_c', D3), await of('at_b', D3)], ['waiting', 'pay', 'waiting']);
+  });
+
+  test('the code counts a rep whatever they joined with; whoever opened it still needs someone else', async () => {
+    const c = await call('POST', '/attendance/code', 'at_rev', {});
+    assert.match(c.code, /^\d{6}$/);
+    assert.equal((await call('POST', '/attendance/code', 'at_rev', {})).code, c.code, 'the same one until it runs out');
+    assert.equal((await call('GET', '/attendance/google', 'at_a')).status, 403, 'reps cannot look it up');
+    const ok = await call('POST', '/mine/meeting', 'at_d', { code: c.code, how: 'phone' });
+    assert.deepEqual([ok.status, ok.counted, ok.date], [201, true, now]);
+    assert.equal(await of('at_d', now), 'pay');
+    const own = await call('POST', '/mine/meeting', 'at_rev', { code: c.code, how: 'zoom' });
+    assert.equal(own.counted, false);
+    const bad = c.code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) assert.equal((await call('POST', '/mine/meeting', 'at_b', { code: bad, how: 'phone' })).status, 400);
+    assert.equal((await call('POST', '/mine/meeting', 'at_b', { code: c.code, how: 'phone' })).status, 429, 'no guessing');
+    await db.query('UPDATE pay_meetings SET code_until = $1', [new Date(Date.now() - 1000).toISOString()]);
+    assert.equal((await call('POST', '/mine/meeting', 'at_c', { code: c.code, how: 'phone' })).status, 400, 'run out');
+  });
+
+  test('one person alone in the room is not a meeting', async () => {
+    const day = ago(4);
+    google.push(conf('c4', day, [P('c4/1', 'signed', 'Ana Ash', 45, 'users/1')]));
+    const out = await attend.readMeet({ back: 6 });
+    assert.equal(out.counted, 0);
+    assert.equal(await of('at_a', day), null);
+  });
+
+  test('the script given to the meetings account reads Google Meet as Google describes it', async () => {
+    const answers = { 'conferenceRecords?': { conferenceRecords: [{ name: 'conferenceRecords/A', startTime: '2027-01-05T17:00:00Z', endTime: '2027-01-05T18:00:00Z' }, { name: 'conferenceRecords/LIVE', startTime: '2027-01-06T17:00:00Z' }] },
+      'conferenceRecords/A/participants?': { participants: [{ name: 'conferenceRecords/A/participants/1', signedinUser: { user: 'users/1', displayName: 'Ana Ash' } }, { name: 'conferenceRecords/A/participants/2', phoneUser: { displayName: '+1 555' } }] },
+      'conferenceRecords/A/participants/1/participantSessions?': { participantSessions: [{ startTime: '2027-01-05T17:00:00Z', endTime: '2027-01-05T17:20:00Z' }, { startTime: '2027-01-05T17:30:00Z', endTime: '2027-01-05T18:00:00Z' }] },
+      'conferenceRecords/A/participants/2/participantSessions?': { participantSessions: [{ startTime: '2027-01-05T17:55:00Z' }] } };
+    let status = 200, text = '';
+    const ctx = { Calendar: {}, Session: { getEffectiveUser: () => ({ getEmail: () => 'm@example.test' }) }, ScriptApp: { getOAuthToken: () => 'T' },
+      ContentService: { MimeType: { JSON: 1 }, createTextOutput: s => ({ setMimeType: () => s }) },
+      UrlFetchApp: { fetchAll: rs => rs.map(x => { const p = x.url.replace('https://meet.googleapis.com/v2/', ''), k = Object.keys(answers).find(a => p.startsWith(a)); return { getResponseCode: () => status, getContentText: () => text || JSON.stringify(answers[k]) }; }) } };
+    const vm = require('vm'); vm.createContext(ctx); vm.runInContext(await gmeet.scriptSource(), ctx);
+    const key = await db.setting('gmeet_script_key', '');
+    const ask = b => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify({ key, ...b }) } }));
+    assert.equal(ask({ action: 'ping' }).version, 2);
+    const got = ask({ action: 'attendance', codes: ['abc-defg-hij'], since: '2027-01-01T00:00:00Z' });
+    assert.deepEqual(got.meetings.map(m => m.people.map(p => [p.kind, p.user, p.name, p.minutes])), [[['signed', 'users/1', 'Ana Ash', 50], ['phone', '', '+1 555', 5]]], 'a call still going is left for later');
+    status = 403; text = '{"error":{"message":"Google Meet API has not been used in project 1 before or it is disabled."}}';
+    assert.match(ask({ action: 'attendance', codes: ['abc-defg-hij'], since: 'x' }).error, /Turn on the Google Meet REST API/);
+  });
+});
+
 describe('Performance pay worked out from Zoho and Zoho Books', () => {
   const J = r => JSON.parse(r.body);
   const auth = require('../src/auth'), cfg = require('../src/config'), books = require('../src/lib/books'), zoho = require('../src/lib/zoho');

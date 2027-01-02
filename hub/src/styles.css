@@ -842,3 +842,6 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .table-wrap { position: relative; }
 .table .switch input[type=checkbox] { width: 18px; height: 18px; min-height: 0; flex: none; padding: 0; }
 @media (max-width: 640px) { .logcall .two, .logcall.two { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.pay-code { font-size: 40px; font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; margin: 4px 0; }
+.meet-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+@media (max-width: 640px) { .meet-row { flex-wrap: wrap; } .meet-pick { justify-content: flex-start; } }
