@@ -4,7 +4,7 @@ export type Mode = 'pay' | 'track' | 'off';
 export type Unit = 'each' | 'hour' | 'percent' | 'amount';
 export type How = 'call' | 'member' | 'visit' | 'lead' | 'cold' | 'hours' | 'meeting' | 'office';
 export interface PayItem {
-  key: string; name: string; how: How; unit: Unit; enter: boolean; mode: Mode; auto: boolean; rate: number | null; cap: number | null; limit: string;
+  key: string; name: string; group: string; how: How; unit: Unit; enter: boolean; mode: Mode; auto: boolean; rate: number | null; cap: number | null; limit: string;
   logged: number; paid: number; over: number; amount: number;
 }
 export interface PayEntry {

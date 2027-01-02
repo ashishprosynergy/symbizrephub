@@ -967,6 +967,22 @@ try{ if(location.hostname==='hub.symbiz.org' && location.pathname==='/' && !loca
   /* ── calendar: rep summary, month/agenda switch, agenda list ── */
   .cal-sum{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
   .cal-fig{flex:1;min-width:110px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+  .seg-toggle.pay-tabs{display:flex;max-width:440px;margin:0 0 14px}
+  .pay-tabs button{flex:1;padding:10px 6px;font-size:14px}
+  .pay-groups{padding:2px 14px}
+  .pay-groups details{border-bottom:1px solid var(--line)}
+  .pay-groups details:last-child{border-bottom:0}
+  .pay-groups summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:14px 0;cursor:pointer;list-style:none}
+  .pay-groups summary::-webkit-details-marker{display:none}
+  .pay-groups summary::before{content:'';width:7px;height:7px;border-right:2px solid var(--ink-muted);border-bottom:2px solid var(--ink-muted);transform:rotate(-45deg);flex:none;margin:0 4px 0 2px}
+  .pay-groups details[open]>summary::before{transform:rotate(45deg)}
+  .pay-name{flex:1 1 130px;font-weight:600}
+  .pay-entry{padding:10px 0 14px 23px;border-top:1px solid var(--line)}
+  .pay-line{display:flex;gap:12px;align-items:baseline}
+  .pay-amt{margin-left:auto;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .pay-rate{padding:11px 0;border-bottom:1px solid var(--line)}
+  .pay-rate:last-child{border-bottom:0}
+  .pay-rate .row-sub{display:block}
   .seg-toggle{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
   .seg-toggle button{background:var(--surface);border:none;padding:6px 12px;font-size:13px;cursor:pointer;color:var(--ink-muted)}
   .seg-toggle button+button{border-left:1px solid var(--line)}
@@ -12328,34 +12344,52 @@ function vMyPay(){
       <div><span>${esc(d.monthName)}</span><strong>${payMoney(d.total)}</strong><em>${stand}</em></div>
       <div><span>Waiting</span><strong>${payMoney(d.waiting)}</strong><em>${d.waitingCount ? `${d.waitingCount} for the office to confirm` : 'Nothing waiting'}${d.held ? `. ${payMoney(d.held)} on hold` : ''}</em></div>
       <div><span>${esc(d.yearName)} so far</span><strong>${payMoney(d.yearTotal)}</strong><em>through ${esc(d.monthName)}</em></div></div>
-    ${d.active && d.items.some(i => i.key === 'rep_meeting' && i.mode !== 'off') ? `<div class="section-head sub-head"><div><h3>Rep meeting</h3></div></div>
-      <div class="btnrow"><button class="btn" onclick="payMeeting()">I was at a rep meeting</button></div>
-      <div class="row-sub" style="margin:8px 0 14px">On Google Meet with your own account you are counted automatically, soon after the meeting. Use this if you joined by phone, on someone else's account, on a shared screen or on Zoom.</div>` : ''}
-    ${can.length ? `<div class="section-head sub-head"><div><h3>Log something</h3></div></div>
-      <div class="btnrow pay-log">${can.map(i => `<button class="btn" onclick="payLog('${i.key}')">${esc(i.name)}</button>`).join('')}</div>
-      <div class="row-sub" style="margin:8px 0 14px">Calls, visits and leads you log anywhere in Rep Hub count here by themselves. Mileage goes in <a href="#" onclick="event.preventDefault();openExpense('mileage')">Mileage</a>.</div>` : ''}
-    <div class="section-head sub-head"><div><h3>Logged in ${esc(d.monthName)}</h3></div></div>
-    <div class="card" style="padding:2px 14px">${d.entries.map(e => { const [tone, label] = PAY_STATE[e.state] || ['later', e.state];
-      return `<div class="row pay-row"><div class="row-main" style="min-width:0">
-        <div class="row-title">${esc(e.name)}${e.qty !== 1 ? ` <span class="muted">× ${Number(e.qty).toLocaleString()}</span>` : ''}</div>
-        <div class="row-sub">${[fmt(e.date), esc(e.person), esc(e.ring), e.outcome && e.outcome !== 'Connected' ? esc(e.outcome) : '', e.miles ? e.miles + ' miles' : ''].filter(Boolean).join(' · ')}</div>
-        ${e.note ? `<div class="row-sub">${esc(e.note.length > 160 ? e.note.slice(0, 160) + '…' : e.note)}</div>` : ''}
-        ${e.reason ? `<div class="row-sub"${e.state === 'unpaid' ? ' style="color:var(--rust)"' : ''}>${esc(e.reason)}</div>` : ''}
-        ${e.ask ? `<div class="row-sub"><strong>You asked:</strong> ${esc(e.ask)}</div>` : ''}</div>
-        <div class="pay-side"><strong>${e.state === 'track' ? '' : payMoney(e.amount)}</strong><span class="tag ${tone}">${label}</span>
-          <span class="btnrow"><button class="btn sm" onclick="payProof(${e.id})">Proof</button></span>
-          ${e.locked ? '' : `<span class="btnrow">${e.own ? `<button class="btn sm" onclick="payEdit(${e.id})">Edit</button><button class="btn sm" onclick="payRemove(${e.id})">Remove</button>`
-            : `<button class="btn sm" onclick="payAsk(${e.id})">Something wrong?</button>`}</span>`}</div></div>`; }).join('') || '<div class="empty">Nothing logged yet.</div>'}</div>
-    <div class="section-head sub-head" style="margin-top:18px"><div><h3>What counts</h3></div></div>
-    <div class="card" style="padding:2px 14px">${show.map(i => `<div class="row pay-row"><div class="row-main" style="min-width:0"><div class="row-title">${esc(i.name)}</div>
-        <div class="row-sub">${i.mode === 'track' ? 'Tracked only, not paid' : i.mode === 'off' ? 'Off now' : payRate(i)}${i.limit && i.mode !== 'track' ? ` · up to ${esc(i.limit)}` : ''}${i.auto ? ' · added for you' : ''}</div></div>
-      <div class="pay-side"><strong>${i.mode === 'track' ? '' : payMoney(i.amount)}</strong><span class="row-sub">${i.logged} logged${i.over ? `, ${i.over} past the limit` : ''}</span></div></div>`).join('') || '<div class="empty">No rates are set yet.</div>'}</div>`;
+    <div class="seg-toggle pay-tabs" role="tablist" aria-label="My pay">${[['logged', `Logged${d.entries.length ? ' ' + d.entries.length : ''}`], ['log', 'Log work'], ['pays', 'What pays']].map(([k, t]) =>
+      `<button role="tab" aria-selected="${payTab === k}" class="${payTab === k ? 'on' : ''}" onclick="payTab='${k}';renderContent()">${t}</button>`).join('')}</div>
+    ${payTab === 'log' ? payLogTab(d, can) : payTab === 'pays' ? payRatesTab(show) : payLoggedTab(d)}`;
+}
+var payTab = 'logged', payOpen = {};
+/** One line for each kind of work, opened to see each entry. Anything that needs a look says so on the line. */
+function payLoggedTab(d){
+  if(!d.entries.length) return `<div class="empty">Nothing logged in ${esc(d.monthName)} yet.</div>`;
+  const by = {}; d.entries.forEach(e => { (by[e.item] = by[e.item] || []).push(e); });
+  const paid = es => es.filter(e => e.state === 'pay').reduce((t, e) => t + e.amount, 0);
+  return `<div class="card pay-groups">${Object.values(by).sort((a, b) => paid(b) - paid(a) || a[0].name.localeCompare(b[0].name)).map(es => {
+    const n = s => es.filter(e => e.state === s).length, k = es[0].item;
+    return `<details ${payOpen[k] ? 'open' : ''} ontoggle="payOpen['${k}']=this.open"><summary><span class="pay-name">${esc(es[0].name)} <span class="muted">${es.length}</span></span>
+      ${n('wait') ? `<span class="tag soon">${n('wait')} waiting</span>` : ''}${n('hold') ? `<span class="tag soon">${n('hold')} on hold</span>` : ''}${n('unpaid') ? `<span class="tag later">${n('unpaid')} not paid</span>` : ''}
+      <strong>${n('pay') || n('track') + n('wait') + n('hold') < es.length ? payMoney(paid(es)) : ''}</strong></summary>${es.map(payRow).join('')}</details>`; }).join('')}</div>`;
+}
+function payRow(e){
+  const [tone, label] = PAY_STATE[e.state] || ['later', e.state];
+  return `<div class="pay-entry"><div class="pay-line"><span><strong>${fmt(e.date)}</strong>${e.qty !== 1 ? ` <span class="muted">× ${Number(e.qty).toLocaleString()}</span>` : ''} ${[esc(e.person), esc(e.ring), e.outcome && e.outcome !== 'Connected' ? esc(e.outcome) : '', e.miles ? e.miles + ' miles' : ''].filter(Boolean).join(', ')}</span>
+      <span class="pay-amt">${e.state === 'pay' ? '' : `<span class="tag ${tone}">${label}</span> `}${e.state === 'track' ? '' : payMoney(e.amount)}</span></div>
+    ${e.reason ? `<div class="row-sub"${e.state === 'unpaid' ? ' style="color:var(--rust)"' : ''}>${esc(e.reason)}</div>` : ''}
+    ${e.note ? `<div class="row-sub">${esc(e.note.length > 160 ? e.note.slice(0, 160) + '…' : e.note)}</div>` : ''}
+    ${e.ask ? `<div class="row-sub"><strong>You asked:</strong> ${esc(e.ask)}</div>` : ''}
+    <div class="btnrow" style="margin-top:8px"><button class="btn sm" onclick="payProof(${e.id})">Proof</button>${e.locked ? '' : e.own
+      ? `<button class="btn sm" onclick="payEdit(${e.id})">Edit</button><button class="btn sm" onclick="payRemove(${e.id})">Remove</button>`
+      : `<button class="btn sm" onclick="payAsk(${e.id})">Something wrong?</button>`}</div></div>`;
+}
+function payLogTab(d, can){
+  const meets = d.active && d.items.some(i => i.key === 'rep_meeting' && i.mode !== 'off');
+  if(!can.length && !meets) return '<div class="empty">There is nothing for you to log. Your pay items are added for you.</div>';
+  return `<div class="card"><div class="row-title" style="margin-bottom:10px">What did you do?</div>
+    <div class="btnrow pay-log">${meets ? '<button class="btn" onclick="payMeeting()">I was at a rep meeting</button>' : ''}${can.map(i => `<button class="btn" onclick="payLog('${i.key}')">${esc(i.name)}</button>`).join('')}</div>
+    <div class="row-sub" style="margin-top:12px">Calls, visits and leads you log anywhere in Rep Hub count here automatically. Mileage goes in <a href="#" onclick="event.preventDefault();openExpense('mileage')">Mileage</a>.</div></div>`;
+}
+/** What each item pays, under the seat it belongs to */
+function payRatesTab(show){
+  if(!show.length) return '<div class="empty">No rates are set yet.</div>';
+  return [...new Set(show.map(i => i.group || ''))].map(g => `${g ? `<div class="section-head sub-head"><div><h3>${esc(g)}</h3></div></div>` : ''}<div class="card" style="padding:2px 14px;margin-bottom:16px">${show.filter(i => (i.group || '') === g).map(i => `<div class="pay-line pay-rate"><span><strong>${esc(i.name)}</strong>
+      <span class="row-sub">${[i.auto ? 'Added for you' : '', i.limit && i.mode !== 'track' ? `Up to ${esc(i.limit)}` : ''].filter(Boolean).join('. ')}</span></span>
+    <span class="pay-amt">${i.mode === 'track' ? 'Tracked only' : i.mode === 'off' ? 'Off now' : payRate(i)}${i.over ? `<span class="row-sub">${i.over} past the limit</span>` : ''}</span></div>`).join('')}</div>`).join('');
 }
 /** In, whatever they joined with: the code read out in the meeting, or a request the office confirms */
 async function payMeeting(){
   openModal(`<h3>Rep meeting</h3>${skeleton(3)}`);
   let who = []; try{ who = (await API.call('/hub/pay/mine/meeting')).people; }catch(e){ /* they can still type a name */ }
-  openModal(`<h3>Rep meeting</h3><form onsubmit="payMeetingSave(event)">
+  openModal(`<h3>Rep meeting</h3><p class="lead">On Google Meet with your own account you are counted automatically, soon after the meeting. Use this if you joined another way.</p><form onsubmit="payMeetingSave(event)">
     <div class="field"><label>Code read out in the meeting</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6 digits" oninput="payMeetingShow(this.form)"></div>
     <div class="field" data-f="date"><label>No code? Meeting date</label><input type="date" name="date" max="${esc(myPay.data.today)}" value="${esc(myPay.data.today)}"></div>
     <div class="field"><label>How did you join?</label><select name="how" required onchange="payMeetingShow(this.form)"><option value="">Pick one</option><option value="account">On someone else's account</option><option value="phone">By phone</option><option value="shared">Sharing a screen</option><option value="zoom">On Zoom</option><option value="own">On my own account</option></select></div>
@@ -12373,7 +12407,7 @@ function payMeetingShow(f){
 async function payMeetingSave(ev){
   ev.preventDefault(); const f = ev.target, btn = f.querySelector('[type=submit]'), err = document.getElementById('payErr'); btn.disabled = true;
   const b = Object.fromEntries(['code','date','how','whose','whoseName','note'].map(k => [k, fv(f, k)])); if(b.whose === 'other') b.whose = '';
-  try{ const r = await API.call('/hub/pay/mine/meeting', { method: 'POST', body: JSON.stringify(b) }); closeModal(); toast(r.counted ? 'You are checked in' : 'Sent to the office to confirm'); payLoad(''); }
+  try{ const r = await API.call('/hub/pay/mine/meeting', { method: 'POST', body: JSON.stringify(b) }); closeModal(); toast(r.counted ? 'You are checked in' : 'Sent to the office to confirm'); payTab = 'logged'; payLoad(''); }
   catch(e){ btn.disabled = false; err.style.display = 'block'; err.textContent = e.message || 'Could not send it'; }
 }
 /** What an entry was paid on, read from where it is kept */
@@ -12426,7 +12460,7 @@ async function payFormSave(ev, key, id){
   const body = Object.fromEntries(['date','qty','person','outcome','note','miles'].filter(k => f.elements.namedItem(k)).map(k => [k, fv(f, k)]));
   try{
     await API.call('/hub/pay/mine/entries' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body: JSON.stringify(id ? body : { ...body, item: key, clientRef: payRef }) });
-    closeModal(); toast('Saved'); payLoad();
+    closeModal(); toast('Saved'); payTab = 'logged'; payLoad();
   }catch(e){ btn.disabled = false; err.style.display = 'block'; err.textContent = e.message || 'Could not save'; }
 }
 async function payRemove(id){

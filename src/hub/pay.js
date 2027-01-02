@@ -379,10 +379,17 @@ async function monthOf(userId, month) {
   const all = rows.map(entryOut), mine = all.filter(e => e.month === month);
   // The rules as they stand now, or at the end of a past month
   const end = month < cur.slice(0, 7) ? addDays(nextMonth(month) + '-01', -1) : cur;
+  // Someone with two seats sees what each one pays; what several seats share is listed once
+  const held = rep?.seats || [];
+  const under = i => {
+    if (held.length < 2) return '';
+    const own = held.filter(k => i.seats.includes(k));
+    return own.length === 1 ? SEATS.find(x => x.key === own[0]).name : own.length ? 'Shared by your seats' : 'Also yours';
+  };
   const items = ITEMS.filter(i => !['adjustment', 'office_bonus'].includes(i.key)).map(i => {
     const rule = ruleFor(rep || { seats: [], items: {} }, i), r = rateAt(rates, i.key, userId, end);
     const got = mine.filter(e => e.item === i.key);
-    return { key: i.key, name: i.name, how: i.how, auto: !!i.auto, unit: i.unit || 'each', enter: rule.enter, mode: rule.mode, rate: r.rate, cap: r.cap,
+    return { key: i.key, name: i.name, group: under(i), how: i.how, auto: !!i.auto, unit: i.unit || 'each', enter: rule.enter, mode: rule.mode, rate: r.rate, cap: r.cap,
       per: i.per || null, limit: i.per && r.cap != null ? capText(i, r.cap) : '',
       logged: got.length, paid: got.filter(e => e.state === 'pay').length, over: got.filter(e => /^Past the limit/.test(e.reason)).length,
       amount: sum(got.filter(e => e.state === 'pay'), e => e.amount) };

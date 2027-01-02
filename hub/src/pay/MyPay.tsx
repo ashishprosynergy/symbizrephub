@@ -2,11 +2,14 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { DateField } from '../datepick';
 import { linkProps } from '../router';
-import { Card, ErrorBox, Loading, Select, Stat, fmtDate, useLoad } from '../ui';
+import { Card, ErrorBox, Icon, Loading, Select, Stat, fmtDate, useLoad } from '../ui';
 import { STATE, money, monthLabel, newRef, rateText, type PayEntry, type PayItem, type PayMonth } from './types';
 
 interface RingRow { id: string; name: string }
 interface MemberRow { id: string; name: string; ringIds?: string[] }
+
+type Tab = 'logged' | 'log' | 'pays';
+const TABS: [Tab, string][] = [['logged', 'Logged'], ['log', 'Log work'], ['pays', 'What pays']];
 
 /** A rep's own pay: what they can log and what it pays, what they logged this
     month with its proof, limits reached, and the statement (Jeremy, 29 Dec). */
@@ -17,7 +20,7 @@ export function MyPay() {
   const [editing, setEditing] = useState<PayEntry | null>(null);
   const [done, setDone] = useState('');
   const [problem, setProblem] = useState('');
-  const [meeting, setMeeting] = useState(false);
+  const [tab, setTab] = useState<Tab>('logged');
   if (error) return <div className="page"><ErrorBox error={error} retry={reload} /></div>;
   if (!data) return busy ? <Loading /> : null;
   if (data.onPlan === false) return <div className="page empty"><h1>My pay</h1><p className="muted">You are not on performance pay yet. Once the office sets you up, this page shows what each item pays, what you have logged, and your statement for each month.</p></div>;
@@ -35,6 +38,7 @@ export function MyPay() {
     setProblem('');
     try { await api(`/hub/pay/mine/entries/${e.id}/ask`, { method: 'POST', json: { note } }); setDone('Sent to the office.'); reload(); } catch (x) { setProblem((x as Error).message); }
   };
+  const saved = (text: string) => { setLogging(null); setDone(text); setTab('logged'); if (current) reload(); else setMonth(''); };
   const editItem = editing && data.items.find(i => i.key === editing.item);
   return (
     <div className="page">
@@ -52,30 +56,69 @@ export function MyPay() {
       </div>
       {data.statement.note && data.statement.status === 'open' && <div className="note">Sent back by the office: {data.statement.note}</div>}
 
-      {meets && <Card title="Rep meeting" action={meeting ? <button className="btn small ghost" onClick={() => setMeeting(false)}>Close</button> : undefined}>
-        {meeting ? <MeetingForm today={data.today} onSaved={text => { setMeeting(false); setDone(text); if (current) reload(); else setMonth(''); }} />
-          : <div className="pay-log"><button className="btn" onClick={() => { setDone(''); setMeeting(true); }}>I was at a rep meeting</button></div>}
-        <p className="tiny muted">On Google Meet with your own account you are counted automatically, soon after the meeting. Use this if you joined by phone, on someone else&apos;s account, on a shared screen or on Zoom.</p>
-      </Card>}
-      {canLog.length > 0 && data.active && (
-        <Card title="Log something" action={logging !== null ? <button className="btn small ghost" onClick={() => setLogging(null)}>Close</button> : undefined}>
-          {logging === null
-            ? <div className="pay-log">{canLog.map(i => <button key={i.key} className="btn" onClick={() => { setDone(''); setLogging(i.key); }}>{i.name}</button>)}</div>
-            : <LogForm key={logging} item={canLog.find(i => i.key === logging)!} today={data.today}
-                onSaved={text => { setLogging(null); setDone(text); if (current) reload(); else setMonth(''); }} />}
-          <p className="tiny muted">Calls and ring visits you log in Rep Hub count here by themselves. Log each one once, in either place. Mileage goes in <a {...linkProps('/member-support/timesheet')}>Hours &amp; expenses</a>.</p>
-        </Card>
-      )}
-      {editing && editItem && <Card title="Edit an entry" action={<button className="btn small ghost" onClick={() => setEditing(null)}>Close</button>}>
-        <LogForm key={editing.id} item={editItem} entry={editing} today={data.today} onSaved={text => { setEditing(null); setDone(text); reload(); }} /></Card>}
+      <div className="seg tabs" role="tablist" aria-label="My pay">
+        {TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => { setTab(k); setLogging(null); setEditing(null); setDone(''); }}>{t}{k === 'logged' && data.entries.length > 0 && <span className="muted"> {data.entries.length}</span>}</button>)}
+      </div>
+
+      {tab === 'logged' && <>
+        {editing && editItem && <Card title="Edit an entry" action={<button className="btn small ghost" onClick={() => setEditing(null)}>Close</button>}>
+          <LogForm key={editing.id} item={editItem} entry={editing} today={data.today} onSaved={text => { setEditing(null); setDone(text); reload(); }} /></Card>}
+        <Card title={`Logged in ${data.monthName}`}>
+          <Groups key={data.month} entries={data.entries} action={e => e.locked ? null : e.own ? <><button className="linkish small" onClick={() => { setDone(''); setEditing(e); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button><button className="linkish small" onClick={() => remove(e)}>Remove</button></>
+            : <button className="linkish small" onClick={() => ask(e)}>Something wrong?</button>} />
+        </Card></>}
+
+      {tab === 'log' && (!data.active || (!canLog.length && !meets) ? <Card title="Log work"><p className="muted">There is nothing for you to log. Your pay items are added for you.</p></Card>
+        : <Card title={logging ? 'Log work' : 'What did you do?'} action={logging !== null ? <button className="btn small ghost" onClick={() => setLogging(null)}>Back</button> : undefined}>
+          {logging === null ? <><div className="pay-log">
+            {meets && <button className="btn" onClick={() => { setDone(''); setLogging('rep_meeting'); }}>I was at a rep meeting</button>}
+            {canLog.map(i => <button key={i.key} className="btn" onClick={() => { setDone(''); setLogging(i.key); }}>{i.name}</button>)}</div>
+            <p className="tiny muted">Calls and ring visits you log in Rep Hub count here automatically. Log each one once, in either place. Mileage goes in <a {...linkProps('/member-support/timesheet')}>Hours &amp; expenses</a>.</p></>
+          : logging === 'rep_meeting' ? <><p className="small muted">On Google Meet with your own account you are counted automatically, soon after the meeting. Use this if you joined by phone, on someone else&apos;s account, on a shared screen or on Zoom.</p><MeetingForm today={data.today} onSaved={saved} /></>
+          : <LogForm key={logging} item={canLog.find(i => i.key === logging)!} today={data.today} onSaved={saved} />}
+        </Card>)}
+
       {/* Items with no rate yet and nothing logged would only be noise to the rep; the office sees them all */}
-      <ItemsTable m={{ ...data, items: data.items.filter(i => i.rate != null || i.logged > 0 || i.mode === 'track') }} />
-      <Card title={`Logged in ${data.monthName}`}>
-        <EntryTable entries={data.entries} action={e => e.locked ? null : e.own ? <span className="pay-acts"><button className="linkish small" onClick={() => { setLogging(null); setDone(''); setEditing(e); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button><button className="linkish small" onClick={() => remove(e)}>Remove</button></span>
-          : <button className="linkish small" onClick={() => ask(e)}>Something wrong?</button>} />
-      </Card>
+      {tab === 'pays' && <WhatPays items={data.items.filter(i => i.rate != null || i.logged > 0 || i.mode === 'track')} />}
     </div>
   );
+}
+
+/** One line for each kind of work, opened to see each entry. Anything that needs a look says so on the line. */
+function Groups({ entries, action }: { entries: PayEntry[]; action: (e: PayEntry) => React.ReactNode }) {
+  const [proof, setProof] = useState(0);
+  if (!entries.length) return <p className="muted">Nothing logged yet.</p>;
+  const by = new Map<string, PayEntry[]>();
+  for (const e of entries) by.set(e.item, [...(by.get(e.item) || []), e]);
+  const paid = (es: PayEntry[]) => es.filter(e => e.state === 'pay').reduce((t, e) => t + e.amount, 0);
+  const rows = [...by.values()].sort((a, b) => paid(b) - paid(a) || a[0].name.localeCompare(b[0].name));
+  return <div className="pay-groups">{rows.map(es => {
+    const n = (s: PayEntry['state']) => es.filter(e => e.state === s).length;
+    return <details key={es[0].item}>
+      <summary><Icon name="chevron" size={14} /><span className="pay-name">{es[0].name} <span className="muted">{es.length}</span></span>
+        {n('wait') > 0 && <span className="tag status warn">{n('wait')} waiting</span>}{n('hold') > 0 && <span className="tag status warn">{n('hold')} on hold</span>}{n('unpaid') > 0 && <span className="tag status muted">{n('unpaid')} not paid</span>}
+        <strong className="pay-amt">{n('pay') || n('track') + n('wait') + n('hold') < es.length ? money(paid(es)) : ''}</strong></summary>
+      {es.map(e => <div className="pay-entry" key={e.id}>
+        <div className="pay-line"><span><strong>{fmtDate(e.date)}</strong>{e.qty !== 1 && <span className="muted"> × {e.qty.toLocaleString()}</span>}{(e.person || e.ring) && <> {[e.person, e.ring].filter(Boolean).join(', ')}</>}</span>
+          <span className="pay-amt">{e.state !== 'pay' && <span className={`tag status ${STATE[e.state].tone}`}>{STATE[e.state].text}</span>} {e.state === 'track' ? '' : money(e.amount)}</span></div>
+        {e.reason && <div className="small muted">{e.reason}</div>}
+        {e.note && <div className="small muted">{e.note.length > 160 ? e.note.slice(0, 160) + '…' : e.note}</div>}
+        {e.ask && <div className="small"><strong>You asked:</strong> {e.ask}</div>}
+        <div className="pay-acts"><button type="button" className="linkish small" aria-expanded={proof === e.id} aria-label={`Proof for ${e.name}, ${fmtDate(e.date)}`} onClick={() => setProof(proof === e.id ? 0 : e.id)}>Proof</button>{action(e)}</div>
+        {proof === e.id && <Proof id={e.id} />}
+      </div>)}
+    </details>; })}</div>;
+}
+
+/** What each item pays, under the seat it belongs to */
+function WhatPays({ items }: { items: PayItem[] }) {
+  const groups = [...new Set(items.map(i => i.group))];
+  if (!items.length) return <Card title="What pays"><p className="muted">No rates are set yet.</p></Card>;
+  return <>{groups.map(g => <Card key={g} title={g || 'What pays'}>
+    {items.filter(i => i.group === g).map(i => <div className="pay-rate" key={i.key}><span><strong>{i.name}</strong>
+      <span className="small muted">{[i.auto ? 'Added for you' : '', i.limit && i.mode !== 'track' ? `Up to ${i.limit}` : ''].filter(Boolean).join('. ')}</span></span>
+      <span className="pay-amt">{i.mode === 'track' ? 'Tracked only' : i.mode === 'off' ? 'Off now' : rateText(i)}{i.over > 0 && <span className="small muted">{i.over} past the limit</span>}</span></div>)}
+  </Card>)}</>;
 }
 
 export function MonthPick({ month, months, onChange }: { month: string; months: string[]; onChange: (m: string) => void }) {

@@ -4929,6 +4929,7 @@ describe('Performance pay: seats, rates with start dates, limits, statements and
     assert.equal(keys.cold_call.mode, 'track', 'from another seat');
     assert.ok(!keys.event_time, 'off is not shown');
     assert.ok(!keys.handoff_call, 'not in this seat');
+    assert.equal(keys.facilitator_call.group, '', 'one seat needs no headings');
     assert.equal(keys.renewal.enter, false, 'renewals are the office’s to add');
     const me = J(await invoke('GET', '/hub/me', { token: rep }));
     assert.deepEqual(me.pay, { mine: true, office: false });
@@ -5524,6 +5525,9 @@ describe('Performance pay worked out from Zoho and Zoho Books', () => {
     assert.deepEqual(got.filter(e => e[0] === 'renewal_first'), [['renewal_first', 'RM22', 1]], 'the renewal of a member they support');
     const month = await call('GET', '/mine', two), on = month.items.filter(i => i.mode !== 'off').map(i => i.key), shared = pay.ITEMS.filter(i => i.seats.includes('sales') && i.seats.includes('support')).map(i => i.key);
     assert.equal(new Set(on).size, on.length, 'nothing is listed twice');
+    const head = Object.fromEntries(month.items.map(i => [i.key, i.group]));
+    assert.ok(head.new_member && head.placement && head.new_member !== head.placement, 'each seat has its own heading');
+    assert.equal(head.rep_meeting, 'Shared by your seats');
     for (const i of pay.ITEMS.filter(x => x.seats.some(s => ['sales', 'support'].includes(s)))) assert.ok(on.includes(i.key), i.key);
     assert.ok(shared.length > 0);
     // A rep meeting is one both seats are paid for: one meeting, one entry, one rate
