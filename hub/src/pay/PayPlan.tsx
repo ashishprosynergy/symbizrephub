@@ -6,7 +6,7 @@ import { EntryTable, ItemsTable, MonthPick, StatementLine } from './MyPay';
 import { Checks } from './Checks';
 import { PlanFigures, Reports } from './Reports';
 import { money, newRef, rateText, useSave, type Mode, type Office, type PayEntry, type PayMonth } from './types';
-import { readPlan } from './planpaste';
+import { dropPlanLink, linkedPlan, readPlan } from './planpaste';
 import { okToLeave, useUnsaved } from '../unsaved';
 
 const TABS = [['statements', 'Statements'], ['checks', 'To check'], ['attendance', 'Meeting attendance'], ['people', 'Set-up'], ['rates', 'Rates'], ['reports', 'Reports'], ['log', 'Changes']] as const;
@@ -14,7 +14,7 @@ type Tab = typeof TABS[number][0];
 
 /** The office's side: review and approve each month, set people up, rates, attendance and the change log */
 export function PayPlan() {
-  const [tab, setTab] = useState<Tab>('statements');
+  const [tab, setTab] = useState<Tab>(() => (linkedPlan() ? 'rates' : 'statements'));
   const [month, setMonth] = useState('');
   const { data, error, busy, reload } = useLoad(() => api<Office>('/hub/pay/office' + (month ? `?month=${month}` : '')), [month]);
   if (error) return <div className="page"><ErrorBox error={error} retry={reload} /></div>;
@@ -397,7 +397,8 @@ interface RateRow { id: number; item: string; userId: string | null; who: string
 function Rates({ o }: { o: Office }) {
   const { data, error, reload } = useLoad(() => api<{ canEdit: boolean; rates: RateRow[]; people: { userId: string; name: string }[] }>('/hub/pay/rates'), []);
   const [f, setF] = useState({ item: '', userId: '', rate: '', cap: '', from: o.today.slice(0, 7) + '-01' });
-  const [paste, setPaste] = useState<string | null>(null);
+  const [paste, setText] = useState<string | null>(() => linkedPlan() || null);
+  const setPaste = (t: string | null) => { dropPlanLink(); setText(t); };
   const { working, save, alert } = useSave();
   const [done, setDone] = useState('');
   const typed = paste !== null ? !!paste.trim() : !!(f.item || f.rate);
@@ -428,7 +429,7 @@ function Rates({ o }: { o: Office }) {
   const show = (r: RateRow) => { const i = items.find(x => x.key === r.item); return r.rate == null ? 'Same as everyone' : rateText({ unit: i?.unit || 'each', rate: r.rate }); };
   return (
     <>
-      {data.canEdit && <Card title="Set a rate" action={<button className="btn small ghost" onClick={() => setPaste(p => p === null ? '' : null)}>{paste === null ? 'Paste the plan' : 'One at a time'}</button>}>
+      {data.canEdit && <Card title="Set a rate" action={<button className="btn small ghost" onClick={() => setPaste(paste === null ? '' : null)}>{paste === null ? 'Paste the plan' : 'One at a time'}</button>}>
         {alert}
         <div className="logcall">
           <div className="two">
@@ -439,6 +440,7 @@ function Rates({ o }: { o: Office }) {
             {paste === null && picked?.per && <label>Most that are paid, {per(picked.key)}<input type="number" min="0" step="1" value={f.cap} placeholder="No limit" onChange={e => setF(x => ({ ...x, cap: e.target.value }))} /></label>}
           </div>
           {paste !== null && <label>The whole plan, one line each: item, rate, limit<textarea rows={8} value={paste} onChange={e => setPaste(e.target.value)} placeholder="Ring visit, 10, 2" /></label>}
+          {paste !== null && <label className="small">Or choose a text file with the list<input type="file" accept=".txt,.csv,text/plain,text/csv" onChange={async e => { const file = e.target.files?.[0]; e.target.value = ''; if (file && file.size < 100000) setPaste(await file.text()); }} /></label>}
           {read && !!paste?.trim() && (read.bad.length ? <div className="alert" role="alert">Nothing is saved until these are put right:{read.bad.slice(0, 5).map((b, i) => <div key={i}>{b}</div>)}</div>
             : <div className="note">{read.rates.length} rates, starting {fmtDate(read.rates[0]?.from || f.from)}{read.figures.length > 0 && <>, and:<br />{read.figures.map(([k, v]) => <div key={k}>{k}: <strong>{v}</strong></div>)}</>}</div>)}
           <div className="row-end"><span className="small muted" role="status">{working ? 'Saving…' : paste !== null ? !paste.trim() && 'Paste your list above, then save' : !f.item ? done || 'Pick an item first, then save' : ''}</span>

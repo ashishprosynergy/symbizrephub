@@ -16,12 +16,32 @@ const SIMPLE: Record<string, [string, number]> = {       // name: [field, the mo
 const STEPS = ['region first target', 'region second target', 'region third target'];
 const day = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(+new Date(v + 'T12:00:00'));
 
+/** Phones turn ' into a curly one and add odd spaces; neither should matter */
+const plain = (t: string) => t.replace(/[\u2018\u2019]/g, "'").replace(/[\u00a0\u202f]/g, ' ').replace(/\r\n?/g, '\n');
+
+/* A link can carry the list after #plan=, so nothing has to be copied on a phone. That part of an address is never
+   sent to a server. It is taken out of the address at once and only fills in the form: a person still looks and saves. */
+const KEPT = 'symbizhub.planpaste', keep = (f: (s: Storage) => void) => { try { f(window.sessionStorage); } catch { /* storage is off */ } };
+let held = '';
+export function takePlanLink() {
+  const m = window.location.hash.match(/^#plan=([\w-]{1,20000})$/);
+  if (!m) return false;
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  try {
+    held = new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
+    keep(s => s.setItem(KEPT, held));
+    return true;
+  } catch { return false; }
+}
+export const linkedPlan = () => { let t = held; if (!t) keep(s => { t = s.getItem(KEPT) || ''; }); return t; };
+export const dropPlanLink = () => { held = ''; keep(s => s.removeItem(KEPT)); };
+
 export function readPlan(text: string, items: { key: string; name: string; per: unknown }[], from: string): PlanPaste {
   const out: PlanPaste = { rates: [], plan: {}, who: {}, figures: [], bad: [] }, steps: string[] = ['', '', ''], prices: Record<string, string> = {}, seen = new Set<string>();
   let start = from, pricesFrom = '';
-  for (const line of text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))) {
+  for (const line of plain(text).split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))) {
     const [name = '', value = '', cap = '', ...more] = line.split(/[,\t]/).map(s => s.trim()), low = name.toLowerCase(), n = value !== '' && Number(value) >= 0;
-    const item = items.find(i => i.key === name || i.name.toLowerCase() === low), tier = TIERS.find(t => `dues ${t}`.toLowerCase() === low);
+    const item = items.find(i => i.key === name || plain(i.name).toLowerCase() === low), tier = TIERS.find(t => `dues ${t}`.toLowerCase() === low);
     const one = !cap && !more.length, take = (top: number) => one && n && Number(value) <= top;
     let ok = !seen.has(low) && !more.length;
     seen.add(low);
