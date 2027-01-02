@@ -4858,3 +4858,198 @@ describe('Google Meet for hub meetings, made by the Symbiz meetings account (Jer
     assert.deepEqual(calls.filter(x => x.action === 'create').pop().recurrence, ['RRULE:FREQ=WEEKLY;BYDAY=WE']);
   });
 });
+
+/* Jeremy, 29 and 30 Dec. Every rate below is made up for the test. */
+describe('Performance pay: seats, rates with start dates, limits, statements and the Books bill', () => {
+  const J = r => JSON.parse(r.body);
+  const auth = require('../src/auth');
+  const cfg = require('../src/config'), books = require('../src/lib/books');
+  const { handler } = require('../netlify/functions/api');
+  const invoke = (method, path, { body, token } = {}) => handler({
+    httpMethod: method, path: `/.netlify/functions/api${path.split('?')[0]}`,
+    rawUrl: `http://localhost/.netlify/functions/api${path}`,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    queryStringParameters: path.includes('?') ? Object.fromEntries(new URLSearchParams(path.split('?')[1])) : {},
+    body: body ? JSON.stringify(body) : null, isBase64Encoded: false,
+  }, {});
+  const now = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const prev = new Date(Date.UTC(+now.slice(0, 4), +now.slice(5, 7) - 1, 0)).toISOString().slice(0, 7);   // last month
+  const last = d => `${prev}-${d}`;
+  let owner, rep, reviewer, approver, ringId;
+  const call = async (method, path, token, body) => { const r = await invoke(method, '/hub/pay' + path, { token, body }); return { status: r.statusCode, ...(Array.isArray(J(r)) ? { list: J(r) } : J(r)) }; };
+  const mine = (m = prev) => call('GET', `/mine?month=${m}`, rep);
+  const log = (o = {}) => invoke('POST', '/activities', { token: rep, body: { ringId, type: 'Facilitator Call', date: last('05'), outcome: 'Connected', notes: 'Went well', ...o } });
+
+  before(async () => {
+    for (const [id, name, role, contact] of [['pay_rep', 'Pat Sample', 'rep', 'CONTACT_PAY'], ['pay_rev', 'Robin Review', 'staff', null], ['pay_app', 'Alex Approve', 'staff', null]]) {
+      await db.q.insertUser({ id, email: `${id}@test.org`, name, phone: null, role, region: null, password_hash: auth.hash('correct-horse'), zoho_owner_id: contact });
+    }
+    await db.q.setSetting('owner_user_id', 'adm1');
+    cfg.books.orgId = 'ORG1'; cfg.books.refreshToken = 'test-refresh'; books._resetForTests();
+    require('../src/access').clear();
+    owner = await auth.issue({ id: 'adm1', role: 'admin', name: 'Test Admin' });
+    rep = await auth.issue({ id: 'pay_rep', role: 'rep', name: 'Pat Sample' });
+    reviewer = await auth.issue({ id: 'pay_rev', role: 'staff', name: 'Robin Review' });
+    approver = await auth.issue({ id: 'pay_app', role: 'staff', name: 'Alex Approve' });
+    ringId = 'PAYRING1';
+    store.Growth_Ring_Groups.push({ id: ringId, Name: 'Pay Ring', Regional_Rep: { id: 'CONTACT_PAY', name: 'Pat Sample' } });
+  });
+  after(async () => {
+    cfg.books.orgId = ''; cfg.books.refreshToken = ''; books._resetForTests();
+    await db.q.setSetting('owner_user_id', ''); require('../src/access').clear();
+  });
+
+  test('nobody sees it until they are on it or chosen; only the owner chooses', async () => {
+    assert.equal((await call('GET', '/mine', rep)).status, 403);
+    assert.equal((await call('GET', '/office', reviewer)).status, 403);
+    assert.equal((await call('PUT', '/settings', approver, { approvers: ['pay_app'] })).status, 403);
+    assert.equal((await call('PUT', '/settings', owner, { reviewers: ['pay_rev'], approvers: ['pay_app'], ceiling: 1000 })).status, 200);
+    assert.equal((await call('GET', '/office', reviewer)).status, 200);
+    assert.equal((await call('PUT', '/reps/pay_rep', reviewer, { seats: ['support'] })).status, 403, 'a reviewer does not set people up');
+    assert.equal((await call('PUT', '/reps/pay_app', approver, { seats: ['support'] })).status, 403, 'nobody sets up their own pay');
+  });
+
+  test('a seat brings its items, and any item can be added, only tracked, or switched off', async () => {
+    assert.equal((await call('PUT', '/reps/pay_rep', approver, { seats: ['support'], items: {
+      cold_call: { mode: 'track' }, event_time: { mode: 'off' }, lead: { mode: 'pay' } } })).status, 200);
+    const keys = Object.fromEntries((await mine()).items.map(i => [i.key, i]));
+    assert.equal(keys.facilitator_call.mode, 'pay');
+    assert.equal(keys.cold_call.mode, 'track', 'from another seat');
+    assert.ok(!keys.event_time, 'off is not shown');
+    assert.ok(!keys.handoff_call, 'not in this seat');
+    assert.equal(keys.renewal.enter, false, 'renewals are the office’s to add');
+    const me = J(await invoke('GET', '/hub/me', { token: rep }));
+    assert.deepEqual(me.pay, { mine: true, office: false });
+  });
+
+  test('a logged call is the entry: no second form, paid at the rate for its date, limited per ring', async () => {
+    assert.equal((await call('POST', '/rates', reviewer, { rates: [{ item: 'facilitator_call', rate: 7, from: last('01') }] })).status, 403);
+    assert.equal((await call('POST', '/rates', approver, { rates: [
+      { item: 'facilitator_call', rate: 7, cap: 1, from: '2020-01-01' }, { item: 'facilitator_call', rate: 9, cap: 1, from: last('10') },
+      { item: 'ring_visit', rate: 50, cap: 2, from: '2020-01-01' }, { item: 'rep_meeting', rate: 11, from: '2020-01-01' },
+      { item: 'lead', rate: 3, from: '2020-01-01' }, { item: 'new_member', rate: 10, from: '2020-01-01' } ] })).status, 201);
+    assert.equal((await log()).statusCode, 201);
+    let m = await mine();
+    assert.deepEqual(m.entries.map(e => [e.item, e.state, e.amount, e.ring]), [['facilitator_call', 'pay', 7, 'Pay Ring']], 'the old rate: it was before the new one');
+    // A second call the same month: kept, not paid, and it says why
+    await log({ date: last('12'), notes: 'Second call' });
+    m = await mine();
+    const over = m.entries.find(e => e.note === 'Second call');
+    assert.equal(over.state, 'unpaid'); assert.equal(over.amount, 0); assert.match(over.reason, /limit of 1 for each ring a month/);
+    assert.equal(m.total, 7);
+    // Voicemail, and a call with no note, pay nothing
+    await log({ date: last('13'), outcome: 'Left voicemail' });
+    assert.match((await mine()).entries.find(e => e.outcome === 'Left voicemail').reason, /Not a completed call/);
+  });
+
+  test('a call the office logs in the rep’s name waits for a person to confirm it', async () => {
+    await invoke('POST', '/activities', { token: reviewer, body: { ringId, type: 'Member Call', memberId: 'PM1', memberName: 'Sam Member', date: last('06'), outcome: 'Connected', notes: 'Office called' } });
+    const e = (await mine()).entries.find(x => x.item === 'member_call');
+    assert.equal(e.state, 'unpaid'); assert.match(e.reason, /No rate is set/);
+    await call('POST', '/rates', approver, { rates: [{ item: 'member_call', rate: 5, cap: 2, from: '2020-01-01' }] });
+    assert.equal((await mine()).entries.find(x => x.item === 'member_call').state, 'wait');
+    assert.equal((await call('POST', `/entries/${e.id}`, reviewer, { action: 'unpaid' })).status, 400, 'a reason is needed');
+    assert.equal((await call('POST', `/entries/${e.id}`, reviewer, { action: 'unpaid', note: 'The office made this call' })).status, 200);
+    assert.equal((await mine()).entries.find(x => x.item === 'member_call').reason, 'The office made this call');
+  });
+
+  test('a visit report filed in time pays; one filed late does not', async () => {
+    await invoke('POST', '/visits/report', { token: rep, body: { ringId, date: last('02'), went: 'Late one' } });
+    await invoke('POST', '/visits/report', { token: rep, body: { ringId, date: now, went: 'On time' } });
+    const late = (await mine()).entries.find(e => e.item === 'ring_visit');
+    const pay = require('../src/hub/pay');
+    if (pay._businessDays(last('02'), now) > 3) assert.match(late.reason, /more than 3 business days/);
+    assert.equal((await mine(now.slice(0, 7))).entries.find(e => e.item === 'ring_visit').amount, 50);
+    assert.equal(pay._businessDays('2027-01-01', '2027-01-06'), 3, 'Friday to Wednesday: the weekend does not count');
+  });
+
+  test('a lead counts once the office approves it, and only with permission', async () => {
+    const add = async (lastName, permission) => J(await invoke('POST', '/pending/lead', { token: rep, body: { firstName: 'L', lastName, company: 'Shop', permission } })).id;
+    const yes = await add('Agreed', true), none = await add('Unasked', false), bad = await add('Repeat', true);
+    const month = now.slice(0, 7), state = async n => (await mine(month)).entries.find(e => e.person.includes(n));
+    assert.equal((await state('Agreed')).state, 'wait');
+    await invoke('POST', `/pending/${yes}/approve`, { token: owner, body: { confirmDuplicate: true } });
+    await invoke('POST', `/pending/${none}/approve`, { token: owner, body: { confirmDuplicate: true } });
+    await invoke('POST', `/pending/${bad}/reject`, { token: owner, body: { reason: 'Already a member' } });
+    assert.equal((await state('Agreed')).amount, 3); assert.equal((await state('Agreed')).state, 'pay');
+    assert.equal((await state('Unasked')).state, 'wait');
+    assert.match((await state('Repeat')).reason, /Already a member/);
+  });
+
+  test('tracked items are kept with no pay; what is not theirs to enter is refused', async () => {
+    const body = { item: 'cold_call', date: now, person: 'Corner Shop', outcome: 'No answer', clientRef: 'paycold0001' };
+    assert.equal((await call('POST', '/mine/entries', rep, body)).status, 201);
+    assert.equal((await call('POST', '/mine/entries', rep, body)).status, 201);
+    const rows = (await mine(now.slice(0, 7))).entries.filter(e => e.item === 'cold_call');
+    assert.deepEqual(rows.map(e => [e.state, e.amount]), [['track', 0]], 'sent twice, kept once');
+    for (const item of ['renewal', 'rep_meeting', 'adjustment', 'event_time', 'facilitator_call']) {
+      assert.equal((await call('POST', '/mine/entries', rep, { item, date: now, qty: 1, note: 'x' })).status, 403, item);
+    }
+    assert.equal((await call('DELETE', `/mine/entries/${rows[0].id}`, rep)).status, 200);
+  });
+
+  test('the office ticks meeting attendance and adds what only it knows; a % is of the dues', async () => {
+    assert.equal((await call('PUT', '/attendance', reviewer, { date: last('15'), userId: 'pay_rep', here: true })).status, 200);
+    await call('PUT', '/attendance', reviewer, { date: last('15'), userId: 'pay_rep', here: true });
+    assert.equal((await mine()).entries.filter(e => e.item === 'rep_meeting').length, 1);
+    assert.equal((await call('POST', '/reps/pay_rep/entries', reviewer, { item: 'new_member', date: last('20'), qty: 200, note: 'x' })).status, 400, 'not one of their items');
+    await call('PUT', '/reps/pay_rep', approver, { seats: ['support', 'sales'], items: { event_time: { mode: 'off' } } });
+    assert.equal((await call('POST', '/reps/pay_rep/entries', reviewer, { item: 'new_member', date: last('20'), qty: 200, person: 'New Co', note: 'Invoice 1' })).status, 201);
+    assert.equal((await mine()).entries.find(e => e.item === 'new_member').amount, 20);
+    assert.equal((await mine()).total, 7 + 11 + 20);
+  });
+
+  test('statement: reviewed, approved, and on a test run nothing reaches Books', async () => {
+    const before = booksStore.bills.length, S = `/statements/pay_rep/${prev}`;
+    assert.equal((await call('POST', `/statements/pay_rep/${now.slice(0, 7)}/review`, reviewer, {})).status, 400, 'the month is not over');
+    assert.equal((await call('POST', `${S}/approve`, approver)).status, 409, 'review comes first');
+    assert.equal((await call('POST', `${S}/review`, reviewer, { total: 999 })).status, 409, 'what was seen is what is reviewed');
+    assert.equal((await call('POST', `${S}/review`, reviewer, { total: 38 })).status, 200);
+    assert.equal((await call('POST', `${S}/approve`, reviewer)).status, 403);
+    // Locked: a new rate, a changed limit and late work do not touch it
+    await call('POST', '/rates', approver, { rates: [{ item: 'facilitator_call', rate: 100, cap: 9, from: '2020-01-01' }] });
+    await log({ date: last('25'), notes: 'Logged late' });
+    const m = await mine();
+    assert.equal(m.total, 38); assert.ok(!m.entries.some(e => e.note === 'Logged late'));
+    assert.ok((await mine(now.slice(0, 7))).entries.some(e => e.note === 'Logged late'), 'on the next statement instead');
+    const ok = await call('POST', `${S}/approve`, approver);
+    assert.deepEqual([ok.status, ok.testRun, ok.queued], [200, true, false]);
+    await books.makeBills({});
+    assert.equal(booksStore.bills.length, before);
+  });
+
+  test('off the test run, one approval makes one bill to the chosen vendor, never a new vendor', async () => {
+    const S = `/statements/pay_rep/${prev}`;
+    assert.equal((await call('POST', `${S}/return`, approver, { note: 'Now for real' })).status, 200);
+    assert.equal((await call('PUT', '/reps/pay_rep', approver, { testRun: false })).status, 400, 'a vendor is needed first');
+    assert.equal((await call('PUT', '/reps/pay_rep', approver, { testRun: false, payee: 'Sample Consulting' })).status, 200);
+    const total = (await mine()).total;
+    assert.equal((await call('POST', `${S}/review`, reviewer, { total })).status, 200);
+    const vendors = booksStore.contacts.length;
+    const out = await call('POST', `${S}/approve`, approver);
+    assert.equal(out.queued, true, JSON.stringify(out));
+    assert.equal(booksStore.contacts.length, vendors, 'no vendor is made up');
+    assert.match((await mine()).statement.billError, /no vendor called "Sample Consulting"/);
+    booksStore.contacts.push({ contact_id: 'VPAY', contact_name: 'Sample Consulting', contact_type: 'vendor' });
+    await call('POST', `${S}/retry`, approver);
+    await books.makeBills({ includeFailed: true });
+    const bills = booksStore.bills.filter(b => /^RH-P/.test(b.bill_number));
+    assert.equal(bills.length, 1);
+    assert.equal(bills[0].vendor_id, 'VPAY');
+    assert.equal(bills[0].line_items.reduce((t, l) => t + l.rate * l.quantity, 0), total);
+    assert.equal((await mine()).statement.bill, 'made');
+    assert.equal((await call('POST', `${S}/return`, approver, { note: 'x' })).status, 409, 'gone to accounting: an adjustment instead');
+  });
+
+  test('nobody decides their own pay, and every change is logged with who', async () => {
+    await call('PUT', '/reps/pay_rev', approver, { seats: ['support'] });
+    assert.equal((await call('PUT', '/attendance', reviewer, { date: last('15'), userId: 'pay_rev', here: true })).status, 403);
+    assert.equal((await call('POST', '/reps/pay_rev/entries', reviewer, { item: 'renewal', date: last('15'), note: 'x', person: 'A' })).status, 403);
+    assert.equal((await call('POST', `/statements/pay_rev/${prev}/review`, reviewer, {})).status, 403);
+    const logRows = (await call('GET', '/log', reviewer)).list;
+    const rate = logRows.find(x => x.action === 'pay.rate.set' && x.item === 'Facilitator call');
+    assert.equal(rate.by, 'Alex Approve');
+    assert.ok(rate.detail.before && rate.detail.after);
+    for (const a of ['pay.rep.set', 'pay.settings.set', 'pay.entry.unpaid', 'pay.statement.reviewed', 'pay.statement.approved', 'pay.statement.returned']) assert.ok(logRows.some(x => x.action === a), a);
+  });
+});

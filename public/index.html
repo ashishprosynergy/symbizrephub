@@ -5064,7 +5064,7 @@ function booksCard(){
     <div id="ratesBox">${ratesBox()}</div>
     <div class="field" style="margin:14px 0 6px"><label>Which account each goes to</label></div>
     <div class="acct-map">
-      ${['Hours', ...EXPENSE_CATEGORIES].map(c => `<div class="acct-row"><span class="acct-cat">${esc(c)}</span>
+      ${['Hours', 'Performance pay', ...EXPENSE_CATEGORIES].map(c => `<div class="acct-row"><span class="acct-cat">${esc(c)}</span>
           ${searchSelect({ value: (b.accountMap||{})[c] || '', options: accts, fn: 'setBooksAccount', arg: c,
             placeholder: 'Type to search ' + accts.length + ' accounts…' })}</div>`).join('')}
     </div>
@@ -6315,6 +6315,8 @@ function openAddLead(){
           <option>Regional summit</option><option>Existing member</option><option>Other</option>
         </select></div>
       <div class="field"><label>Anything worth noting</label><textarea name="notes" rows="2"></textarea></div>
+      <label class="row" style="gap:10px;cursor:pointer;flex-wrap:nowrap;margin-bottom:12px"><input type="checkbox" name="permission" style="width:auto">
+        <span>They agreed that Symbiz may contact them</span></label>
       <div id="leadErr" style="display:none;color:var(--rust);font-size:13px;margin-bottom:8px"></div>
       <div class="m-actions"><button type="button" class="btn" onclick="closeModal()">Cancel</button>
       <button type="submit" class="btn primary">Send to the office</button></div></form>`);
@@ -6328,7 +6330,7 @@ async function submitLead(ev){
       company:f.namedItem('company').value, phone:f.namedItem('phone').value,
       email:f.namedItem('email').value, city:f.namedItem('city').value,
       state:f.namedItem('state').value, source:f.namedItem('source').value,
-      notes:f.namedItem('notes').value,
+      notes:f.namedItem('notes').value, permission:f.namedItem('permission').checked,
     });
     closeModal();
     toast('Lead sent to the office');

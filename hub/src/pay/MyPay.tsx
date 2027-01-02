@@ -1,0 +1,181 @@
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../api';
+import { DateField } from '../datepick';
+import { linkProps } from '../router';
+import { Card, ErrorBox, Loading, Select, Stat, fmtDate, useLoad } from '../ui';
+import { STATE, money, monthLabel, newRef, rateText, type PayEntry, type PayItem, type PayMonth } from './types';
+
+interface RingRow { id: string; name: string }
+interface MemberRow { id: string; name: string; ringIds?: string[] }
+
+/** A rep's own pay: what they can log and what it pays, what they logged this
+    month with its proof, limits reached, and the statement (Jeremy, 29 Dec). */
+export function MyPay() {
+  const [month, setMonth] = useState('');
+  const { data, error, busy, reload } = useLoad(() => api<PayMonth>('/hub/pay/mine' + (month ? `?month=${month}` : '')), [month]);
+  const [logging, setLogging] = useState<string | null>(null);
+  const [done, setDone] = useState('');
+  const [problem, setProblem] = useState('');
+  if (error) return <div className="page"><ErrorBox error={error} retry={reload} /></div>;
+  if (!data) return busy ? <Loading /> : null;
+  const current = data.month === data.today.slice(0, 7);
+  const canLog = data.items.filter(i => i.enter && i.mode !== 'off');
+  const remove = async (e: PayEntry) => {
+    if (!window.confirm(`Remove this ${e.name.toLowerCase()} on ${fmtDate(e.date)}?`)) return;
+    setProblem('');
+    try { await api(`/hub/pay/mine/entries/${e.id}`, { method: 'DELETE' }); reload(); } catch (x) { setProblem((x as Error).message); }
+  };
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div><h1>My pay</h1><p className="muted">What you have logged, what it pays, and your statement for each month.</p></div>
+        <MonthPick month={data.month} months={data.months} onChange={setMonth} />
+      </div>
+      {data.testRun && <div className="note">This is a test run. Everything works as it will, but these amounts are not paid yet.</div>}
+      {done && <div className="note" role="status">{done}</div>}
+      {problem && <div className="alert" role="alert">{problem}</div>}
+      <div className="stats">
+        <Stat label={data.monthName} value={money(data.total)} hint={<StatementLine m={data} />} />
+        <Stat label="Waiting to be confirmed" value={money(data.waiting)} hint={data.waitingCount ? `${data.waitingCount} ${data.waitingCount === 1 ? 'entry' : 'entries'}, not in the total yet` : 'Nothing waiting'} />
+        <Stat label={`${data.yearName} so far`} value={money(data.yearTotal)} hint={`Through ${data.monthName}`} />
+      </div>
+      {data.statement.note && data.statement.status === 'open' && <div className="note">Sent back by the office: {data.statement.note}</div>}
+
+      {canLog.length > 0 && data.active && (
+        <Card title="Log something" action={logging !== null ? <button className="btn small ghost" onClick={() => setLogging(null)}>Close</button> : undefined}>
+          {logging === null
+            ? <div className="pay-log">{canLog.map(i => <button key={i.key} className="btn" onClick={() => { setDone(''); setLogging(i.key); }}>{i.name}</button>)}</div>
+            : <LogForm key={logging} item={canLog.find(i => i.key === logging)!} today={data.today}
+                onSaved={text => { setLogging(null); setDone(text); if (current) reload(); else setMonth(''); }} />}
+          <p className="tiny muted">Calls and ring visits you log in Rep Hub count here by themselves. Log each one once, in either place. Mileage goes in <a {...linkProps('/member-support/timesheet')}>Hours &amp; expenses</a>.</p>
+        </Card>
+      )}
+      {/* Items with no rate yet and nothing logged would only be noise to the rep; the office sees them all */}
+      <ItemsTable m={{ ...data, items: data.items.filter(i => i.rate != null || i.logged > 0 || i.mode === 'track') }} />
+      <Card title={`Logged in ${data.monthName}`}>
+        <EntryTable entries={data.entries} action={e => e.own ? <button className="linkish small" onClick={() => remove(e)}>Remove</button> : null} />
+      </Card>
+    </div>
+  );
+}
+
+export function MonthPick({ month, months, onChange }: { month: string; months: string[]; onChange: (m: string) => void }) {
+  return <Select value={month} aria-label="Month" onChange={e => onChange(e.target.value)}>
+    {[...new Set([month, ...months])].sort().reverse().map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
+  </Select>;
+}
+
+export function StatementLine({ m }: { m: PayMonth }) {
+  const s = m.statement;
+  if (s.status === 'approved') return <>Approved by {s.approvedBy}{m.testRun ? ' (test run)' : s.bill === 'made' ? ', sent for payment' : ''}</>;
+  if (s.status === 'reviewed') return <>Reviewed by {s.reviewedBy}, waiting for approval</>;
+  return <>{m.over ? 'Waiting for the office to review' : 'Month in progress'}</>;
+}
+
+/** What each item pays, how many were logged, and limits reached */
+export function ItemsTable({ m }: { m: PayMonth }) {
+  return (
+    <Card title="What counts">
+      {!m.items.length ? <p className="muted">No pay items are set up yet.</p> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Item</th><th>Pays</th><th>Limit</th><th className="right">Logged</th><th className="right">Paid</th><th className="right">Amount</th></tr></thead>
+          <tbody>{m.items.map(i => (
+            <tr key={i.key}>
+              <td>{i.name}</td>
+              <td>{i.mode === 'track' ? <span className="tag status info">Tracked only</span> : i.mode === 'off' ? <span className="tag status muted">Off now</span> : rateText(i)}</td>
+              <td>{i.limit || <span className="muted">None</span>}{i.over > 0 && <> <span className="tag status warn">{i.over} past it</span></>}</td>
+              <td className="num">{i.logged}</td><td className="num">{i.mode === 'track' ? '' : i.paid}</td><td className="num">{i.mode === 'track' ? '' : money(i.amount)}</td>
+            </tr>))}</tbody>
+        </table></div>)}
+    </Card>
+  );
+}
+
+const PROOF: Record<string, string> = { call: 'Call log', visit: 'Visit report', lead: 'Lead form', meeting: 'Attendance', office: 'Added by the office', cold: 'Call log', hours: 'Hours', claim: 'Sent to the office' };
+export function EntryTable({ entries, action }: { entries: PayEntry[]; action?: (e: PayEntry) => React.ReactNode }) {
+  if (!entries.length) return <p className="muted">Nothing logged yet.</p>;
+  return (
+    <div className="table-wrap"><table className="table pay-entries">
+      <thead><tr><th>Date</th><th>Item</th><th>Proof</th><th>Status</th><th className="right">Amount</th>{action && <th><span className="sr-only">Actions</span></th>}</tr></thead>
+      <tbody>{entries.map(e => (
+        <tr key={e.id}>
+          <td className="nowrap">{fmtDate(e.date)}</td>
+          <td><strong>{e.name}</strong>{e.qty !== 1 && <span className="muted"> × {e.qty.toLocaleString()}</span>}<div className="small muted">{[e.person, e.ring].filter(Boolean).join(', ')}</div></td>
+          <td className="pay-proof">{PROOF[e.proof] || e.proof}{e.note && <div className="small muted">{e.note.length > 160 ? e.note.slice(0, 160) + '…' : e.note}</div>}</td>
+          <td className="pay-proof"><span className={`tag status ${STATE[e.state].tone}`}>{STATE[e.state].text}</span>{e.reason && <div className="small muted">{e.reason}</div>}</td>
+          <td className="num">{e.state === 'track' ? '' : money(e.amount)}</td>
+          {action && <td className="num">{action(e)}</td>}
+        </tr>))}</tbody>
+    </table></div>
+  );
+}
+
+const OUTCOMES = ['Connected', 'No answer', 'Left voicemail', 'Rescheduled'];
+const COLD = ['No answer', 'Not interested', 'Call back', 'Lead'];
+
+/** One form for every item. Calls, visits and leads are saved through Rep Hub's
+    own call log, visit report and lead form, so each is entered once. */
+function LogForm({ item, today, onSaved }: { item: PayItem; today: string; onSaved: (text: string) => void }) {
+  const needRing = ['call', 'member', 'visit'].includes(item.how);
+  const [rings, setRings] = useState<RingRow[] | null>(null);
+  const [members, setMembers] = useState<MemberRow[] | null>(null);
+  const [f, setF] = useState<Record<string, string>>({ date: today, outcome: item.how === 'cold' ? '' : 'Connected' });
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const ref = useRef(newRef());          // one save is one entry, however often it is sent
+  const set = (k: string) => (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value }));
+  useEffect(() => {
+    if (needRing) api<RingRow[]>('/rings').then(r => { setRings(r); if (r.length === 1) setF(x => ({ ...x, ringId: r[0].id })); }).catch(e => setProblem(e.message));
+    if (item.how === 'member') api<MemberRow[]>('/members').then(setMembers).catch(e => setProblem(e.message));
+  }, [item.how, needRing]);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setProblem('');
+    try {
+      if (item.how === 'call' || item.how === 'member') {
+        await api('/activities', { method: 'POST', json: { type: item.how === 'call' ? 'Facilitator Call' : 'Member Call', ringId: f.ringId, date: f.date, outcome: f.outcome, notes: f.note,
+          memberId: item.how === 'member' ? f.memberId : undefined, memberName: members?.find(m => m.id === f.memberId)?.name, clientRef: ref.current } });
+      } else if (item.how === 'visit') {
+        await api('/visits/report', { method: 'POST', json: { ringId: f.ringId, date: f.date, attendance: f.attendance, went: f.note, concerns: f.concerns, followUp: f.followUp } });
+      } else if (item.how === 'lead') {
+        await api('/pending/lead', { method: 'POST', json: { firstName: f.firstName, lastName: f.lastName, company: f.company, phone: f.phone, email: f.email, city: f.city, state: f.state, source: 'Other', notes: f.note, permission: agreed } });
+      } else {
+        await api('/hub/pay/mine/entries', { method: 'POST', json: { item: item.key, date: f.date, qty: f.qty, person: f.person, outcome: f.outcome, note: f.note, clientRef: ref.current } });
+      }
+      onSaved(`${item.name} saved.${['lead', 'hours', 'office'].includes(item.how) ? ' The office will confirm it.' : ''}`);
+    } catch (x) { setProblem((x as Error).message); setBusy(false); }
+  }
+  const inRing = (members || []).filter(m => !f.ringId || !m.ringIds || m.ringIds.includes(f.ringId));
+  return (
+    <form className="logcall" onSubmit={save}>
+      <h3>{item.name} <span className="muted small">{item.mode === 'track' ? 'tracked only, not paid' : rateText(item)}{item.limit && item.mode !== 'track' ? `, up to ${item.limit}` : ''}</span></h3>
+      {problem && <div className="alert" role="alert">{problem}</div>}
+      <div className="two">
+        {item.how !== 'lead' && <label>Date<DateField value={f.date} onChange={v => setF(x => ({ ...x, date: v }))} required aria-label="Date" /></label>}
+        {needRing && <label>Growth Ring<Select value={f.ringId || ''} onChange={e => setF(x => ({ ...x, ringId: e.target.value, memberId: '' }))} required aria-label="Growth Ring">
+          <option value="">{rings ? 'Pick a ring' : 'Loading your rings…'}</option>{(rings || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></label>}
+        {item.how === 'member' && <label>Member<Select value={f.memberId || ''} onChange={set('memberId')} required aria-label="Member">
+          <option value="">{members ? 'Pick a member' : 'Loading members…'}</option>{inRing.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></label>}
+        {(item.how === 'call' || item.how === 'member') && <label>How did it go?<Select value={f.outcome} onChange={set('outcome')} aria-label="Outcome">{OUTCOMES.map(o => <option key={o}>{o}</option>)}</Select></label>}
+        {item.how === 'cold' && <><label>Business<input value={f.person || ''} onChange={set('person')} required maxLength={200} /></label>
+          <label>How did it go?<Select value={f.outcome} onChange={set('outcome')} required aria-label="Outcome"><option value="">Pick one</option>{COLD.map(o => <option key={o}>{o}</option>)}</Select></label></>}
+        {item.how === 'visit' && <label>Who was there?<input value={f.attendance || ''} onChange={set('attendance')} /></label>}
+        {item.how === 'hours' && <label>Hours<input type="number" min="0.25" max="24" step="0.25" value={f.qty || ''} onChange={set('qty')} required /></label>}
+        {item.how === 'office' && <><label>Who is it for?<input value={f.person || ''} onChange={set('person')} maxLength={200} /></label>
+          <label>{item.unit === 'percent' ? 'Dues it is worked out on ($)' : 'How many'}<input type="number" min="0" step={item.unit === 'percent' ? '0.01' : '1'} value={f.qty ?? (item.unit === 'percent' ? '' : '1')} onChange={set('qty')} required /></label></>}
+        {item.how === 'lead' && <>
+          <label>First name<input value={f.firstName || ''} onChange={set('firstName')} /></label><label>Last name<input value={f.lastName || ''} onChange={set('lastName')} required /></label>
+          <label>Business<input value={f.company || ''} onChange={set('company')} required /></label><label>Phone<input type="tel" value={f.phone || ''} onChange={set('phone')} /></label>
+          <label>Email<input type="email" value={f.email || ''} onChange={set('email')} /></label><label>Town<input value={f.city || ''} onChange={set('city')} /></label>
+          <label>State<input value={f.state || ''} onChange={set('state')} maxLength={20} /></label></>}
+      </div>
+      <label>{item.how === 'hours' ? 'Which event, and what did you do?' : item.how === 'visit' ? 'How did it go?' : item.how === 'office' ? 'What is it for?' : 'Notes'}
+        <textarea rows={3} value={f.note || ''} onChange={set('note')} required={!['cold', 'lead'].includes(item.how)} /></label>
+      {item.how === 'visit' && <div className="two"><label>Any concerns?<input value={f.concerns || ''} onChange={set('concerns')} /></label><label>Follow-up<input value={f.followUp || ''} onChange={set('followUp')} /></label></div>}
+      {item.how === 'lead' && <label className="check"><input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} /> They agreed that Symbiz may contact them</label>}
+      <div className="row-end"><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></div>
+    </form>
+  );
+}

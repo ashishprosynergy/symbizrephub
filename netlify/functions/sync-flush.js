@@ -45,6 +45,8 @@ async function run() {
   // Zoho Books bills the accounting send did not get to in time
   const books = require('../../src/lib/books');
   if (await books.configured().catch(() => false)) await step('books', () => books.makeBills({ budgetMs: 12000 }));
+  // On the 1st: last month's pay statements are ready to review
+  await step('pay month', () => require('../../src/hub/pay').monthStart());
   // Anything a step above queued gets its chance now, not in 15 minutes
   await step('outbox again', () => reminders.flushOutbox({ budgetMs: 4000 }));
 }

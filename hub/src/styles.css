@@ -822,3 +822,18 @@ a.ws-card:hover { transform: none; border-color: var(--ink); box-shadow: 6px 6px
 .connect-list li { display: flex; gap: 10px; align-items: flex-start; line-height: 1.45; }
 .connect-list .icon { color: var(--primary); margin-top: 2px; }
 .connect-actions { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 14px; }
+
+/* ── performance pay ── */
+.pay-log { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.pay-total { font-family: var(--serif); font-size: 30px; line-height: 1.15; margin: 0 0 4px; font-variant-numeric: tabular-nums; }
+.pay-seats { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+.pay-acts { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; justify-content: flex-end; }
+.table td.pay-proof, .pay-entries td:nth-child(2) { white-space: normal; min-width: 150px; max-width: 320px; }
+.table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.logcall h3 { font-size: 16px; margin-bottom: 12px; }
+.logcall label.check input { display: inline-block; width: 18px; margin: 0; }
+@media (max-width: 640px) { .setting:has(.pay-seats), .setting:has(.add-row) { flex-direction: column; align-items: stretch; gap: 8px; } .pay-seats { justify-content: flex-start; } }
+/* Keeps the hidden column title inside the scrolling table, so the page itself never scrolls sideways */
+.table-wrap { position: relative; }
+.table .switch input[type=checkbox] { width: 18px; height: 18px; min-height: 0; flex: none; padding: 0; }
+@media (max-width: 640px) { .logcall .two, .logcall.two { grid-template-columns: minmax(0, 1fr); gap: 0; } }

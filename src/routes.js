@@ -11,6 +11,7 @@ const reminders = require('./reminders');
 const exits = require('./exits');
 const { tablePDF } = require('./lib/pdf');
 const books = require('./lib/books');
+const pay = require('./hub/pay');
 const health = require('./health');
 const {
   nextDueDate, ringHealth, toZoho, fromZoho, daysUntil, today, addDays, queries, M, latestByDueKey, INDUSTRIES,
@@ -1143,6 +1144,7 @@ r.post('/activities', auth.authRequired, writesAllowed, wrap(async (req, res) =>
   if (dup) {
     if (!notesOf(dup) && newNotes) {
       await zoho.updateRecords(M.ACTIVITY, [{ id: dup.id, Visit_Notes: b.notes }]);
+      await pay.noteAdded(dup.id, b.notes);
       if (hasAnswers) await fileExitInterview(req, b, ringRec, dup.id).catch(e => console.error('[exit] could not queue the form:', e.message));
     }
     if (ref) keptPut(ref, { id: dup.id });
@@ -1176,6 +1178,9 @@ r.post('/activities', auth.authRequired, writesAllowed, wrap(async (req, res) =>
   const id = out[0]?.details?.id;
 
   if (ref && id) keptPut(ref, { id, nextDue });
+  // For a rep on performance pay, the same call is what they are paid on
+  await pay.fromActivity(req.user, { id, type: b.type, date: b.date, notes: b.notes, outcome: b.outcome, ringId: b.ringId, ringName: ringRec.name,
+    memberId: b.memberId, memberName: b.memberName, repZohoId }, req.ip);
   // A call from the A/R page also goes in Zoho's Calls, on the member (Jeremy, 16 Dec)
   let callId = null;
   if (b.ar && b.memberId && id && !isExit) {
@@ -3052,6 +3057,7 @@ r.post('/pending/lead', auth.authRequired, wrap(async (req, res) => {
     summary: `Add lead ${[b.firstName, b.lastName || b.name].filter(Boolean).join(' ')}` +
              (b.company ? ` of ${b.company}` : ''),
   });
+  await pay.fromLead(req.user, out[0]?.id, b, req.ip);
   await audit(req.user.id, 'pending.lead', { name: b.lastName || b.name }, req.ip);
   res.status(201).json({ id: out[0]?.id, status: 'pending' });
 }));
@@ -3126,6 +3132,7 @@ r.post('/pending/:id/approve', auth.authRequired, auth.requireOffice, access.req
     }
 
     await q.markWriteRequest(row.id, 'approved', req.user.id, { zohoId });
+    if (row.kind === 'lead') await pay.leadDecided(row.id, { ok: true, by: req.user.id });
     await audit(req.user.id, 'pending.approved', { id: row.id, kind: row.kind, zohoId }, req.ip);
     res.json({ ok: true, zohoId });
 
@@ -3145,6 +3152,7 @@ r.post('/pending/:id/reject', auth.authRequired, auth.requireOffice, access.requ
   const note = (req.body?.reason || '').trim();
   if (!note) return res.status(400).json({ error: 'Give the rep a reason' });
   await q.markWriteRequest(row.id, 'rejected', req.user.id, { note });
+  if (row.kind === 'lead') await pay.leadDecided(row.id, { ok: false, reason: note, by: req.user.id });
   await audit(req.user.id, 'pending.rejected', { id: row.id, kind: row.kind }, req.ip);
   res.json({ ok: true });
 }));
@@ -3590,7 +3598,8 @@ r.runAutoAccounting = runAutoAccounting;
  * always a second copy. Calls, registrations and leads already live in Zoho.
  * Never included: passwords, sign-in codes, or connection keys. */
 const BACKUP_TABLES = ['time_entries', 'expenses', 'pending_writes', 'accounting_batches', 'summit_tasks', 'summit_links',
-  'summit_notes', 'rep_goals', 'rep_notes', 'ring_notes', 'visit_plans', 'rep_messages'];
+  'summit_notes', 'rep_goals', 'rep_notes', 'ring_notes', 'visit_plans', 'rep_messages',
+  'pay_reps', 'pay_rates', 'pay_entries', 'pay_statements'];
 async function buildBackup({ receipts = false } = {}) {
   const out = { madeAt: new Date().toISOString(), site: cfg.appUrl, tables: {} };
   for (const t of BACKUP_TABLES) {
@@ -5061,6 +5070,7 @@ r.post('/visits/report', auth.authRequired, writesAllowed, wrap(async (req, res)
   if (Object.keys(patch).length > 1) await zoho.updateRecords(M.RING, [patch]);
   zoho.clearCache(); dropSnapshot();
   const id = out[0]?.details?.id;
+  await pay.fromActivity(req.user, { id, type: 'Ring Visit', date: b.date, notes: parts.join('\n\n'), ringId: ring.id, ringName: ring.name, repZohoId }, req.ip);
   await audit(req.user.id, 'visit.reported', { id, ringId: ring.id, date: b.date }, req.ip);
   res.status(201).json({ ok: true, id, ringId: ring.id, date: b.date });
 }));

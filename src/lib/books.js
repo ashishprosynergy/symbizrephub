@@ -159,12 +159,14 @@ const NICK = { dave: 'david', dan: 'daniel', danny: 'daniel', tim: 'timothy', mi
   eli: 'elias', abe: 'abraham', ike: 'isaac', jake: 'jacob', josh: 'joshua', mel: 'melvin', ken: 'kenneth', ed: 'edward', rob: 'robert', bob: 'robert' };
 const fullFirst = s => norm(s).split(' ').map((w, i) => i === 0 ? (NICK[w] || w) : w).join(' ');
 /** The rep's vendor: their email first, then their name, then the same name with a nickname */
-async function vendorId(name, email = '') {
+async function vendorId(name, email = '', { make = true } = {}) {
   const list = await listVendors();
   const em = String(email || '').trim().toLowerCase();
   const hit = (em && list.find(v => v.email === em)) || matchVendor(list, name)
     || (fullFirst(name) && list.find(v => fullFirst(v.name) === fullFirst(name)));
   if (hit) return hit.id;
+  // Forgotten, so a vendor added in Books a minute from now is seen on the next try
+  if (!make) { vendorList = null; throw new Error(`Zoho Books has no vendor called "${name}". Correct the vendor in Pay plan → Set-up, or add it in Zoho Books, then try again.`); }
   const made = await call('/contacts', { method: 'POST', json: { contact_name: String(name).trim(), contact_type: 'vendor' } });
   list.push({ id: made.contact.contact_id, name: String(name).trim(), email: '' });
   return made.contact.contact_id;
@@ -310,6 +312,30 @@ async function hoursBillFor(g, { rate, accountMap = {}, approvedBy = '', email =
   return { billId: made.bill.bill_id, hours };
 }
 
+/** An approved performance pay statement: one bill, a line for each pay item.
+    The vendor is the one chosen in the person's set-up (some are paid through
+    a company), and is never made here: a mistyped name would be a second vendor. */
+async function payBillFor(s, { payee, repLabel, accountMap = {}, approvedBy = '' }) {
+  const number = `RH-P${s.id}`;
+  if (!payee) throw new Error('No Zoho Books vendor is set for this person (Pay plan → Set-up)');
+  const already = await sameNumber(number, payee);
+  if (already) return { billId: already.bill_id };
+  const wanted = accountMap['Performance pay'] || DEFAULT_HOURS_ACCOUNT;
+  const acct = (await accountId(wanted)) || (await accountId(DEFAULT_HOURS_ACCOUNT));
+  if (!acct) throw new Error(`No Zoho Books account "${wanted}" for performance pay. Pick one in Access & security → Zoho Books.`);
+  const [y, m] = s.month.split('-').map(Number);
+  const made = await call('/bills', { method: 'POST', json: {
+    vendor_id: await vendorId(payee, '', { make: false }),
+    bill_number: number,
+    reference_number: `Rep Hub performance pay ${s.month}`,
+    date: new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10),
+    line_items: JSON.parse(s.lines || '[]').map(l => ({ account_id: acct, rate: Number(l.amount), quantity: 1,
+      description: `${l.name}: ${l.count} (rep: ${repLabel})`.slice(0, 2000) })),
+    notes: [`Performance pay from Rep Hub, ${s.month}.`, `Rep: ${repLabel}.`, approvedBy ? `Approved by ${approvedBy}.` : ''].filter(Boolean).join(' ').slice(0, 1000),
+  } });
+  return { billId: made.bill.bill_id };
+}
+
 /** The office says this one was paid by hand: never bill it */
 async function skip(kind, ids) {
   const { query } = require('../db');
@@ -362,7 +388,23 @@ async function makeBills({ budgetMs = 7000, limit = 25, includeFailed = false } 
       failed++;
     }
   }
-  const left = (await q.billsToMake(500, false)).length + hourWeeks(await q.timeBillsToMake(1000, false)).length;
+  // Then performance pay, a bill for each approved statement
+  const { query } = require('../db');
+  const payTodo = all => query(`SELECT s.*, p.books_payee FROM pay_statements s LEFT JOIN pay_reps p ON p.user_id = s.user_id
+    WHERE s.books_queued = TRUE AND s.status = 'approved' AND s.test_run = FALSE AND s.books_bill_id IS NULL
+      AND ($1::boolean OR s.books_error IS NULL) ORDER BY s.id`, [!!all]);
+  for (const s of await payTodo(includeFailed)) {
+    if (Date.now() - started > budgetMs) break;
+    try {
+      const out = await payBillFor(s, { payee: s.books_payee, repLabel: nameOf(s.user_id), accountMap, approvedBy: nameOf(s.approved_by) });
+      await query('UPDATE pay_statements SET books_bill_id = $2, books_error = NULL WHERE id = $1', [s.id, out.billId]);
+      made++;
+    } catch (e) {
+      await query('UPDATE pay_statements SET books_error = $2 WHERE id = $1', [s.id, e.message.slice(0, 500)]);
+      failed++;
+    }
+  }
+  const left = (await payTodo(false)).length + (await q.billsToMake(500, false)).length + hourWeeks(await q.timeBillsToMake(1000, false)).length;
   return { configured: true, made, hoursBills: hoursMade, failed, left };
 }
 
@@ -389,7 +431,7 @@ const DEFAULT_ACCOUNTS = {
   Mileage: '5300 Contractor Reimbursements - Mileage',
   Meals: DEFAULT_FALLBACK, Lodging: DEFAULT_FALLBACK, 'Event supplies': DEFAULT_FALLBACK,
   Printing: DEFAULT_FALLBACK, Other: DEFAULT_FALLBACK, Driver: DEFAULT_FALLBACK,
-  Hours: '5200 Regional Representatives',
+  Hours: '5200 Regional Representatives', 'Performance pay': '5200 Regional Representatives',
 };
 async function accountMapSetting() {
   const { setting } = require('../db');

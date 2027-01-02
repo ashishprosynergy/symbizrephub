@@ -782,6 +782,76 @@ CREATE TABLE IF NOT EXISTS usage_views (
 ALTER TABLE usage_views ADD COLUMN IF NOT EXISTS app TEXT NOT NULL DEFAULT 'rephub';
 CREATE INDEX IF NOT EXISTS idx_usage_views_at ON usage_views (at);
 CREATE INDEX IF NOT EXISTS idx_usage_audit_at ON audit (created_at);
+
+-- Performance pay (src/hub/pay.js): who is on it, what each item pays from which date, what was logged, and each monthly statement
+CREATE TABLE IF NOT EXISTS pay_reps (
+  user_id     TEXT PRIMARY KEY,
+  seats       TEXT NOT NULL DEFAULT '[]',
+  items       TEXT NOT NULL DEFAULT '{}',
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  test_run    BOOLEAN NOT NULL DEFAULT TRUE,
+  books_payee TEXT,
+  updated_by  TEXT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS pay_rates (
+  id         SERIAL PRIMARY KEY,
+  item       TEXT NOT NULL,
+  user_id    TEXT,
+  rate       NUMERIC(12,4),
+  cap        INTEGER,
+  starts_on  DATE NOT NULL,
+  set_by     TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS pay_statements (
+  id           SERIAL PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  month        TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'open',
+  total        NUMERIC(12,2) NOT NULL DEFAULT 0,
+  lines        TEXT,
+  test_run     BOOLEAN NOT NULL DEFAULT TRUE,
+  note         TEXT,
+  reviewed_by  TEXT,
+  reviewed_at  TIMESTAMPTZ,
+  approved_by  TEXT,
+  approved_at  TIMESTAMPTZ,
+  books_queued BOOLEAN NOT NULL DEFAULT FALSE,
+  books_bill_id TEXT,
+  books_error  TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_statements_month ON pay_statements (user_id, month);
+CREATE TABLE IF NOT EXISTS pay_entries (
+  id           SERIAL PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  item         TEXT NOT NULL,
+  entry_date   DATE NOT NULL,
+  pay_month    TEXT NOT NULL,
+  qty          NUMERIC(12,2) NOT NULL DEFAULT 1,
+  ring_id      TEXT,
+  ring_name    TEXT,
+  person_id    TEXT,
+  person_name  TEXT,
+  outcome      TEXT,
+  note         TEXT,
+  proof        TEXT,
+  proof_ref    TEXT,
+  mode         TEXT NOT NULL DEFAULT 'pay',
+  needs_ok     BOOLEAN NOT NULL DEFAULT FALSE,
+  rule_reason  TEXT,
+  office_note  TEXT,
+  decided_by   TEXT,
+  state        TEXT NOT NULL DEFAULT 'unpaid',
+  reason       TEXT,
+  rate         NUMERIC(12,4),
+  amount       NUMERIC(12,2) NOT NULL DEFAULT 0,
+  statement_id INTEGER,
+  entered_by   TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_pay_entries_user ON pay_entries (user_id, pay_month);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pay_entries_proof ON pay_entries (user_id, item, proof_ref);
 `;
 
 /**
@@ -906,6 +976,13 @@ const q = {
       await query(`UPDATE ${t} SET user_id = $1 WHERE user_id = $2`, [keepId, dropId]);
     }
     await query('UPDATE pending_writes SET rep_id = $1 WHERE rep_id = $2', [keepId, dropId]);
+    // Performance pay: one set-up per person and one statement per month, so the kept one's stand
+    await query(`UPDATE pay_reps SET user_id = $1 WHERE user_id = $2 AND $1 NOT IN (SELECT user_id FROM pay_reps)`, [keepId, dropId]);
+    await query('DELETE FROM pay_reps WHERE user_id = $1', [dropId]);
+    await query(`UPDATE pay_statements SET user_id = $1 WHERE user_id = $2 AND month NOT IN (SELECT month FROM pay_statements WHERE user_id = $1)`, [keepId, dropId]);
+    await query('UPDATE pay_rates SET user_id = $1 WHERE user_id = $2', [keepId, dropId]);
+    await query(`UPDATE pay_entries SET user_id = $1 WHERE user_id = $2
+      AND (proof_ref IS NULL OR item || proof_ref NOT IN (SELECT item || proof_ref FROM pay_entries WHERE user_id = $1 AND proof_ref IS NOT NULL))`, [keepId, dropId]);
     // Offline queue: unique per person and item, so skip any the kept one already has
     await query(`UPDATE sync_queue SET user_id = $1 WHERE user_id = $2
       AND client_uuid NOT IN (SELECT client_uuid FROM sync_queue WHERE user_id = $1)`, [keepId, dropId]);

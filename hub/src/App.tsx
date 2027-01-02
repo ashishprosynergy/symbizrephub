@@ -17,6 +17,8 @@ import { forgetLeads, forgetRings, forgetTeam } from './sales/data';
 import { L10 } from './tools/L10';
 import { Meetings, WsCalendar } from './tools/Meetings';
 import { Chat } from './tools/Chat';
+import { MyPay } from './pay/MyPay';
+import { PayPlan } from './pay/PayPlan';
 import { Directory } from './tools/Directory';
 import { Messages } from './tools/DirectMessages';
 import { RepHubFrame, RepScreen, homeOf, repPath, repViewOf, useRepNav } from './tools/RepHubFrame';
@@ -71,7 +73,7 @@ export function App() {
   const ws = wsKey ? me.workspaces.find(w => w.key === wsKey) || null : null;
   // Messages and the Directory sit outside any workspace: keep the menu of the one
   // you came from, and remember where Back goes
-  const outside = path === '/directory' || path === '/messages' || path.startsWith('/messages/');
+  const outside = path === '/directory' || path === '/messages' || path.startsWith('/messages/') || path === '/my-pay' || path === '/pay';
   try {
     if (ws?.role) sessionStorage.setItem('hub_last_ws', ws.key);
     if (!outside) sessionStorage.setItem('hub_back', path);
@@ -88,7 +90,12 @@ export function App() {
   // Sales tabs, as Mel listed them on 1 Dec, grouped the same way. Not in a Growth
   // Ring and Retention are office lists, so Sales admins and managers see them
   const salesOffice = navWs?.role === 'admin' || navWs?.role === 'manager';
-  const nav: NavItem[] = navWs?.key === 'sales' && navWs.role ? [
+  // Performance pay belongs to the person, so it is in every department's menu
+  const payNav: NavItem[] = [
+    ...(me.pay?.mine ? [{ path: '/my-pay', label: 'My pay', icon: 'trend', group: 'Pay' }] : []),
+    ...(me.pay?.office ? [{ path: '/pay', label: 'Pay plan', icon: 'check', group: 'Pay' }] : []),
+  ];
+  const wsNav: NavItem[] = navWs?.key === 'sales' && navWs.role ? [
     { path: '/sales', label: 'Overview', icon: 'chart', group: 'Overview' },
     { path: '/sales/reps', label: 'Rep manager', icon: 'people', group: 'Overview' },
     { path: '/sales/approvals', label: 'Approvals', icon: 'check', group: 'Overview' },
@@ -122,10 +129,13 @@ export function App() {
     ] : []),
     ...(navWs.role === 'admin' ? [{ path: '/leadership/settings', label: 'Settings', icon: 'gear', group: 'Setup', also: ['/leadership/settings/health', '/leadership/settings/email', '/leadership/settings/meet', '/leadership/audit', '/leadership/health'] }] : []),
   ] : [];
+  const nav = [...wsNav, ...payNav];
 
   let page;
   const tool = ws && ws.role ? path.slice(ws.key.length + 2) : '';
   if (path === '/') page = <Launcher me={me} />;
+  else if (path === '/my-pay') page = me.pay?.mine ? <MyPay /> : <NoAccess name="performance pay" />;
+  else if (path === '/pay') page = me.pay?.office ? <PayPlan /> : <NoAccess name="the pay plan" />;
   else if (path === '/directory') page = <Directory meId={me.user.id} />;
   else if (path === '/messages' || path.startsWith('/messages/')) page = <Messages meId={me.user.id} withId={path.slice('/messages/'.length) || ''} />;
   else if (!ws) page = <NotFound />;

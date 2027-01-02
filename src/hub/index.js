@@ -71,10 +71,11 @@ const wsId = key => `${ORG.id}:${key}`;
 /** Who someone is and which workspaces they can open. Also sent back with a
     sign-in, so the hub opens without asking a second time. */
 async function meOf(u) {
-  const [, owner, mine] = await Promise.all([
+  const [, owner, mine, pay] = await Promise.all([
     seed(),
     isOrgOwner(u),
     query('SELECT w.key, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = $1', [u.id]),
+    require('./pay').accessOf(u).catch(() => null),      // My pay and Pay plan in the menu
   ]);
   const direct = new Map(mine.map(m => [m.key, m]));
   const workspaces = CATALOGUE.map(w => {
@@ -84,7 +85,7 @@ async function meOf(u) {
       roleLabel: role ? (owner ? 'Owner' : ROLE_LABEL[role]) : null,
       canManage: role === 'admin' && w.key !== 'member-support' };
   });
-  return { user: { id: u.id, name: u.name, email: u.email, rephubRole: u.role }, org: ORG, owner, workspaces,
+  return { user: { id: u.id, name: u.name, email: u.email, rephubRole: u.role }, org: ORG, owner, workspaces, pay: { mine: !!pay?.mine, office: !!pay?.review },
     roles: ROLES.map(k => ({ key: k, label: ROLE_LABEL[k] })) };
 }
 
@@ -309,6 +310,7 @@ function mount(r, { wrap, kickBackground, netlifySite, siteUrl, recordOwner }) {
     res.json({ ...out, outbox: { waiting: Number(m.waiting) || 0, failed: Number(m.failed) || 0, oldest: m.oldest || null, error: m.error || null } });
   }));
   require('./tools').mount(r, { wrap, requireWorkspaceParam, requireWorkspace, peopleIn, isOrgOwner, roleIn, rank, byKey, CATALOGUE, wsId, ROLES, ROLE_LABEL, storedRole, seed });
+  require('./pay').mount(r, { wrap, netlifySite });
   require('./leadership').mount(r, { wrap, lead: min => requireWorkspace('leadership', min), siteUrl });
 }
 

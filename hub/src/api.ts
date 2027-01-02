@@ -50,6 +50,7 @@ export interface Me {
   user: { id: string; name: string; email: string; rephubRole: string };
   org: { id: string; name: string }; owner: boolean; workspaces: Workspace[];
   roles: { key: Role; label: string }[];
+  pay?: { mine: boolean; office: boolean };
 }
 export interface Lead {
   id: string; name: string; business: string; email: string; phone: string;
